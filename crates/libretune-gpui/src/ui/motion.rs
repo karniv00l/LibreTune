@@ -3,9 +3,11 @@
 //! - **Slide** ([`sliding`]): a selection indicator moves from the old pick
 //!   to the new one, resizing on the way (segmented switches, the Settings
 //!   sections, the tab underline). [`PANEL`], ease-out.
-//! - **Appear** ([`appear`], [`fade_in`] for overlays): something new fades
-//!   in, rising a few pixels (a page or tab's content when it changes,
-//!   banners, overlays, drop previews). [`FAST`].
+//! - **Appear** ([`appear`], [`fade_in`] for overlays, [`list_in`] /
+//!   [`list_out`] for list rows): something new fades in, rising a few
+//!   pixels (a page or tab's content when it changes, banners, overlays,
+//!   drop previews); rows a folder adds cascade in 15 ms apart, rows it
+//!   removes fade out before they go. [`FAST`].
 //! - **Reveal** ([`reveal`]): a panel opens or closes by growing or
 //!   shrinking along one axis, its content clipped, not reflowed (the
 //!   sidebar). [`PANEL`].
@@ -81,6 +83,47 @@ pub fn appear<E: Styled + IntoElement + 'static>(
 ) -> AnimationElement<E> {
     el.with_animation(ElementId::Name(key.into()), settle(FAST), |el, t| {
         el.opacity(t).relative().top(px(RISE * (1. - t)))
+    })
+}
+
+/// How much later each row of a list starts than the one above it.
+const STAGGER: Duration = Duration::from_millis(15);
+/// Rows after this many start together, so long lists don't drag.
+const STAGGERED: usize = 8;
+
+/// How long rows coming in with [`list_in`] take, staggering included.
+pub fn list_in_span() -> Duration {
+    paced(FAST + STAGGER * STAGGERED as u32)
+}
+
+/// How long rows going out with [`list_out`] take: drop them after this.
+pub fn list_out_span() -> Duration {
+    paced(FAST)
+}
+
+/// A list row coming into view (a folder opening): it fades in rising,
+/// `index` rows after the first new one, so the rows cascade down.
+/// `id` must be new for each change.
+pub fn list_in<E: Styled + IntoElement + 'static>(
+    id: ElementId,
+    index: usize,
+    el: E,
+) -> AnimationElement<E> {
+    let span = FAST + STAGGER * STAGGERED as u32;
+    let delay = (STAGGER * index.min(STAGGERED) as u32).as_secs_f32() / span.as_secs_f32();
+    let length = FAST.as_secs_f32() / span.as_secs_f32();
+    let ease = ease_out_quint();
+    el.with_animation(id, Animation::new(paced(span)), move |el, t| {
+        let local = ease(((t - delay) / length).clamp(0., 1.));
+        el.opacity(local).relative().top(px(-RISE * (1. - local)))
+    })
+}
+
+/// A list row going out of view (a folder closing): it fades out, rising
+/// a little. The caller keeps it for [`list_out_span`], then drops it.
+pub fn list_out<E: Styled + IntoElement + 'static>(id: ElementId, el: E) -> AnimationElement<E> {
+    el.with_animation(id, settle(FAST), |el, t| {
+        el.opacity(1. - t).relative().top(px(-RISE * t))
     })
 }
 

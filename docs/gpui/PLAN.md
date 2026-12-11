@@ -41,7 +41,8 @@ doesn't bring the app forward, and lets clicks through (macOS), so it never
 takes input meant for the user's own LibreTune window.
 `LIBRETUNE_DEBUG_SLOW_MOTION=30` slows every animation 30 times, to see one
 or screenshot it mid-way; `LIBRETUNE_DEBUG_OPEN=…,Sidebar` toggles the
-sidebar two seconds after start. The appearance is saved in `appearance.json` in the
+sidebar two seconds after start, and `…,Folders` opens or closes every
+sidebar folder. The appearance is saved in `appearance.json` in the
 app data folder.
 
 Until M5 adds the project picker it starts the built-in demo ECU. It keeps
@@ -108,7 +109,8 @@ segmented switch's raised piece, the Settings section highlight, the tab
 underline: the indicator moves to the new pick and resizes on the way,
 180 ms ease-out), an **appear** for new content (a page or tab's content
 when it changes, banners: a 120 ms fade with a 4 px rise; overlays and drop
-previews only fade), a **reveal** for panels opening and closing (the
+previews only fade; sidebar rows a folder adds cascade in 15 ms apart and
+rows it removes fade out before the folder closes), a **reveal** for panels opening and closing (the
 sidebar grows or shrinks, sliding out towards its own side, its content
 clipped rather than reflowed, 180 ms), and a **fade** for colours that
 follow a slide or a selection ring coming on. Live values, hover and table cells are never

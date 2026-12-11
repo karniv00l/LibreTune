@@ -187,6 +187,23 @@ pub fn find<'a>(nodes: &'a [Node], id: &str) -> Option<&'a Node> {
     })
 }
 
+/// The rows the sidebar shows, in order, when the folders in `open` are
+/// open: what opening or closing folders adds or removes (for animating
+/// just those rows).
+pub fn visible_rows(nodes: &[Node], open: &std::collections::BTreeSet<String>) -> Vec<String> {
+    fn walk(nodes: &[Node], open: &std::collections::BTreeSet<String>, out: &mut Vec<String>) {
+        for n in nodes {
+            out.push(n.id.clone());
+            if n.kind == Kind::Group && open.contains(&n.id) {
+                walk(&n.children, open, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(nodes, open, &mut out);
+    out
+}
+
 /// The ids of every folder (group) in the tree.
 pub fn folder_ids(nodes: &[Node]) -> std::collections::BTreeSet<String> {
     fn walk(nodes: &[Node], out: &mut std::collections::BTreeSet<String>) {
@@ -323,8 +340,12 @@ pub fn path_to_label(nodes: &[Node], label: &str) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build, clean_label, find, first_row, match_ranges, path_to_label, search, Kind};
+    use super::{
+        build, clean_label, find, first_row, folder_ids, match_ranges, path_to_label, search,
+        visible_rows, Kind,
+    };
     use libretune_core::ini::{Menu, MenuItem};
+    use std::collections::BTreeSet;
     use std::collections::{HashMap, HashSet};
 
     fn filter(tree: &[super::Node], query: &str) -> Vec<super::Node> {
@@ -401,6 +422,46 @@ mod tests {
                 ("Realtime", Kind::Builtin, "std_realtime"),
             ]
         );
+    }
+
+    #[test]
+    fn visible_rows_follow_the_open_folders() {
+        let menus = vec![
+            menu(
+                "Fuel",
+                vec![
+                    table("VE", "ve"),
+                    MenuItem::SubMenu {
+                        label: "More".into(),
+                        items: vec![dialog("Inj", "inj")],
+                        visibility_condition: None,
+                        enabled_condition: None,
+                        visible: true,
+                        enabled: true,
+                    },
+                ],
+            ),
+            menu("Spark", vec![table("Adv", "adv")]),
+        ];
+        let tree = build(&menus, &HashSet::new());
+        let labels = |open: &BTreeSet<String>| -> Vec<String> {
+            visible_rows(&tree, open)
+                .iter()
+                .map(|id| find(&tree, id).unwrap().label.clone())
+                .collect()
+        };
+        assert_eq!(labels(&BTreeSet::new()), ["Fuel", "Spark"]);
+        let fuel = BTreeSet::from([tree[0].id.clone()]);
+        assert_eq!(labels(&fuel), ["Fuel", "VE", "More", "Spark"]);
+        // A closed parent hides an open child folder's rows.
+        let all = folder_ids(&tree);
+        assert_eq!(labels(&all), ["Fuel", "VE", "More", "Inj", "Spark", "Adv"]);
+        let only_more: BTreeSet<String> = all.difference(&fuel).cloned().collect();
+        let only_more: BTreeSet<String> = only_more
+            .into_iter()
+            .filter(|id| *id != tree[1].id)
+            .collect();
+        assert_eq!(labels(&only_more), ["Fuel", "Spark"]);
     }
 
     #[test]

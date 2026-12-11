@@ -212,7 +212,9 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
             highlight, the active tab's underline. --t-panel.
    .appear  new content fades in, rising 4px (a page or tab's content when
             it changes, banners); overlays and drop previews fade only.
-            --t-fast.
+            List rows a folder adds cascade in 15ms apart (at most 8
+            steps); rows it removes fade out, rising, before the folder
+            closes. --t-fast.
    .reveal  a panel opens or closes by growing or shrinking along one axis,
             its content clipped, not reflowed; it slides out towards its own
             side (the sidebar). --t-panel.

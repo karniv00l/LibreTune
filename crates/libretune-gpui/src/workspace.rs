@@ -93,6 +93,9 @@ pub struct Workspace {
     /// The sidebar's open or close in progress: (opening, which one).
     sidebar_motion: Option<(bool, u64)>,
     sidebar_run: u64,
+    /// Sidebar rows coming in or going out as folders open or close.
+    tree_motion: Option<TreeMotion>,
+    tree_run: u64,
     /// Data logging: (recording, how long in ms), from `poll_logging`.
     logging: Option<(bool, u64)>,
     /// Open sidebar folders (saved per project).
@@ -209,6 +212,8 @@ impl Workspace {
             busy: Some(("Initializing LibreTune…".into(), Instant::now())),
             sidebar_motion: None,
             sidebar_run: 0,
+            tree_motion: None,
+            tree_run: 0,
             layout_save: None,
             panes: Panes::default(),
             project_key: None,
@@ -375,7 +380,11 @@ impl Workspace {
         let query = self.filter.read(cx).value().to_string();
         let found = menu_tree::search(&self.nodes, &query, &self.search_index);
         let filtering = !query.trim().is_empty();
-        let open = &self.open_folders;
+        // Folders that are closing stay open until their rows have faded.
+        let open = match &self.tree_motion {
+            Some(m) if !m.entering => &m.shown_open,
+            _ => &self.open_folders,
+        };
         let items: Vec<TreeItem> = found
             .nodes
             .iter()
@@ -388,13 +397,66 @@ impl Workspace {
 
     /// Collapse every folder when any is open; otherwise open them all.
     fn toggle_expand_all(&mut self, cx: &mut Context<Self>) {
-        self.open_folders = if self.open_folders.is_empty() {
+        let open = if self.open_folders.is_empty() {
             menu_tree::folder_ids(&self.nodes)
         } else {
             BTreeSet::new()
         };
+        self.set_open_folders(open, cx);
         self.save_folders(cx);
         self.refresh_tree(cx);
+    }
+
+    /// Opens and closes folders, animating the rows that come and go:
+    /// new rows cascade in; leaving rows fade out first, their folders
+    /// kept open until then.
+    fn set_open_folders(&mut self, open: BTreeSet<String>, cx: &mut Context<Self>) {
+        let before = menu_tree::visible_rows(&self.nodes, &self.open_folders);
+        let after = menu_tree::visible_rows(&self.nodes, &open);
+        let was: HashSet<&String> = before.iter().collect();
+        let will: HashSet<&String> = after.iter().collect();
+        let entering: Vec<String> = after.iter().filter(|r| !was.contains(r)).cloned().collect();
+        let leaving: Vec<String> = before
+            .iter()
+            .filter(|r| !will.contains(r))
+            .cloned()
+            .collect();
+        let shown_open = std::mem::replace(&mut self.open_folders, open);
+        let (entering_rows, rows) = if !leaving.is_empty() {
+            (false, leaving)
+        } else {
+            (true, entering)
+        };
+        if rows.is_empty() {
+            return;
+        }
+        self.tree_run += 1;
+        let run = self.tree_run;
+        self.tree_motion = Some(TreeMotion {
+            entering: entering_rows,
+            run,
+            rows: rows
+                .into_iter()
+                .enumerate()
+                .map(|(i, id)| (id, i))
+                .collect(),
+            shown_open,
+        });
+        let span = if entering_rows {
+            motion::list_in_span()
+        } else {
+            motion::list_out_span()
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(span).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.tree_motion.as_ref().is_some_and(|m| m.run == run) {
+                    this.tree_motion = None;
+                    this.refresh_tree(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// A folder opened or closed by hand. Not while filtering: then every
@@ -404,13 +466,17 @@ impl Workspace {
         if !self.filter.read(cx).value().trim().is_empty() {
             return;
         }
+        let mut open = self.open_folders.clone();
         let changed = match event {
-            TreeEvent::Expanded(id) => self.open_folders.insert(id.to_string()),
-            TreeEvent::Collapsed(id) => self.open_folders.remove(id.as_ref()),
+            TreeEvent::Expanded(id) => open.insert(id.to_string()),
+            TreeEvent::Collapsed(id) => open.remove(id.as_ref()),
         };
         if changed {
+            self.set_open_folders(open, cx);
             self.save_folders(cx);
-            cx.notify();
+            // Re-set the rows: a closing folder stays open while its rows
+            // fade.
+            self.refresh_tree(cx);
         }
     }
 
@@ -509,12 +575,20 @@ impl Workspace {
             return;
         };
         for label in list.split(',').map(str::trim) {
-            if label == "Sidebar" {
-                // Toggles the sidebar once the window has settled (with
-                // LIBRETUNE_DEBUG_SLOW_MOTION, to see it move).
-                cx.spawn(async |this, cx| {
+            if label == "Sidebar" || label == "Folders" {
+                // Toggles the sidebar, or opens/closes every folder, once
+                // the window has settled (with LIBRETUNE_DEBUG_SLOW_MOTION,
+                // to see it move).
+                let folders = label == "Folders";
+                cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(2)).await;
-                    let _ = this.update(cx, |w, cx| w.toggle_sidebar(cx));
+                    let _ = this.update(cx, |w, cx| {
+                        if folders {
+                            w.toggle_expand_all(cx)
+                        } else {
+                            w.toggle_sidebar(cx)
+                        }
+                    });
                 })
                 .detach();
             } else if let Some(rest) = label.strip_prefix("Settings") {
@@ -1077,6 +1151,11 @@ impl Workspace {
         });
         let caption = lt.text(text::CAPTION);
         let resize_handle = self.resize_handle(&lt, cx);
+        let tree_motion = Rc::new(
+            self.tree_motion
+                .as_ref()
+                .map(|m| (m.entering, m.run, m.rows.clone())),
+        );
         let on_right = self.layout.sidebar_side == Side::Right;
         v_flex()
             .relative()
@@ -1174,15 +1253,27 @@ impl Workspace {
                     let found_inside = inside.get(&id).cloned();
                     let searched = found_inside.is_some();
                     let this = this.clone();
+                    // A row a folder is adding or removing comes or goes.
+                    let moving = tree_motion
+                        .as_ref()
+                        .as_ref()
+                        .and_then(|(entering, run, rows)| {
+                            rows.get(&id).map(|i| (*entering, *run, *i))
+                        });
                     ListItem::new(ix)
                         .h(px(row_height))
                         .p_0()
                         .rounded(px(6.))
-                        .when(active, |row| row.bg(colors.accent_tint))
-                        .child(
+                        .child(tree_row_motion(
+                            moving,
+                            &id,
+                            // The open page's highlight is on the content,
+                            // so it comes and goes with the row.
                             h_flex()
                                 .w_full()
                                 .h_full()
+                                .rounded(px(6.))
+                                .when(active, |row| row.bg(colors.accent_tint))
                                 .gap(px(8.))
                                 .pl(px(8. + entry.depth() as f32 * TREE_INDENT))
                                 .pr(px(8.))
@@ -1223,7 +1314,7 @@ impl Workspace {
                                             )),
                                     )
                                 }),
-                        )
+                        ))
                         .on_click(move |_, _, cx| {
                             let id = id.clone();
                             let _ = this.update(cx, |w, cx| w.open_node(&id, cx));
@@ -2009,6 +2100,34 @@ impl Workspace {
 }
 
 /// A tab being dragged to a new place; also draws itself under the pointer.
+/// Sidebar rows a folder change is bringing in or taking out.
+struct TreeMotion {
+    entering: bool,
+    run: u64,
+    /// Row id → its place among the moving rows (for the cascade).
+    rows: HashMap<String, usize>,
+    /// The folders shown open while rows leave (the ones open before).
+    shown_open: BTreeSet<String>,
+}
+
+/// A sidebar row's content, coming in or going out with a folder.
+fn tree_row_motion(moving: Option<(bool, u64, usize)>, id: &str, row: Div) -> AnyElement {
+    match moving {
+        Some((true, run, index)) => motion::list_in(
+            ElementId::NamedInteger(format!("tree-in-{id}").into(), run),
+            index,
+            row,
+        )
+        .into_any_element(),
+        Some((false, run, _)) => motion::list_out(
+            ElementId::NamedInteger(format!("tree-out-{id}").into(), run),
+            row,
+        )
+        .into_any_element(),
+        None => row.into_any_element(),
+    }
+}
+
 #[derive(Clone)]
 struct DraggedTab {
     pane: PaneId,
