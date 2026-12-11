@@ -86,15 +86,66 @@ fn main() {
                 }),
                 ..TitleBar::window_options()
             };
+            #[cfg(debug_assertions)]
+            let options = WindowOptions {
+                focus: !screenshot_run(),
+                ..options
+            };
             gpui_kit::open_window(options, cx, move |window, cx| {
+                #[cfg(all(debug_assertions, target_os = "macos"))]
+                if screenshot_run() {
+                    pass_clicks_through(window);
+                }
                 let workspace = cx.new(|cx| Workspace::new(backend, events, layout, window, cx));
                 workspace::install_actions(workspace.downgrade(), cx);
                 workspace
             })
             .detach();
-            cx.activate(true);
+            #[cfg(debug_assertions)]
+            let activate = !screenshot_run();
+            #[cfg(not(debug_assertions))]
+            let activate = true;
+            if activate {
+                cx.activate(true);
+            }
         });
     drop(runtime);
+}
+
+/// Debug builds: a run on scratch data (`LIBRETUNE_DEBUG_DATA`) is a
+/// screenshot run. Its window must never take the user's input: it opens
+/// without focus, doesn't bring the app forward, floats (so it keeps being
+/// drawn) and lets clicks through to whatever is under it (someone clicking their own LibreTune window where
+/// this one appeared would otherwise change this run's settings).
+#[cfg(debug_assertions)]
+fn screenshot_run() -> bool {
+    std::env::var_os("LIBRETUNE_DEBUG_DATA").is_some()
+}
+
+#[cfg(all(debug_assertions, target_os = "macos"))]
+fn pass_clicks_through(window: &Window) {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Bool};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return;
+    };
+    let view = appkit.ns_view.as_ptr().cast::<AnyObject>();
+    // SAFETY: the handle's view is the live NSView of this window, on the
+    // main thread; `window` and `setIgnoresMouseEvents:` are plain AppKit.
+    unsafe {
+        let ns_window: *mut AnyObject = msg_send![view, window];
+        if !ns_window.is_null() {
+            let _: () = msg_send![ns_window, setIgnoresMouseEvents: Bool::YES];
+            // Floating, so it stays drawn: macOS stops drawing a window
+            // hidden behind others. Clicks still pass through to them.
+            let _: () = msg_send![ns_window, setLevel: 3isize];
+            let _: () = msg_send![ns_window, orderFrontRegardless];
+        }
+    }
 }
 
 /// Where the window opens: where it was left, when that's still on a

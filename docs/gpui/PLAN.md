@@ -36,7 +36,9 @@ LIBRETUNE_DEBUG_OPEN=Settings LIBRETUNE_DEBUG_SETTINGS_SEARCH="status bar" cargo
 label, and `LIBRETUNE_DEBUG_SIZE=900x700` sets the first window's size, for
 screenshots. `LIBRETUNE_DEBUG_DATA=<folder>` uses that folder instead of the
 real app data (appearance, layout, pane layouts), so test runs never change
-the user's. The appearance is saved in `appearance.json` in the
+the user's. Such a run is a screenshot run: its window floats without focus,
+doesn't bring the app forward, and lets clicks through (macOS), so it never
+takes input meant for the user's own LibreTune window. The appearance is saved in `appearance.json` in the
 app data folder.
 
 Until M5 adds the project picker it starts the built-in demo ECU. It keeps
