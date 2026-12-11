@@ -27,6 +27,7 @@ cargo run -p libretune-gpui          # uses the saved appearance (Settings, ⌘,
 cargo run --release -p libretune-gpui   # judge smoothness here: debug GPUI is far slower
 LIBRETUNE_APPEARANCE=day cargo run -p libretune-gpui   # night/day for this run only
 LIBRETUNE_DEBUG_OPEN="Trigger,Settings:Units" cargo run -p libretune-gpui
+LIBRETUNE_DEBUG_SEARCH="dwell" cargo run -p libretune-gpui   # start with a sidebar search
 ```
 
 `LIBRETUNE_DEBUG_OPEN` (debug builds only) opens tabs at start by sidebar

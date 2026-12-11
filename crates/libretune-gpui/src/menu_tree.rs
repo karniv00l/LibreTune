@@ -3,7 +3,8 @@
 //! The INI's menus live only here (not in the menu bar): each top-level INI
 //! menu becomes a group, its entries the rows under it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use libretune_core::ini::{Menu, MenuItem};
 
@@ -210,31 +211,100 @@ pub fn find_target<'a>(nodes: &'a [Node], target: &str) -> Option<&'a Node> {
     })
 }
 
-/// The rows matching `query` (case-insensitive, in the label or the INI
-/// name), with the groups that lead to them. A group whose own label matches
-/// keeps all its rows. An empty query keeps everything.
-pub fn filter(nodes: &[Node], query: &str) -> Vec<Node> {
+/// What the sidebar shows for a search.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Found {
+    /// The matching rows, with the groups that lead to them.
+    pub nodes: Vec<Node>,
+    /// How many rows (not groups) are shown.
+    pub rows: usize,
+    /// Rows found by something inside them, not their own name: row id →
+    /// the field (or axis, panel, ...) that matched.
+    pub inside: HashMap<String, String>,
+}
+
+/// The rows matching `query` (case-insensitive): in the label, the INI name,
+/// or, through `index` (INI name → the words inside it: field labels and
+/// names, axes, panels; the backend's `get_searchable_index`), in what the
+/// row opens. A group whose own label matches keeps all its rows. An empty
+/// query keeps everything.
+pub fn search(nodes: &[Node], query: &str, index: &HashMap<String, Vec<String>>) -> Found {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
-        return nodes.to_vec();
+        return Found {
+            nodes: nodes.to_vec(),
+            ..Found::default()
+        };
     }
-    fn keep(node: &Node, query: &str) -> Option<Node> {
-        let hit =
+    fn rows(node: &Node) -> usize {
+        match node.kind {
+            Kind::Group => node.children.iter().map(rows).sum(),
+            _ => 1,
+        }
+    }
+    fn keep(
+        node: &Node,
+        query: &str,
+        index: &HashMap<String, Vec<String>>,
+        found: &mut Found,
+    ) -> Option<Node> {
+        let named =
             node.label.to_lowercase().contains(query) || node.target.to_lowercase().contains(query);
-        if hit {
+        if named {
+            found.rows += rows(node);
+            return Some(node.clone());
+        }
+        if node.kind != Kind::Group {
+            let term = index
+                .get(&node.target)?
+                .iter()
+                .find(|term| !term.trim().is_empty() && term.to_lowercase().contains(query))?;
+            found.rows += 1;
+            found
+                .inside
+                .insert(node.id.clone(), term.trim().to_string());
             return Some(node.clone());
         }
         let children: Vec<Node> = node
             .children
             .iter()
-            .filter_map(|c| keep(c, query))
+            .filter_map(|c| keep(c, query, index, found))
             .collect();
         (!children.is_empty()).then(|| Node {
             children,
             ..node.clone()
         })
     }
-    nodes.iter().filter_map(|n| keep(n, &query)).collect()
+    let mut found = Found::default();
+    found.nodes = nodes
+        .iter()
+        .filter_map(|n| keep(n, &query, index, &mut found))
+        .collect();
+    found
+}
+
+/// Where `query` occurs in `text`, ignoring case, as byte ranges of `text`
+/// (for highlighting). None when lower-casing changes the text's length,
+/// which a few non-English letters do.
+pub fn match_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
+    let query = query.trim().to_lowercase();
+    let lower = text.to_lowercase();
+    if query.is_empty() || lower.len() != text.len() {
+        return Vec::new();
+    }
+    lower
+        .match_indices(&query)
+        .map(|(start, hit)| start..start + hit.len())
+        .collect()
+}
+
+/// The first row that opens something, depth first (Enter in the search
+/// opens it).
+pub fn first_row(nodes: &[Node]) -> Option<&Node> {
+    nodes.iter().find_map(|n| match n.kind {
+        Kind::Group => first_row(&n.children),
+        _ => Some(n),
+    })
 }
 
 /// The ids from the top down to the first node labelled `label`.
@@ -253,9 +323,13 @@ pub fn path_to_label(nodes: &[Node], label: &str) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build, clean_label, filter, find, path_to_label, Kind};
+    use super::{build, clean_label, find, first_row, match_ranges, path_to_label, search, Kind};
     use libretune_core::ini::{Menu, MenuItem};
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
+
+    fn filter(tree: &[super::Node], query: &str) -> Vec<super::Node> {
+        search(tree, query, &HashMap::new()).nodes
+    }
 
     fn dialog(label: &str, target: &str) -> MenuItem {
         MenuItem::Dialog {
@@ -429,6 +503,66 @@ mod tests {
         );
         assert!(filter(&tree, "nothing like it").is_empty());
         assert_eq!(filter(&tree, "  "), tree);
+    }
+
+    #[test]
+    fn searching_finds_rows_by_the_fields_inside_them() {
+        let tree = build(
+            &[
+                menu(
+                    "Fuel",
+                    vec![
+                        table("VE Table", "veTable1Map"),
+                        dialog("Injectors", "injDlg"),
+                    ],
+                ),
+                menu("Ignition", vec![table("Spark Table", "sparkMap")]),
+            ],
+            &HashSet::new(),
+        );
+        let index: HashMap<String, Vec<String>> = [
+            (
+                "injDlg",
+                vec!["", "Injector Flow", "reqFuel", "Required fuel"],
+            ),
+            ("sparkMap", vec!["Spark Table", "rpmBins"]),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.into_iter().map(String::from).collect()))
+        .collect();
+
+        let found = search(&tree, "REQ", &index);
+        assert_eq!(found.rows, 1);
+        let injectors = &found.nodes[0].children[0];
+        assert_eq!(injectors.label, "Injectors");
+        assert_eq!(
+            found.inside[&injectors.id], "reqFuel",
+            "the first matching field"
+        );
+
+        let found = search(&tree, "table", &index);
+        assert_eq!(found.rows, 2);
+        assert!(found.inside.is_empty(), "their own names matched");
+
+        let found = search(&tree, "ignition", &index);
+        assert_eq!(found.rows, 1, "a matching group counts its rows");
+        assert_eq!(first_row(&found.nodes).unwrap().label, "Spark Table");
+
+        let none = search(&tree, "boost", &index);
+        assert_eq!((none.rows, none.nodes.len()), (0, 0));
+        assert!(first_row(&none.nodes).is_none());
+    }
+
+    #[test]
+    fn matches_are_found_for_highlighting_ignoring_case() {
+        assert_eq!(match_ranges("VE Table", "ta"), vec![3..5]);
+        assert_eq!(match_ranges("Table table", "TABLE"), [0..5, 6..11]);
+        assert_eq!(match_ranges("Zündung", "dung"), vec![4..8]);
+        assert!(match_ranges("VE Table", " ").is_empty());
+        assert!(
+            match_ranges("İ", "i").is_empty(),
+            "lower-casing changed its length"
+        );
     }
 
     #[test]

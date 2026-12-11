@@ -33,6 +33,8 @@ actions!(
         Disconnect,
         // View
         ToggleSidebar,
+        /// ⌘K or "/": the sidebar's search, until M9's command palette.
+        SearchSidebar,
         SidebarOnLeft,
         SidebarOnRight,
         NextTab,
@@ -94,6 +96,9 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         primary!("shift-c", Connect),
         primary!("shift-d", Disconnect),
         primary!("\\", ToggleSidebar),
+        primary!("k", SearchSidebar),
+        // "/" only when not typing in a text box.
+        KeyBinding::new("/", SearchSidebar, Some("Workspace && !Input")),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
         primary!("=", TextLarger),
@@ -145,6 +150,7 @@ pub fn menus() -> Vec<Menu> {
         ]),
         Menu::new("View").items([
             MenuItem::action("Show/Hide Sidebar", ToggleSidebar),
+            MenuItem::action("Search the Sidebar", SearchSidebar),
             MenuItem::action("Sidebar on the Left", SidebarOnLeft),
             MenuItem::action("Sidebar on the Right", SidebarOnRight),
             MenuItem::separator(),

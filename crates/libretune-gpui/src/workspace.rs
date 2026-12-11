@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{tree, TreeEvent, TreeItem, TreeState};
@@ -21,7 +21,7 @@ use libretune_core::protocol::ConnectionState;
 use crate::app_menus::{
     CloseTab, CloseWindow, FocusNextPane, FocusPreviousPane, MergePanes, Minimize,
     MoveTabToNextPane, MoveTabToPreviousPane, NextTab, OpenSettings, PreviousTab, Quit,
-    SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleSidebar, Zoom,
+    SearchSidebar, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -73,6 +73,10 @@ pub struct Workspace {
     rate: RateMeter,
     error: Option<String>,
     nodes: Vec<Node>,
+    /// The words inside each INI item (`Loaded::index`).
+    search_index: HashMap<String, Vec<String>>,
+    /// The sidebar's current search result.
+    found: menu_tree::Found,
     tree: Entity<TreeState>,
     filter: Entity<InputState>,
     /// Folders open (the default) or closed, for the expand/collapse-all button.
@@ -115,6 +119,8 @@ struct Loaded {
     channel_info: Vec<ChannelInfo>,
     menus: Vec<libretune_core::ini::Menu>,
     curves: HashSet<String>,
+    /// INI name → the words inside it, for the sidebar search.
+    index: HashMap<String, Vec<String>>,
 }
 
 impl Workspace {
@@ -134,11 +140,15 @@ impl Workspace {
         })
         .detach();
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
-        cx.subscribe_in(&filter, window, |this, _, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.refresh_tree(cx);
-            }
-        })
+        cx.subscribe_in(
+            &filter,
+            window,
+            |this, _, event: &InputEvent, _, cx| match event {
+                InputEvent::Change => this.refresh_tree(cx),
+                InputEvent::PressEnter { .. } => this.open_first_result(cx),
+                _ => {}
+            },
+        )
         .detach();
         // Remember where the window is, to open it there next time.
         cx.observe_window_bounds(window, |this, window, cx| this.window_moved(window, cx))
@@ -174,6 +184,8 @@ impl Workspace {
             rate: RateMeter::default(),
             error: None,
             nodes: Vec::new(),
+            search_index: HashMap::new(),
+            found: menu_tree::Found::default(),
             tree,
             filter,
             open_folders: BTreeSet::new(),
@@ -259,6 +271,8 @@ impl Workspace {
                         channel_info: b.get_available_channels().await?,
                         menus: b.get_menu_tree(None).await?,
                         curves: b.get_curves().await?.into_iter().map(|c| c.name).collect(),
+                        // Searching by name still works without it.
+                        index: b.get_searchable_index().await.unwrap_or_default(),
                     })
                 })
                 .await
@@ -280,6 +294,7 @@ impl Workspace {
         self.channels = loaded.channels;
         self.channel_info = loaded.channel_info;
         self.nodes = menu_tree::build(&loaded.menus, &loaded.curves);
+        self.search_index = loaded.index;
         self.restore_panes(cx);
         self.restore_folders(cx);
         self.refresh_tree(cx);
@@ -291,13 +306,15 @@ impl Workspace {
     /// While filtering, every folder is open so the matches show.
     fn refresh_tree(&mut self, cx: &mut Context<Self>) {
         let query = self.filter.read(cx).value().to_string();
-        let shown = menu_tree::filter(&self.nodes, &query);
+        let found = menu_tree::search(&self.nodes, &query, &self.search_index);
         let filtering = !query.trim().is_empty();
         let open = &self.open_folders;
-        let items: Vec<TreeItem> = shown
+        let items: Vec<TreeItem> = found
+            .nodes
             .iter()
             .map(|n| tree_item(n, open, filtering))
             .collect();
+        self.found = found;
         self.tree.update(cx, |tree, cx| tree.set_items(items, cx));
         cx.notify();
     }
@@ -381,6 +398,19 @@ impl Workspace {
     /// for screenshots.
     #[cfg(debug_assertions)]
     fn debug_open(&mut self, cx: &mut Context<Self>) {
+        // LIBRETUNE_DEBUG_SEARCH="fuel": start with that in the sidebar search.
+        if let Ok(query) = std::env::var("LIBRETUNE_DEBUG_SEARCH") {
+            let filter = self.filter.clone();
+            let handle = self.window;
+            let this = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    filter.update(cx, |input, cx| input.set_value(query, window, cx))
+                });
+                // Setting the text from code sends no Change event.
+                let _ = this.update(cx, |w, cx| w.refresh_tree(cx));
+            });
+        }
         let Ok(list) = std::env::var("LIBRETUNE_DEBUG_OPEN") else {
             return;
         };
@@ -633,6 +663,42 @@ impl Workspace {
         cx.notify();
     }
 
+    /// ⌘K or "/": into the sidebar's search (showing the sidebar, and
+    /// leaving Settings, if need be).
+    pub fn search_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.close_settings(cx);
+        if !self.layout.sidebar_visible {
+            self.layout.sidebar_visible = true;
+            self.save_layout(cx);
+        }
+        let filter = self.filter.clone();
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                filter.update(cx, |input, cx| input.focus(window, cx))
+            });
+        });
+        cx.notify();
+    }
+
+    /// Esc in the search: clear it and give the focus back.
+    fn leave_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        window.focus(&self.focus, cx);
+        self.refresh_tree(cx);
+    }
+
+    /// Enter in the search: open the first result.
+    fn open_first_result(&mut self, cx: &mut Context<Self>) {
+        if self.filter.read(cx).value().trim().is_empty() {
+            return;
+        }
+        if let Some(id) = menu_tree::first_row(&self.found.nodes).map(|n| n.id.clone()) {
+            self.open_node(&id, cx);
+        }
+    }
+
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.layout.sidebar_visible = !self.layout.sidebar_visible;
         self.save_layout(cx);
@@ -809,6 +875,14 @@ impl Workspace {
         let row_size = lt.text(text::ROW);
         let row_height = lt.metrics.tree;
         let any_open = !self.open_folders.is_empty();
+        let query = self.filter.read(cx).value().trim().to_string();
+        let inside = Rc::new(self.found.inside.clone());
+        let results = (!query.is_empty()).then(|| match self.found.rows {
+            0 => format!("No results for “{query}”"),
+            1 => "1 result".to_string(),
+            n => format!("{n} results"),
+        });
+        let caption = lt.text(text::CAPTION);
         let resize_handle = self.resize_handle(&lt, cx);
         let on_right = self.layout.sidebar_side == Side::Right;
         v_flex()
@@ -851,7 +925,10 @@ impl Workspace {
                                     .appearance(false)
                                     .cleanable(true)
                                     .h(px(28.)),
-                            ),
+                            )
+                            .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                                this.leave_search(window, cx)
+                            })),
                     )
                     .child(
                         bar_button(
@@ -873,6 +950,13 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_expand_all(cx))),
                     ),
             )
+            .children(results.map(|line| {
+                div()
+                    .px(px(10.))
+                    .text_size(caption)
+                    .text_color(colors.faint)
+                    .child(line)
+            }))
             .child(div().flex_1().min_h_0().child(tree(
                 &self.tree,
                 move |ix, entry, _selected, _window, _cx| {
@@ -885,6 +969,17 @@ impl Workspace {
                         && node.is_some_and(|n| Some(&n.target) == active_target.as_ref());
                     let top_group = kind == Kind::Group && entry.depth() == 0;
                     let icon_color = if active { colors.accent } else { colors.faint };
+                    let label = item.label.clone();
+                    let ranges = menu_tree::match_ranges(&label, &query);
+                    let mark = HighlightStyle {
+                        color: Some(colors.accent),
+                        font_weight: Some(FontWeight::SEMIBOLD),
+                        ..Default::default()
+                    };
+                    let label = StyledText::new(label)
+                        .with_highlights(ranges.into_iter().map(|r| (r, mark)));
+                    let found_inside = inside.get(&id).cloned();
+                    let searched = found_inside.is_some();
                     let this = this.clone();
                     ListItem::new(ix)
                         .h(px(row_height))
@@ -909,7 +1004,32 @@ impl Workspace {
                                         .size(px(15.))
                                         .text_color(icon_color),
                                 )
-                                .child(div().truncate().child(item.label.clone())),
+                                .child(
+                                    div()
+                                        .when(searched, |d| d.max_w(relative(0.66)))
+                                        .when(!searched, |d| d.flex_1())
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(label),
+                                )
+                                // Found by a field inside it: which one.
+                                // Its name keeps up to two thirds of the row;
+                                // the field gives way first.
+                                .when_some(found_inside, |row, field| {
+                                    let ranges = menu_tree::match_ranges(&field, &query);
+                                    row.child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(caption)
+                                            .text_color(colors.muted)
+                                            .font_weight(FontWeight::NORMAL)
+                                            .child(StyledText::new(field).with_highlights(
+                                                ranges.into_iter().map(|r| (r, mark)),
+                                            )),
+                                    )
+                                }),
                         )
                         .on_click(move |_, _, cx| {
                             let id = id.clone();
@@ -1577,6 +1697,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<NextTab>(&workspace, cx, |w, cx| w.cycle_tab(true, cx));
     on::<PreviousTab>(&workspace, cx, |w, cx| w.cycle_tab(false, cx));
     on::<ToggleSidebar>(&workspace, cx, |w, cx| w.toggle_sidebar(cx));
+    on::<SearchSidebar>(&workspace, cx, |w, cx| w.search_sidebar(cx));
     on::<SidebarOnLeft>(&workspace, cx, |w, cx| w.set_sidebar_side(Side::Left, cx));
     on::<SidebarOnRight>(&workspace, cx, |w, cx| w.set_sidebar_side(Side::Right, cx));
     on::<SplitRight>(&workspace, cx, |w, cx| w.split(Edge::Right, cx));

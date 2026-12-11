@@ -101,11 +101,11 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Items whose condition fails are shown disabled, with the tooltip "Condition not met: <expr>"
 - [ ] Header shows the project name
 - [ ] Per-node icons from label keywords (~60 rules) with per-type defaults — `utils/nodeIcons.tsx`
-- [ ] Search box: Ctrl/⌘+K or "/" focuses it, Esc clears and blurs, × clears
-  - [ ] Matches label, id and the deep field index (`get_searchable_index`)
+- [ ] Search box: Ctrl/⌘+K or "/" focuses it, Esc clears and blurs, × clears *(GPUI: built, waiting for the hand test; "/" only when not typing in a text box; also View › Search the Sidebar; Enter opens the first result)*
+  - [ ] Matches label, id and the deep field index (`get_searchable_index`) *(GPUI: built; a row found by a field inside it shows that field, faint, beside its name)*
   - [ ] Keeps parent folders and expands them while searching; restores the previous expansion afterwards *(GPUI: built for the filter box)*
-  - [ ] Highlights matches; "N results" / "No results for …"
-  - [ ] The search term goes to the opened dialog, which scrolls to and flashes the matching field — `services/openTarget.ts`
+  - [ ] Highlights matches; "N results" / "No results for …" *(GPUI: built)*
+  - [ ] The search term goes to the opened dialog, which scrolls to and flashes the matching field — `services/openTarget.ts` *(waits for M3's dialogs)*
 - [ ] Expand All / Collapse All toggle *(GPUI: collapses all when any folder is open, else opens all)*
 - [ ] Expanded folders saved (`sidebar_expanded_ids`); ids that no longer exist are pruned *(GPUI: per project, `sidebar/<project>.json`; built, waiting for the hand test)*
 - [ ] The main window reopens where it was left: place, size, maximized or full screen; centred instead when its display is gone (`layout.json`) *(new in GPUI: React only remembers pop-outs; built, waiting for the hand test)*
