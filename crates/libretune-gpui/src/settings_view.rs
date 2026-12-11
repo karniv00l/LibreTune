@@ -5,6 +5,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
+use crate::app_menus::{SidebarOnLeft, SidebarOnRight};
+use crate::layout::Side;
 use crate::look::{self, Density, Lt, Mode, TextSize, Variant};
 use crate::theme::text;
 use crate::ui::{page_heading, segmented};
@@ -20,7 +22,9 @@ pub const ACCENTS: [(&str, Option<&str>); 7] = [
     ("Violet", Some("#9a7cf0")),
 ];
 
-pub fn render(cx: &mut App) -> impl IntoElement {
+/// `sidebar` is where the sidebar is now (it's the window layout's, not the
+/// look's, so the workspace passes it in).
+pub fn render(sidebar: Side, cx: &mut App) -> impl IntoElement {
     let lt = Lt::get(cx).clone();
     let look = lt.look.clone();
     let colors = lt.colors;
@@ -118,6 +122,21 @@ pub fn render(cx: &mut App) -> impl IntoElement {
                         &lt,
                         |t, cx| look::change(cx, |l| l.text_size = t),
                     ),
+                ))
+                .child(row(
+                    &lt,
+                    "Sidebar",
+                    "Which side of the window the menus tree is on. Also in View.",
+                    segmented(
+                        "sidebar-side",
+                        vec![("Left", Side::Left), ("Right", Side::Right)],
+                        sidebar,
+                        &lt,
+                        |side, cx| match side {
+                            Side::Left => cx.dispatch_action(&SidebarOnLeft),
+                            Side::Right => cx.dispatch_action(&SidebarOnRight),
+                        },
+                    ),
                 )),
         )
 }
@@ -130,25 +149,31 @@ fn row(
     control: impl IntoElement,
 ) -> impl IntoElement {
     let colors = lt.colors;
+    // In a narrow pane the control wraps under its name instead of being
+    // clipped.
     h_flex()
         .w_full()
+        .flex_wrap()
         .justify_between()
-        .gap(px(16.))
+        .gap_x(px(16.))
+        .gap_y(px(10.))
         .py(px(14.))
         .border_b_1()
         .border_color(colors.border)
         .child(
             v_flex()
+                .flex_1()
+                .min_w(px(200.))
                 .gap(px(2.))
                 .child(div().text_size(lt.text(text::ROW)).child(title))
                 .child(
                     div()
-                        .w(px(300.))
+                        .max_w(px(300.))
                         .text_size(lt.text(text::SMALL))
                         .text_color(colors.muted)
                         .line_height(relative(1.4))
                         .child(hint),
                 ),
         )
-        .child(control)
+        .child(div().flex_shrink_0().child(control))
 }

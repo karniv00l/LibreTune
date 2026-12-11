@@ -33,6 +33,8 @@ actions!(
         Disconnect,
         // View
         ToggleSidebar,
+        SidebarOnLeft,
+        SidebarOnRight,
         NextTab,
         PreviousTab,
         // View › Panes (#424)
@@ -143,6 +145,8 @@ pub fn menus() -> Vec<Menu> {
         ]),
         Menu::new("View").items([
             MenuItem::action("Show/Hide Sidebar", ToggleSidebar),
+            MenuItem::action("Sidebar on the Left", SidebarOnLeft),
+            MenuItem::action("Sidebar on the Right", SidebarOnRight),
             MenuItem::separator(),
             MenuItem::action("Next Tab", NextTab),
             MenuItem::action("Previous Tab", PreviousTab),

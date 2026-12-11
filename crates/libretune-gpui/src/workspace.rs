@@ -20,12 +20,12 @@ use libretune_core::protocol::ConnectionState;
 
 use crate::app_menus::{
     CloseTab, CloseWindow, FocusNextPane, FocusPreviousPane, MergePanes, Minimize,
-    MoveTabToNextPane, MoveTabToPreviousPane, NextTab, OpenSettings, PreviousTab, Quit, SplitDown,
-    SplitRight, ToggleSidebar, Zoom,
+    MoveTabToNextPane, MoveTabToPreviousPane, NextTab, OpenSettings, PreviousTab, Quit,
+    SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
-use crate::layout::{clamp_sidebar, title_fit, Layout, SIDEBAR_DEFAULT};
+use crate::layout::{clamp_sidebar, title_fit, Layout, Side, SIDEBAR_DEFAULT};
 use crate::leaving::{self, Answer, TuneState};
 use crate::look::{AppData, Lt};
 use crate::menu_tree::{self, Kind, Node};
@@ -456,6 +456,13 @@ impl Workspace {
         self.window
     }
 
+    pub fn set_sidebar_side(&mut self, side: Side, cx: &mut Context<Self>) {
+        self.layout.sidebar_side = side;
+        self.layout.sidebar_visible = true;
+        self.save_layout(cx);
+        cx.notify();
+    }
+
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.layout.sidebar_visible = !self.layout.sidebar_visible;
         self.save_layout(cx);
@@ -526,7 +533,10 @@ impl Workspace {
                 .child(
                     bar_button(
                         "toggle-sidebar",
-                        icon::SIDEBAR,
+                        match self.layout.sidebar_side {
+                            Side::Left => icon::SIDEBAR,
+                            Side::Right => icon::SIDEBAR_RIGHT,
+                        },
                         None,
                         SIDEBAR_TOOLTIP,
                         true,
@@ -630,13 +640,15 @@ impl Workspace {
         let row_height = lt.metrics.tree;
         let expand_all = self.expand_all;
         let resize_handle = self.resize_handle(&lt, cx);
+        let on_right = self.layout.sidebar_side == Side::Right;
         v_flex()
             .relative()
             .w(px(self.layout.sidebar_width))
             .h_full()
             .flex_shrink_0()
             .bg(colors.panel)
-            .border_r_1()
+            .when(on_right, |s| s.border_l_1())
+            .when(!on_right, |s| s.border_r_1())
             .border_color(colors.border)
             .gap(px(8.))
             .px(px(8.))
@@ -747,7 +759,9 @@ impl Workspace {
             .absolute()
             .top_0()
             .bottom_0()
-            .right_0()
+            // On the sidebar's inner edge, whichever side it is on.
+            .when(self.layout.sidebar_side == Side::Left, |d| d.right_0())
+            .when(self.layout.sidebar_side == Side::Right, |d| d.left_0())
             .w(px(5.))
             .cursor(CursorStyle::ResizeLeftRight)
             .hover(move |s| s.bg(grip))
@@ -1142,7 +1156,9 @@ impl Workspace {
                 .into_any_element(),
             Some(tab) => match tab.content {
                 Content::Dashboard => self.dashboard(lt).into_any_element(),
-                Content::Settings => settings_view::render(cx).into_any_element(),
+                Content::Settings => {
+                    settings_view::render(self.layout.sidebar_side, cx).into_any_element()
+                }
                 Content::Ini { kind, target } => {
                     placeholder(&tab.title, kind, &target, lt).into_any_element()
                 }
@@ -1265,6 +1281,10 @@ impl Render for Workspace {
         let lt = Lt::get(cx).clone();
         let title_bar = self.title_bar(window, cx);
         let sidebar = self.layout.sidebar_visible.then(|| self.sidebar(cx));
+        let (sidebar_left, sidebar_right) = match self.layout.sidebar_side {
+            Side::Left => (sidebar, None),
+            Side::Right => (None, sidebar),
+        };
         let root = self.panes.root().clone();
         let editor = self.node(&root, Vec::new(), cx);
         let status_bar = self.status_bar(cx);
@@ -1274,14 +1294,18 @@ impl Render for Workspace {
             .key_context("Workspace")
             // Dragging the sidebar's edge: the pointer may be anywhere.
             // Dragging a pane divider too.
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if !this.resizing && this.resizing_split.is_none() {
                     return;
                 }
                 if event.pressed_button != Some(MouseButton::Left) {
                     this.finish_resize(cx);
                 } else if this.resizing {
-                    this.set_sidebar_width(f32::from(event.position.x), cx);
+                    let width = this.layout.sidebar_side.width_at(
+                        f32::from(event.position.x),
+                        f32::from(window.viewport_size().width),
+                    );
+                    this.set_sidebar_width(width, cx);
                 } else {
                     this.drag_divider(event.position, cx);
                 }
@@ -1309,8 +1333,9 @@ impl Render for Workspace {
                 h_flex()
                     .flex_1()
                     .min_h_0()
-                    .children(sidebar)
-                    .child(div().flex_1().min_w_0().h_full().child(editor)),
+                    .children(sidebar_left)
+                    .child(div().flex_1().min_w_0().h_full().child(editor))
+                    .children(sidebar_right),
             )
             .child(status_bar)
     }
@@ -1378,6 +1403,8 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<NextTab>(&workspace, cx, |w, cx| w.cycle_tab(true, cx));
     on::<PreviousTab>(&workspace, cx, |w, cx| w.cycle_tab(false, cx));
     on::<ToggleSidebar>(&workspace, cx, |w, cx| w.toggle_sidebar(cx));
+    on::<SidebarOnLeft>(&workspace, cx, |w, cx| w.set_sidebar_side(Side::Left, cx));
+    on::<SidebarOnRight>(&workspace, cx, |w, cx| w.set_sidebar_side(Side::Right, cx));
     on::<SplitRight>(&workspace, cx, |w, cx| w.split(Edge::Right, cx));
     on::<SplitDown>(&workspace, cx, |w, cx| w.split(Edge::Bottom, cx));
     on::<FocusNextPane>(&workspace, cx, |w, cx| w.focus_next_pane(true, cx));

@@ -43,6 +43,10 @@ const EXTRA: &[(&str, &[u8])] = &[
         "icons/chevrons-down-up.svg",
         include_bytes!("../assets/icons/chevrons-down-up.svg"),
     ),
+    (
+        "icons/panel-right.svg",
+        include_bytes!("../assets/icons/panel-right.svg"),
+    ),
 ];
 
 /// Icon paths for the views (`Icon::empty().path(...)`).
@@ -56,6 +60,7 @@ pub mod icon {
     pub const AUTOTUNE: &str = "icons/wand-sparkles.svg";
     pub const LOG: &str = "icons/activity.svg";
     pub const COLLAPSE_ALL: &str = "icons/chevrons-down-up.svg";
+    pub const SIDEBAR_RIGHT: &str = "icons/panel-right.svg";
     // From gpui-kit's own set.
     pub const EXPAND_ALL: &str = "icons/chevrons-up-down.svg";
     pub const UNDO: &str = "icons/undo-2.svg";
@@ -139,6 +144,7 @@ mod tests {
             icon::DASHBOARD,
             icon::SETTINGS,
             icon::SIDEBAR,
+            icon::SIDEBAR_RIGHT,
             icon::CLOSE,
         ] {
             let svg = AppAssets

@@ -112,6 +112,7 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] std targets: `std_realtime` → Dashboard, `std_port_edit` → Port Editor, `std_ms2geno2` → AFR calibration, `std_ms2gentherm` → temperature calibration, `std_separator` → nothing, unknown → tried as a dialog — `App.tsx` (`handleStdTarget`)
 - [ ] Highlights the leaf of the active tab
 - [ ] Resizable width (150–400 px); show/hide saved (`sidebar_visible`)
+- [ ] Sidebar on the left or the right (View menu, Settings › Appearance), saved in `layout.json` *(new in GPUI)*
 
 ### Tabs — `components/tuner-ui/TabBar.tsx`, `App.tsx`
 - [ ] Tab strip with per-type icon and title; the active tab scrolls into view

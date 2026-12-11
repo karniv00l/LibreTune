@@ -16,6 +16,27 @@ pub const SIDEBAR_MAX: f32 = 420.0;
 pub struct Layout {
     pub sidebar_width: f32,
     pub sidebar_visible: bool,
+    pub sidebar_side: Side,
+}
+
+/// Which side of the window the sidebar is on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    #[default]
+    Left,
+    Right,
+}
+
+impl Side {
+    /// The sidebar's width with its outer edge at the window's side and its
+    /// inner edge at `pointer_x` (where the resize drag is).
+    pub fn width_at(self, pointer_x: f32, window_width: f32) -> f32 {
+        match self {
+            Side::Left => pointer_x,
+            Side::Right => window_width - pointer_x,
+        }
+    }
 }
 
 impl Default for Layout {
@@ -23,6 +44,7 @@ impl Default for Layout {
         Self {
             sidebar_width: SIDEBAR_DEFAULT,
             sidebar_visible: true,
+            sidebar_side: Side::Left,
         }
     }
 }
@@ -93,7 +115,24 @@ pub fn title_fit(window_width: f32, text_scale: f32) -> TitleFit {
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_sidebar, title_fit, Layout, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN};
+    use super::{
+        clamp_sidebar, title_fit, Layout, Side, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
+    };
+
+    #[test]
+    fn the_sidebar_side_is_saved_and_sets_which_way_a_drag_resizes() {
+        assert_eq!(Side::Left.width_at(300.0, 1200.0), 300.0);
+        assert_eq!(Side::Right.width_at(900.0, 1200.0), 300.0);
+        assert_eq!(Layout::default().sidebar_side, Side::Left);
+        let old: Layout = serde_json::from_str(r#"{"sidebar_width": 260}"#).unwrap();
+        assert_eq!(
+            old.sidebar_side,
+            Side::Left,
+            "older layout files default to the left"
+        );
+        let right: Layout = serde_json::from_str(r#"{"sidebar_side": "right"}"#).unwrap();
+        assert_eq!(right.sidebar_side, Side::Right);
+    }
 
     #[test]
     fn the_sidebar_width_stays_in_range() {
@@ -110,6 +149,7 @@ mod tests {
         let layout = Layout {
             sidebar_width: 312.0,
             sidebar_visible: false,
+            sidebar_side: Side::Right,
         };
         layout.save(&dir).unwrap();
         assert_eq!(Layout::load(&dir), layout);

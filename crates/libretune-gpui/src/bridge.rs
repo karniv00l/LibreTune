@@ -31,8 +31,16 @@ impl Paths {
     pub fn for_this_app() -> Self {
         let data = dirs::data_dir().unwrap_or_else(std::env::temp_dir);
         let documents = dirs::document_dir().unwrap_or_else(|| data.clone());
+        // Debug builds: LIBRETUNE_DEBUG_DATA=<folder> keeps a test run's
+        // settings and layouts out of the real ones.
+        #[cfg(debug_assertions)]
+        let app_data = std::env::var_os("LIBRETUNE_DEBUG_DATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| data.join("LibreTune-gpui"));
+        #[cfg(not(debug_assertions))]
+        let app_data = data.join("LibreTune-gpui");
         Self {
-            app_data: data.join("LibreTune-gpui"),
+            app_data,
             projects: documents.join("LibreTuneProjects-gpui"),
             // TODO(M10): ship it as a resource once the Tauri app is gone.
             demo_ini: PathBuf::from(concat!(

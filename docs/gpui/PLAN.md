@@ -30,7 +30,9 @@ LIBRETUNE_DEBUG_OPEN="Settings,Trigger" cargo run -p libretune-gpui
 
 `LIBRETUNE_DEBUG_OPEN` (debug builds only) opens tabs at start by sidebar
 label, and `LIBRETUNE_DEBUG_SIZE=900x700` sets the first window's size, for
-screenshots. The appearance is saved in `appearance.json` in the
+screenshots. `LIBRETUNE_DEBUG_DATA=<folder>` uses that folder instead of the
+real app data (appearance, layout, pane layouts), so test runs never change
+the user's. The appearance is saved in `appearance.json` in the
 app data folder.
 
 Until M5 adds the project picker it starts the built-in demo ECU. It keeps
