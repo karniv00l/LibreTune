@@ -1,0 +1,721 @@
+# GPUI parity checklist
+
+Every user-visible feature of the Tauri + React app, read from its source
+(`crates/libretune-app/src`, Tauri shell `crates/libretune-app/src-tauri/src`).
+The GPUI migration is done when every box in this file is ticked
+(see [PLAN.md](PLAN.md)).
+
+- **Ticking**: change `- [ ]` to `- [x]` once the feature works in
+  `crates/libretune-gpui` and has been tried by hand. A parent is ticked when
+  all its children are.
+- **Grouping**: items sit under the milestone that delivers them (M0–M9 in
+  PLAN.md). A menu item belongs to M1 even when what it opens comes later
+  (M1 only needs it to open something, even a placeholder).
+- **Paths**: after the `—` is where the feature lives in React, relative to
+  `crates/libretune-app/src/`.
+- **Dead or half-built in React**: marked *(React: …)*. Port the intent, not
+  the bug. Features nobody can reach in React are under "Decide: port or
+  drop" at the end. Ticking one of those means it was decided and done.
+- **Appendix**: lists the Tauri commands (= `Backend` methods). It is a
+  reference and is not ticked.
+
+## M0 — skeleton (done)
+
+- [x] Native window, one main window; closing it quits the app — `menus/buildMenuItems.ts` (`quitApp`)
+- [x] ⌘Q quits (native LibreTune app menu) — `menus/useNativeMacMenu.ts`
+- [x] Night/day appearance follows the system (Graphite night + day palette from `lt.css`) — `themes/`
+- [x] Backend bridge: realtime updates coalesced to one UI update per frame — `hooks/useRealtimeStream.ts`, `stores/realtimeStore.ts`
+- [x] INI front-page gauges shown live as readouts (INI title, units, digits, warn/danger colours) — `components/dashboards/TsDashboard.tsx`
+- [x] Status bar: live / waiting / error state, stream rate — `components/tuner-ui/StatusBar.tsx`
+- [x] Demo badge and ECU signature in the header — `components/WelcomeView.tsx`
+
+## M1 — app frame
+
+### Menus (macOS system menu bar; title-bar menus on Windows/Linux)
+- [ ] App menu (macOS): Services, Hide, Hide Others, Show All, Quit — `menus/useNativeMacMenu.ts`
+- [ ] Window menu (macOS): Minimize, Maximize, Close Window, Bring All to Front — `menus/useNativeMacMenu.ts`
+- [ ] Title-bar menu bar (Windows/Linux): Alt+access-key opens a menu, ←/→ between menus (skipping dividers), ↑/↓ in a menu, Enter, Esc, hover-switch, nested submenus, checked items, disabled items, shortcut column, "⋯ More menus" overflow — `components/tuner-ui/MenuBar.tsx`
+- [ ] Menu labels translated, with access keys and shortcuts in the locale strings — `i18n/locales/*/menu.json`
+- File menu, with a project open — `menus/buildMenuItems.ts`
+  - [ ] Connect ECU / New Project… (Ctrl/⌘+N)
+  - [ ] Import TS Project…
+  - [ ] Search for INI Online…
+  - [ ] Close Project
+  - [ ] Save Tune (Ctrl/⌘+S)
+  - [ ] Save Tune As… *(React: opens the same dialog as Save)*
+  - [ ] Load Tune… (Ctrl/⌘+O)
+  - [ ] Create Restore Point
+  - [ ] Restore Points…
+  - [ ] Tune History…
+  - [ ] Burn to ECU (Ctrl/⌘+B; disabled unless connected and modified)
+  - [ ] Exit
+- File menu, no project: Connect ECU / New Project…, Import TS Project…, Search for INI Online…, Settings…, Exit — `menus/buildMenuItems.ts`
+  - [ ] Settings… is in File only when no project is open (it moves to Tools)
+- Edit menu (project open only) — `menus/buildMenuItems.ts`
+  - [ ] Undo, Redo, Cut, Copy, Paste: OS edit roles on macOS, routed to the focused table/curve/text field *(React: elsewhere they only show a "use table controls" toast)*
+  - [ ] Select All (macOS role) — `menus/useNativeMacMenu.ts`
+  - [ ] Reset to Defaults (`reset_tune_to_defaults`, toast with the count)
+- View menu — `menus/buildMenuItems.ts`
+  - [ ] Dashboard (re-creates or activates the Dashboard tab)
+  - [ ] Toggle Sidebar
+  - [ ] Theme ▸ (checked list of themes)
+  - [ ] Enter Full Screen (macOS role) — `menus/useNativeMacMenu.ts`
+- Tools menu (items gated by INI capabilities, project and connection) — `menus/buildMenuItems.ts`
+  - [ ] AutoTune (needs a project)
+  - [ ] CAN Traffic Monitor (SLCAN) (always shown)
+  - [ ] Data Logging, Datalog Viewer…, Output Channel Status (INI has datalog entries or output channels)
+  - [ ] Tooth Logger, Composite Logger, Trigger Scope (INI has logger definitions)
+  - [ ] ECU Console (console support; needs a connection)
+  - [ ] ECU Lua Editor (INI has a luaScript constant)
+  - [ ] Update ECU Firmware… (INI has a DFU or OpenBLT command)
+  - [ ] Enter DFU Mode… (INI has a DFU command; needs a connection; confirm prompt)
+  - [ ] Table Compare
+  - [ ] Tune File Diff…
+  - [ ] Dyno Data…
+  - [ ] Math Channels…
+  - [ ] AFR Delay Test…
+  - [ ] Calibrate Throttle Sensor…
+  - [ ] Generate Base Map…
+  - [ ] Plugins…
+  - [ ] AI Assistant (checked toggle)
+  - [ ] ECU Connection…
+  - [ ] Settings…
+  - [ ] Check for Updates… (opens About, which checks right away)
+- Help menu — `menus/buildMenuItems.ts`
+  - [ ] User Manual
+  - [ ] Keyboard Shortcuts (manual at `reference/shortcuts`)
+  - [ ] About LibreTune
+- [ ] By design, no INI `[Menu]` entries in the menu bar (PLAN "Look"): they live only in the sidebar, so the `show_ecu_menus_in_menubar` setting and the three-zone divider layout are dropped — `menus/buildMenuItems.ts`
+
+### Toolbar — `menus/buildToolbarItems.tsx`, `components/tuner-ui/Toolbar.tsx`
+- [ ] Open tune (Load dialog)
+- [ ] Save tune (disabled with no definition)
+- [ ] Burn: red "burn pending" when connected and modified; tooltip says disconnected / pending / nothing to burn
+- [ ] Connect / Disconnect toggle (opens the ECU Connection dialog; shows active when connected)
+- [ ] Connection info: Rx/Tx bytes/s and runtime packet mode — `components/layout/ConnectionMetrics.tsx`
+- [ ] Realtime (goes to the Dashboard; INI has a front page or gauges)
+- [ ] Start/Stop logging (`start_logging` at 10 Hz / `stop_logging`; INI has datalog or output channels)
+- [ ] Settings
+- [ ] Overflow "more" menu when the toolbar is too narrow
+
+### Sidebar (INI menu tree) — `components/tuner-ui/Sidebar.tsx`, `utils/buildSidebarItems.ts`
+- [ ] Tree from INI menus: submenus are folders; table, dialog, std and help items are leaves
+- [ ] Items whose condition fails are shown disabled, with the tooltip "Condition not met: <expr>"
+- [ ] Header shows the project name
+- [ ] Per-node icons from label keywords (~60 rules) with per-type defaults — `utils/nodeIcons.tsx`
+- [ ] Search box: Ctrl/⌘+K or "/" focuses it, Esc clears and blurs, × clears
+  - [ ] Matches label, id and the deep field index (`get_searchable_index`)
+  - [ ] Keeps parent folders and expands them while searching; restores the previous expansion afterwards
+  - [ ] Highlights matches; "N results" / "No results for …"
+  - [ ] The search term goes to the opened dialog, which scrolls to and flashes the matching field — `services/openTarget.ts`
+- [ ] Expand All / Collapse All toggle
+- [ ] Expanded folders saved (`sidebar_expanded_ids`); ids that no longer exist are pruned
+- [ ] Click opens a leaf: std targets via the std handler, help topics via the help viewer, otherwise table → curve → dialog → port editor; an already-open tab is re-activated; toasts for "definition still loading" / "could not open" — `services/openTarget.ts`, `App.tsx`
+- [ ] std targets: `std_realtime` → Dashboard, `std_port_edit` → Port Editor, `std_ms2geno2` → AFR calibration, `std_ms2gentherm` → temperature calibration, `std_separator` → nothing, unknown → tried as a dialog — `App.tsx` (`handleStdTarget`)
+- [ ] Highlights the leaf of the active tab
+- [ ] Resizable width (150–400 px); show/hide saved (`sidebar_visible`)
+
+### Tabs — `components/tuner-ui/TabBar.tsx`, `App.tsx`
+- [ ] Tab strip with per-type icon and title; the active tab scrolls into view
+- [ ] Close with × or middle-click; Dashboard can't be closed; closing the active tab activates the last one
+- [ ] Drag to reorder, with a drop-target highlight
+- [ ] Overflow "▾" list of all tabs, each with a close button
+- [ ] Dirty dot (●) on tabs with unsaved edits *(React: exists but is never set)*
+- [ ] Last active tab restored on launch (tool tabs by id; content tabs tried as table → curve → dialog → port editor) — `App.tsx` *(React also writes `open_tabs` but never reads it)*
+- [ ] Each tab's content is wrapped in an error boundary: "Something went wrong", expandable details, Try Again — `components/common/ErrorBoundary.tsx`
+
+### Status bar — `components/tuner-ui/StatusBar.tsx`
+- [ ] Connection item, click opens ECU Connection. Colour: green connected, amber pulsing busy, amber signature warning, grey disconnected. Labels: ECU name, Connecting/Syncing (port)…, Waiting for <port>…, Auto-connecting (port)…, Connected — INI mismatch, Disconnected — `utils/connectionWorkflow.ts`
+- [ ] Live channel cells (label, value, units) while connected; INI defaults or the user's selection — `hooks/useIniDefaultsLoader.ts` *(React: INI defaults may overwrite the saved selection)*
+- [ ] "Partial sync (n/total)" warning; tooltip lists the failed pages — `App.tsx`
+- [ ] Paging ‹ › with Alt+< / Alt+> *(React: pages only the static items, so it never does anything useful)*
+- [ ] Logging indicator: "Not logging", or a blinking dot with "Logging mm:ss" (polled every second)
+- [ ] App version, build id in the tooltip
+
+### Appearance and app-wide settings
+- [ ] Settings dialog shell: tabs General / Appearance / ECU Definitions / Keyboard Shortcuts; Cancel / Apply / OK; footer "Saving… / Settings saved. / Some settings failed (details in tooltip)"; Esc closes — `components/tuner-ui/dialogs/SettingsDialog.tsx`
+- [ ] Settings search in the title bar: hides the tabs, shows matching sections from all tabs, "No settings found", × clears; cleared on close — `SettingsDialog.tsx`
+- [ ] Theme picker: cards with a preview and a check mark. React has 9 themes (Dark, Light, Midnight, Carbon, Synthwave, Solarized, Nord, Dracula, High Contrast); GPUI has the `lt.css` set (Graphite and Ink, each night and day) — `components/dialogs/ThemePicker.tsx`, `themes/theme-context.tsx`
+- [ ] Night/day/system appearance setting (replaces the env var)
+- [ ] Density: comfortable / compact (PLAN "Look")
+- [ ] Accent colour seed and overridable ok/warn/danger colours (PLAN "Look")
+- [ ] Text size setting (PLAN M1)
+- [ ] Units preset: Metric (°C, kPa) / Imperial (°F, PSI) / Custom (`units_system`) *(React: Custom is saved as Metric)* — `SettingsDialog.tsx`
+- Unit preferences, applied app-wide (gauges, tables, dialogs, AI unit hints) — `contexts/useUnitPreferences.tsx`, `utils/unitConversions.ts`
+  - [ ] Temperature: °C / °F / K
+  - [ ] Pressure: kPa / PSI / bar / inHg
+  - [ ] Air-fuel ratio: AFR / Lambda
+  - [ ] Speed: km/h / mph
+  - [ ] Fuel type for λ↔AFR: Gasoline 14.7 / E85 9.8 / Ethanol 9.0 / Methanol 6.4 / Diesel 14.5
+- [ ] Status-bar channel selector (Settings → General → Status Bar, `status_bar_channels`, up to 64) — `components/dialogs/StatusBarChannelSelector.tsx`
+  - [ ] Selected list: drag to reorder, move up/down, remove; shows name, label, units
+  - [ ] Available list: search by name or label, "N available", add (+)
+  - [ ] Reset to Defaults (rpm, afr, map, coolant, if the INI has them); empty means INI auto-detect
+
+### Keyboard shortcuts
+- [ ] Ctrl/⌘+N Connect ECU / New Project — `hooks/useGlobalShortcuts.ts`
+- [ ] Ctrl/⌘+O Load Tune — `hooks/useGlobalShortcuts.ts`
+- [ ] Ctrl/⌘+S Save Tune — `hooks/useGlobalShortcuts.ts`
+- [ ] Ctrl/⌘+B Burn (only when connected and modified) — `hooks/useGlobalShortcuts.ts`
+- [ ] Ctrl/⌘+K and "/" focus the sidebar search — `components/tuner-ui/Sidebar.tsx`
+- [ ] Alt+letter opens a menu (title-bar menus) — `components/tuner-ui/MenuBar.tsx`
+- [ ] Settings → Keyboard Shortcuts tab: rebindable actions — `components/dialogs/HotkeyEditor.tsx`, `components/HotkeyManager.ts`
+  - [ ] Actions (22): table navigate ↑↓←→, Set Equal `=`, Increase `>`, Decrease `<`, Scale `*`, Interpolate `/`, Interpolate H `h`, Interpolate V `v`, Smooth `s`, Toggle Follow `f`, Copy Ctrl+C, Paste Ctrl+V; dialog Save Ctrl+S, Undo Ctrl+Z, Redo Ctrl+Y, Cancel Esc; navigation Next Tab Ctrl+Tab, Prev Tab Ctrl+Shift+Tab, Jump to Active `g`
+  - [ ] Category filter (All / Table Editing / Dialogs / Navigation)
+  - [ ] Click a binding to edit it, with real key capture *(React: plain text field)*; per-row reset; "modified" style
+  - [ ] Conflict banner; saving is blocked while there are conflicts
+  - [ ] Reset to Defaults (all); Export Scheme (JSON of changed bindings)
+  - [ ] Saved with `save_hotkey_bindings` on Apply/OK; custom bindings replace the defaults *(React: the default keys keep working too)*
+- [ ] Ctrl+Tab / Ctrl+Shift+Tab next/previous tab (default bindings in the editor, never wired in React)
+
+### Notifications and shared UI
+- [ ] Toasts: success / warning / error / info; stacked; click or × dismisses; 4 s default, longer per toast — `contexts/ToastContext.tsx`
+- [ ] Global loading overlay with a message ("Initializing LibreTune…", "Loading project…", "Loading tune file…", "Syncing with ECU…") — `contexts/LoadingContext.tsx`
+- [ ] Error details dialog: message, details, "Copy for Bug Report" (date, platform), Close — `components/dialogs/ErrorDetailsDialog.tsx`
+- [ ] Modal dialog primitive: sm/md/lg/xl/full sizes, close ×, Esc and backdrop close (can be locked while busy); Esc closes only the top dialog *(React: closes all stacked dialogs)* — `components/common/Dialog.tsx`
+- [ ] Risk acknowledgement banner with a required checkbox (high/medium) — `components/common/RiskAcknowledgement.tsx`
+- [ ] Native confirm / prompt replacements for the places React uses `alert` / `confirm` / `prompt` (signature backup, math channels, tune history, "Set Equal" prompt)
+- [ ] Window title "<project> — LibreTune" or "LibreTune" — `hooks/useEcuEventListeners.ts`
+
+## M2 — table editor and curves
+
+React has two table editors: the tab editor (`components/tuner-ui/TableEditor.tsx`) and the editor embedded in dialogs (`components/tables/TableEditor2D.tsx`, always `embedded`). GPUI should have one editor with the union of both.
+
+### Grid and display
+- [ ] Grid with an X-axis header row and a Y-axis label column; "Y / X" corner labels; units — `tuner-ui/TableEditor.tsx`, `tables/TableGrid.tsx`
+- [ ] Y-axis zero at bottom/top flip (global setting `table_y_axis_bottom`) — `utils/useTableOrientation.ts`
+- [ ] Value precision from the INI; bin labels drop noise decimals; dense X labels thinned (>12 bins); numbers hidden or shortened in narrow cells, full precision on hover — `tables/TableGrid.tsx`
+- [ ] Heatmap colouring, toggleable ("Cell Color By Value"); scheme from settings incl. custom stops; contrast text; grey for locked cells — `utils/heatmapColors.ts`, `utils/useHeatmapSettings.ts`
+- [ ] VE tables size their cells to fit the view, with a minimum size and scrolling — `tables/TableGrid.tsx`
+- [ ] Editor status line: table name, "Selected: N cell(s)", units — `tuner-ui/TableEditor.tsx`
+- [ ] Error state "Table Data Error" with Go Back — `tables/TableEditor2D.tsx`
+- [ ] Open tables reload on `tune:loaded` and when their tab is activated — `hooks/useTableCurveRefresh.ts`
+
+### Selection and editing
+- [ ] Click; drag a rectangle; Shift+click extends from the anchor — `tables/TableGrid.tsx`
+- [ ] Click a row/column header selects the row/column; drag across headers; Shift+click extends — `tables/TableGrid.tsx`
+- [ ] Arrow keys move; Shift+arrow extends ("up" follows the Y orientation); Ctrl/⌘+A selects all; Esc clears — `tuner-ui/TableEditor.tsx`
+- [ ] Type or Enter / double-click edits a cell in place; Enter/blur commits, Esc cancels — `tuner-ui/TableEditor.tsx`
+- [ ] Cell edit dialog: [col,row], X/Y bin values, −1 / −.1 / +.1 / +1, validation against INI min/max — `components/dialogs/CellEditDialog.tsx`
+- [ ] Axis bin editing: double-click a header, Enter/blur commits, Esc cancels, saved to the ECU *(React: local only, never saved)* — `tables/TableGrid.tsx`
+- [ ] Esc on a selection resets those cells to their values when the editor opened ("Reset to Original") — `tuner-ui/TableEditor.tsx`
+- [ ] Every edit is written to ECU RAM at once (`update_table_data`); failures show a toast — `tables/TableEditor2D.tsx`
+- [ ] Results checked against the INI min/max — `utils/tableAdjustInput.ts`
+- [ ] Large-change warning toast (thresholds from settings) — `tables/TableEditor2D.tsx`
+
+### Operations (toolbar, keys, context menu) — `tables/TableToolbar.tsx`, `tuner-ui/table-editor/TableToolbar.tsx`, `tables/TableEditor2D.tsx`
+- [ ] Set Equal (=): average of the selection (`set_cells_equal`); also "Set Value…" to type a value
+- [ ] Increase / Decrease (> . q / < , - _): step by a percentage (1%, Ctrl 5%) or an absolute step (0.1, Shift 1) — React's two editors differ; pick one and make it configurable
+- [ ] "+" bigger step (10%, Ctrl 50%)
+- [ ] PageUp/PageDown ±0.1 (Shift ±1, Ctrl ±0.05)
+- [ ] Add Amount / Subtract Amount / Multiply (×, `*`) dialog: rejects ≤0, VE 0–255, λ 0.55–1.55, shows the cell count, Enter applies — `components/tables/TableAdjustDialog.tsx`
+- [ ] Scale / Offset with an inline value (context menu) (`scale_cells`, `add_offset`)
+- [ ] Interpolate between corners (/) (`interpolate_cells`)
+- [ ] Interpolate along rows (H) and along columns (V) (`interpolate_linear`)
+- [ ] Smooth (S) (`smooth_table`)
+- [ ] Fill Row Right / Fill Col Down (`fill_region`); Flood Fill
+- [ ] Set step amount, step multiplier (Ctrl), step percent (Shift) *(React: saved but never used)* — `tuner-ui/table-editor/TableContextMenu.tsx`
+- [ ] Lock / Unlock cells (grey with a lock mark); locked cells are skipped by every operation *(React: locks only the right-clicked cell, stops only paste, and is not saved)*
+- [ ] Copy (Ctrl/⌘+C): TSV to the OS clipboard at full precision
+- [ ] Paste (Ctrl/⌘+V): TSV or CSV from the OS clipboard, anchored at the selection, clipped at the edges, skips locked cells, selects the pasted area
+- [ ] Undo / Redo (Ctrl/⌘+Z, Ctrl/⌘+Y, Ctrl+Shift+Z); 50 steps; covers Z and axes *(React: redo is broken in the tab editor and the curve editor)*
+- [ ] Context menu at the cell: "Cell [x,y] Val:" header and every operation above, with key hints that match the real keys *(React: several hints are wrong)* — `tables/TableContextMenu.tsx`, `tuner-ui/table-editor/TableContextMenu.tsx`
+- [ ] Re-bin dialog: per-bin X/Y inputs, "Linear" spacing per axis, add/remove last bin, reset, "Interpolate Z values" checkbox, size preview, Apply sorts the bins (`rebin_table`) — `components/dialogs/RebinDialog.tsx` *(React: no reachable entry point)*
+- [ ] Set table size (resizable tables): columns/rows with cell-budget validation (`resize_table_size`) — `components/dialogs/SetTableSizeDialog.tsx`
+- [ ] Generate table (VE, ignition, AFR): fuel, aspiration, stroke, idle/redline RPM, boost (when boosted), chamber/octane/compression (ignition), WOT AFR (AFR/VE), "Rebuild RPM/Load axes" (rebins first) (`generate_table_values`) — `components/dialogs/GenerateTableDialog.tsx`
+- [ ] Load Table from File / Save Table to File (`.table`, TS-compatible; import requires the same size) (`import_table_from_file`, `export_table_to_file`)
+- [ ] Ask AI: opens the assistant with the table, title, axes and selection as context and a prefilled "About <table>: " (event `agent:ask`)
+- [ ] Burn button (opens the Burn dialog)
+- [ ] Open in new tab (from an embedded table)
+
+### Live position
+- [ ] Follow mode (F; on by default): live cursor at the interpolated position from the table's axis channels, rpm/map fallback, handles descending bins and clamps at the edges — `tables/TableEditor2D.tsx`
+- [ ] History trail: polyline + dots + head halo; sampled 250 ms; last 50 points; fades over `table_trail_fade_sec` — `tables/TableTrailOverlay.tsx`, `hooks/useTableTrail.ts`
+- [ ] Jump to active cell (G) *(React: a no-op)*
+
+### Companion panels
+- [ ] Lambda preview next to `afrTable*`: read-only λ grid, fuel selector E0/E10/E30/E85/E100 (remembered), live λ / AFR / E% readouts — `components/tables/LambdaPreviewTable.tsx`
+- [ ] Live readout panel for GPPWM and user tables (switch, x, y, output; "Connect ECU for live values") — `components/tables/TableLiveReadout.tsx`
+
+### Table settings (Settings dialog)
+- [ ] Heatmap scheme for value tables (`heatmap_value_scheme`): TunerStudio Classic / Pastel / Thermal / Viridis / Plasma / Grayscale (colourblind-safe marked) — `SettingsDialog.tsx`
+- [ ] Heatmap scheme for change displays (`heatmap_change_scheme`)
+- [ ] Heatmap scheme for coverage displays (`heatmap_coverage_scheme`)
+- [ ] Table Y axis zero at bottom (`table_y_axis_bottom`)
+- [ ] Live cursor colour (`table_cursor_color`, #00ff00)
+- [ ] Trail colour (`table_trail_color`, #4A90E2)
+- [ ] Trail fade time in seconds, 0 = never (`table_trail_fade_sec`, 8)
+- [ ] Warn on large table changes (`alert_large_change_enabled`)
+- [ ] Absolute change threshold (`alert_large_change_abs`, 5)
+- [ ] Percent change threshold (`alert_large_change_percent`, 10)
+
+### Burn
+- [ ] Burn dialog: not-connected warning or explanation; pin-conflict check (`check_pin_conflicts`) listing pins with an "I understand — burn anyway" checkbox; success / error text (`burn_to_ecu`) — `components/tuner-ui/dialogs/BurnDialog.tsx`
+- [ ] Unsaved/unburned state polled (`get_tune_info`) and shown on the toolbar burn button and the Burn menu item — `hooks/useTuneModified.ts`
+
+### Curve editor — `components/curves/CurveEditor.tsx`
+- [ ] Opens as a tab and embedded in dialogs; title "Label (name)"; error state with diagnostic details
+- [ ] Graph: grid, axis labels with INI digits, axis titles, polyline and points; axis range from the INI or automatic
+- [ ] Drag a point vertically (clamped); click the plot to grab the nearest point; write on release (`update_curve_data`)
+- [ ] Live cursor: vertical line and dot at the interpolated Y on the X channel
+- [ ] X/Y value table with heatmap; double-click to edit (clamped); Enter/blur commits, Esc cancels
+- [ ] Row selection: click, Ctrl/⌘+click toggles, Shift+click range, Ctrl/⌘+A, Esc
+- [ ] Keys: = set equal, > / < nudge 1% of the span, * scale, / interpolate, s smooth
+- [ ] Context menu: Set Equal…, Increase, Decrease, Scale…, Interpolate, Smooth, Clear Selection; Y and X axis Set Min/Max…, Auto Scale
+- [ ] Undo / Redo (Ctrl/⌘+Z / Y)
+- [ ] Save and Burn buttons *(React: no handlers)*
+- [ ] Gauge next to the curve (INI `gauge`) — `components/gauges/GaugeLiveReadout.tsx`
+- [ ] Read-only mode (tune-diff preview)
+
+## M3 — INI dialogs
+
+### Dialog shell — `components/dialogs/DialogRenderer.tsx`
+- [ ] Opens as a tab: Back closes it; title from the menu label or the INI
+- [ ] `topicHelp` button opens the help URL
+- [ ] Description panel: label and help of the selected field, or "No description available"
+- [ ] Search term from the sidebar scrolls to the matching field and flashes it for 2 s
+- [ ] "?" help icon on every field, or only fields with help (`show_all_help_icons`); hover shows the help, click puts it in the description panel — `components/dialogs/fields/DialogField.tsx`
+- [ ] Refetches on `tune:loaded`; constant/menu refetch after each write — `components/dialogs/PanelComponents.tsx`
+
+### Layout — `components/dialogs/DialogComponentsLayout.tsx`, `components/dialogs/dialogLayout.ts`
+- [ ] West/East positions give two columns; other positions stack *(React: North/Center/South are not laid out)*
+- [ ] Dialog `layout_hint` xAxis places top-level panels side by side (yAxis stacks)
+- [ ] Nested panels resolved recursively: indicatorPanel → readoutPanel → dialog → table → curve → portEditor → std panel; "Loading X…"; "Panel X could not be loaded" — `PanelComponents.tsx`
+- [ ] Panel title shown when it differs from the name; two columns at ≥8 fields; compact grid for command-only panels; gauge-only dialogs as a gauge stack
+- [ ] Special layouts: user tables (settings above the table), WMI and launch control (config/live split), dual-settings and table-settings splits, hardware test dialogs (ioTest/injTest command rows)
+
+### Field types — `components/dialogs/fields/`
+- [ ] Scalar: number input, decimal filter, clamp to min/max on blur, Enter commits, dynamic `{expr}` units, "requires power cycle" badge — `DialogField.tsx`, `PowerCycleBadge.tsx`
+- [ ] String constant: text input, written on blur (`update_constant_string`) — `DialogField.tsx`
+- [ ] Bits as dropdown: INVALID options removed (a value on INVALID is fixed to the first valid option), quotes stripped, empty label "Not Assigned", warning when the INI has no options — `DialogField.tsx`
+- [ ] Bits/scalar as checkbox: `flipValue`, paired checkboxes kept in sync, "value: N" hint for odd values — `CheckboxField.tsx`
+- [ ] Slider: range in engineering units, step from digits, writes on release, value and units label — `SliderField.tsx`
+- [ ] Array constants (`update_constant_array`) *(React: no renderer, falls back to one scalar input)*
+- [ ] Display-only field: bits text, number + units, or string; text lines with "#" header and "!" note styles — `DisplayOnlyField.tsx`
+- [ ] Label: URLs as links, "#" section header, "!" note — `PanelComponents.tsx`
+- [ ] Runtime value: live channel readout with a visibility condition — `RuntimeValueReadout.tsx`
+- [ ] Single indicator: LED and on/off label, `{expr}` labels — `Indicator.tsx`
+- [ ] indicatorPanel: INI-coloured tiles or LED rows, columns, live channels and constants, dynamic labels (`get_indicator_panel`) — `IndicatorPanelRenderer.tsx`
+- [ ] readoutPanel: live rows "Title (units)", two columns at ≥4 (`get_readout_panel`) — `ReadoutPanelRenderer.tsx`
+- [ ] Gauge in a dialog (`get_gauge_config`) — `DialogGauge.tsx`
+- [ ] commandButton: `execute_controller_command`; first-use warning Cancel / Execute Once / Always Allow (remembered); enable condition on live data; `{expr}` label; "Executing…", 20 s timeout, toast; abort buttons full-width — `CommandButton.tsx`
+- [ ] Setting selector: preset dropdown that writes several constants, synthetic "Custom" entry — `SettingSelectorField.tsx`
+- [ ] Embedded table (the M2 editor, compact) or "Open Table: X" link; embedded curve with its gauge — `PanelComponents.tsx`
+- [ ] liveGraph component *(React: placeholder text only)*
+- [ ] Wideband live status panel next to `canReWidebandNewTools`: λ, sensor temp, ESR, heater, pump, state, command status, LSU type — `components/hardware/WidebandLiveStatus.tsx`
+
+### Conditions
+- [ ] Field `visibility_condition` false → hidden — `PanelComponents.tsx`
+- [ ] Field `enabled_condition` (or legacy `condition`) false → shown greyed out
+- [ ] A constant's own condition is used when the field has none
+- [ ] Panel visibility/enable condition false → panel hidden
+- [ ] Failed evaluation → shown and enabled
+- [ ] Sibling fields re-evaluate immediately after an edit (optimistic context update) — `TabContentRouter.tsx`
+
+### Synthesized and INI-std panels
+- [ ] `std_*` panels synthesized from the INI (`std_injection` incl. reqFuel, `std_ms3Rtc`); placeholder text for ones the backend can't build — `components/dialogs/types.ts`
+- [ ] INI `[Help]` topics: help viewer with plain text, "User Manual", "Open Web Help" (http(s) only); web-only topics open the browser (`get_help_topic`) — `components/dialogs/HelpViewer.tsx`
+- [ ] Port editor tab (`std_port_edit` / `[PortEditor]`): function search, groups (Injectors/Ignition/Aux/Inputs), per-function pin dropdown, Required badge, unassigned-required warnings, pinout grid with legend, Reset, Save Configuration (`save_port_editor_assignments`), Cancel — `components/hardware/PortEditor.tsx` *(React: pins and functions are hardcoded, not from the INI)*
+
+### Sensor calibration (std targets and Tools)
+- [ ] AFR sensor calibration (`std_ms2geno2`): wideband preset dropdown or "Custom Linear WB…" with two V/AFR points; reference correction Off / single point / two point; live curve preview at 0/2.5/5 V with clipping warning; Write (`write_afr_calibration`), verified result; settings remembered — `components/dialogs/AfrCalibrationDialog.tsx`
+- [ ] Temperature sensor calibration (`std_ms2gentherm`): CLT/IAT target, offline preview badge, verified result (`write_temperature_calibration`) — `components/dialogs/TemperatureCalibrationDialog.tsx`
+  - [ ] Thermistor wizard step 1: preset (GM IAT, GM CLT, Bosch NTC, Custom), temperature/resistance points, add/remove, ≥3 required — `components/wizards/ThermistorWizard.tsx`
+  - [ ] Step 2: Steinhart-Hart A/B/C, average error, per-point table
+  - [ ] Step 3: min/max temperature, table size, bias resistor, lookup preview (temp, resistance, 10-bit ADC), Export as CSV; Apply (`build_thermistor_curve`)
+- [ ] TPS calibration (Tools): INI names (`get_tps_calibration_info`), live raw value, sweep seen, Capture Closed / Capture WOT, manual inputs, validation (closed < WOT, span ≥ 20, INI range), Save (`write_tps_calibration`) — `components/dialogs/TpsCalibrationDialog.tsx`
+
+## M4 — dashboard
+
+### Dashboard tab — `components/dashboards/TsDashboard.tsx`
+- [ ] Dashboard tab (not closable); starting dashboard: last selected (`selected_dashboard`) → Telemetry Live → Basic → first LibreTune → first
+- [ ] Loading, error (with "Select Dashboard") and empty states
+- [ ] Header: title and "Change ▼" — `components/dashboards/components/DashboardHeader.tsx`
+- [ ] Selector grouped by category (User, Reference, A–Z) with counts, current highlighted, path tooltip, "Import TS Dashboard Files…" — `components/DashboardSelectorOverlay.tsx`
+- [ ] New dashboard (name, from the Basic template), Duplicate ("(Copy)"), Rename, Delete with confirm — `components/dashboards/hooks/useDashboardCRUD.ts`, `components/DashboardManagementDialogs.tsx`
+- [ ] Export to `.ltdash.xml` / `.dash` / `.gauge` (`export_dashboard`)
+- [ ] Sync Ranges from INI `[GaugeConfigurations]` (min/max, warn/danger, units, title, digits); automatic on load and INI change when `auto_sync_gauge_ranges` — `hooks/useGaugeRangeSync.ts`
+- [ ] Validate (nE/nW) button and panel of errors/warnings (`validate_dashboard`) — `components/ValidationPanel.tsx`
+- [ ] Legacy layout toggle (TS geometry; on automatically for `.dash`/`.gauge`) — `DashboardHeader.tsx`
+- [ ] Dismissable compatibility banner for unsupported painters — `components/CompatibilityBar.tsx`
+- [ ] Background colour, dither, embedded image (Stretch/Fit/Center/Tile); aspect from the gauges' bounding box — `components/DashboardCanvas.tsx`
+- [ ] Fit-to-view scaling down to 0.78, then vertical scroll — `hooks/useDashboardScale.ts`
+- [ ] Per-gauge `enabled_condition` (re-evaluated every 250 ms) and extra clusters with their own conditions — `hooks/useEnabledCondition.ts`
+- [ ] Startup needle sweep when the engine is off — `hooks/useGaugeSweep.ts`
+- [ ] Gauge Demo (all gauges sweep through their range) — `hooks/useGaugeDemo.ts`
+- [ ] Changes outside the designer (sync ranges, background, replace gauge) are saved *(React: memory only until a designer Save)*
+- [ ] Default dashboards Basic, Tuning, Racing (and Telemetry Live) match today's — `src-tauri/src/lib.rs`, `crates/libretune-core/src/dash/layout.rs`
+- [ ] Reset dashboards to defaults (`reset_dashboards_to_defaults`; no React UI)
+
+### Gauge context menu — `components/dashboards/GaugeContextMenu.tsx`
+- [ ] Reload Default Gauges
+- [ ] Replace gauge from INI gauge categories (designer mode) *(React: calls the unregistered `get_gauge_categories`, so only a hardcoded fallback list works)*
+- [ ] Reset Value (peak) *(React: logs only)*
+- [ ] Background ▸ Set Background Color, Set Dither Color
+- [ ] Background ▸ Set Background Image…, Image Position Stretch / Tile / Center *(React: no handlers)*
+- [ ] Antialiasing toggle *(React: no visible effect)*
+- [ ] Designer Mode toggle
+- [ ] Gauge Demo / Stop Gauge Demo
+
+### Gauge types — `components/gauges/painters/`
+- [ ] AnalogGauge (also BasicAnalogGauge, CircleAnalogGauge)
+- [ ] AsymmetricSweepGauge
+- [ ] BasicReadout
+- [ ] HorizontalBarGauge
+- [ ] HorizontalDashedBar
+- [ ] VerticalBarGauge
+- [ ] VerticalDashedBar
+- [ ] HorizontalLineGauge
+- [ ] AnalogBarGauge
+- [ ] AnalogMovingBarGauge
+- [ ] Histogram (real value distribution) *(React: draws a fake bell curve)*
+- [ ] LineGraph (channel history)
+- [ ] RoundGauge
+- [ ] RoundDashedGauge
+- [ ] FuelMeter
+- [ ] Tachometer
+- [ ] TelemetryStat (LibreTune tile with accent stripe and range bar)
+- [ ] MultiChannelTrend (up to 3 channels, own ranges, legend)
+- [ ] Unknown painter names fall back to BasicReadout — `painters/index.ts`
+- [ ] Shared: TS geometry (face angle, start, sweep, counter-clockwise), warn/critical zones low and high with hysteresis, peak hold with TS history decay, EMA smoothing, spike flash, `peg_limits`, embedded TTF fonts and images, per-gauge antialiasing — `TsGauge.tsx`, `useGaugeRenderer.ts`, `painters/gaugeGeometry.ts`
+- [ ] Indicators: BasicRectangleIndicator, BulbIndicator (glow), image on/off, Led — `components/gauges/TsIndicator.tsx`
+
+### Designer — `components/dashboards/DashboardDesigner.tsx`, `designer/`
+- [ ] Toolbar: Undo, Redo, Copy, Paste, Delete, grid toggle, Snap None/1/2/5/10 %, Align left/center/right/top/middle/bottom, Save, Exit — `DesignerToolbar.tsx`
+- [ ] Keys: Del/Backspace, Ctrl/⌘+Z, Ctrl+Shift+Z / Ctrl+Y, Ctrl/⌘+C / V, Ctrl/⌘+S, Esc deselect — `useDesignerKeyboard.ts`
+- [ ] Undo history; paste gets a new id and a +5 % nudge — `useDesignerHistory.ts`
+- [ ] Select, drag to move with snap, 8 resize handles, 5 % minimum — `useDesignerDragResize.ts`
+- [ ] Gauge palette: drag any of the 20 painters onto the canvas — `GaugePalette.tsx`
+- [ ] Drop a channel to create a readout (range from INI scale/translate) — `useDesignerDrop.ts`
+- [ ] Layers: stack order, select, ▲/▼, hide/show, delete — `LayerPanel.tsx`
+- [ ] Gauge properties: title, channel, min, max, reset range, units, warning, critical, type, digits, lock aspect, X/Y/W/H %, enabled condition, peak hold, hysteresis; MultiChannelTrend series 2–3 (channel, label, min, max, colour) — `PropertyEditor.tsx`
+- [ ] Indicator properties: channel, on/off labels, type (Rectangle/Bulb/LED), enabled condition, X/Y/W/H % — `PropertyEditor.tsx`
+- [ ] Asset manager: add PNG/GIF/TTF (several at once), thumbnail and size, edit id, delete — `AssetManager.tsx`
+
+### Import `.dash` — `components/dialogs/ImportDashboardDialog.tsx`
+- [ ] Pick several `.dash`/`.xml` files; status per file (checking / conflict / ready / importing / done / error); remove from list
+- [ ] Per conflict: rename (re-checked) or overwrite; Overwrite All / Skip All (`check_dash_conflict`, `import_dash_file`)
+- [ ] Counts, "Import N Files", Done; selects the first imported dashboard
+
+### Dashboard settings (Settings → General → Dashboard)
+- [ ] Snap gauges to grid (`gauge_snap_to_grid`) *(React: saved, never read)*
+- [ ] Free move, ignoring snap (`gauge_free_move`) *(React: never read)*
+- [ ] Lock gauge positions (`gauge_lock`) *(React: never read)*
+- [ ] Auto-sync gauge ranges from INI (`auto_sync_gauge_ranges`, on)
+- [ ] Gauge refresh rate 10 / 15 / 20 / 25 / 30 Hz (`dashboard_refresh_hz`, 30)
+- [ ] Right-align gauge values (`gauge_right_align_values`)
+
+## M5 — project and connection flows
+
+### Startup and projects — `App.tsx`
+- [ ] Startup: INI repository init, INI and project lists, settings restore, hotkeys, onboarding check, reopen last project (`last_project_path`), restore last tab
+- [ ] Welcome screen (no project): ECU status card (state, signature, definition); Connect ECU, New Offline Project, Open Existing Project (folder picker), Import TunerStudio Project — `components/WelcomeView.tsx`
+  - [ ] Recent projects (8): name, signature, modified; click opens
+  - [ ] Delete project with a two-click confirm (`delete_project`)
+  - [ ] Live gauges on the welcome screen *(React: four hardcoded tiles)*
+- [ ] New project dialog step 1: INI dropdown, Browse… (imports the INI), project name, Create — `components/dialogs/NewProjectDialog.tsx`
+- [ ] Step 2: Import Existing Tune (.msq/.xml), Generate Base Map, or Skip
+- [ ] Create/open project: loading overlay, menus, default tabs, error details dialog on failure (`create_project`, `open_project`)
+- [ ] Close project returns to the welcome screen (`close_project`)
+- [ ] Open another project while one is open (no React path; Close Project first)
+- [ ] Temperature-units prompt when the INI branches on CELSIUS: Celsius / Fahrenheit, saved and the project reopened (`get_temperature_units_status`, `set_temperature_units`)
+- [ ] Generate Base Map dialog: cylinders, displacement, injector size, fuel (Gasoline/E85/E100/Methanol/LPG), aspiration, stroke, injection mode, ignition mode, idle/redline, boost target, WOT AFR; preview (reqFuel, prime pulse, RPM range; VE / Ignition / AFR / Enrichments tabs); Edit Specs; Apply to Current Tune / Use as Starting Tune (`generate_base_map`, `apply_base_map`) — `components/dialogs/BaseMapDialog.tsx`
+- [ ] Import TS project wizard: pick folder (needs project.properties), "What gets imported"; preview (name, INI, tune, restore points, PC variables, port @ baud); Import, then open with a Dashboard (`preview_tunerstudio_import`, `import_tunerstudio_project`) — `components/dialogs/ImportProjectWizard.tsx`
+
+### Connecting
+- [ ] Connect ECU wizard (Ctrl/⌘+N): "Step N of M", Cancel / Back / Next / Finish — `components/dialogs/ConnectEcuWizard.tsx`, `utils/connectEcuWizard.ts`
+  - [ ] Transport: USB/Serial, Bluetooth, WiFi/TCP, "No connection right now"
+  - [ ] Serial/BT: port list scanned on entry, Refresh, baud 9600–921600, Bluetooth pairing hint
+  - [ ] WiFi: host (192.168.4.1) and TCP port (29000) *(React: WiFi projects never connect)*
+  - [ ] Connect: reads and cleans the signature, "✓ ECU detected" or error + Retry
+  - [ ] Resolve INI: local match (exact, then partial), derived rusEFI/FOME/Speeduino download with Retry, online search (8, "Download & use"), "Choose .ini manually…"
+  - [ ] Name step (offline: INI dropdown and Browse); Finish creates the project and connects
+- [ ] ECU Connection dialog — `components/tuner-ui/dialogs/ConnectionDialog.tsx`
+  - [ ] Mode Serial/USB or TCP/WiFi (locked while connected) *(React: TCP needs a serial port to be selected)*
+  - [ ] Serial port list labelled with product or "Bluetooth", Refresh, Bluetooth latency hint, last successful port note
+  - [ ] Baud 115200 / 57600 / 38400 / 19200 / 9600
+  - [ ] TCP host and port
+  - [ ] Timeout 1000 / 2000 / 3000 / 5000 ms
+  - [ ] Runtime packet mode Auto / Force Burst / Force OCH / Disabled
+  - [ ] INI defaults (baud, timeout, interWriteDelay, delay after open) with "Apply INI defaults"
+  - [ ] Status line (Connected / Connecting / Syncing N% / Waiting / Auto-connecting / Disconnected); Connect / Disconnect / Close; closes after connecting
+- [ ] Connect pipeline: falls back to the first port with a warning; saves port and baud; "Access denied" releases port blockers and hints to replug; sync with progress; partial sync feeds the status bar — `App.tsx` (`connect`, `doSync`)
+- [ ] Disconnect stops the stream and logging (`disconnect_ecu`)
+- [ ] Auto-connect when the project's port appears (polled every 400 ms; serial only; "Auto-connected" toast) — `hooks/useAutoConnect.ts`
+- [ ] Reconnect after controller commands / firmware (8 s × 10 or 2 s × 4 tries; toasts) — `hooks/useReconnectHandler.ts`
+- [ ] Signature mismatch dialog: ECU vs INI signature, partial/full text — `components/dialogs/SignatureMismatchDialog.tsx`
+  - [ ] Save Current ECU Tune First (sync, save `ecu_backup_<time>.msq`)
+  - [ ] Local matches with Exact/Partial badges; Browse for INI; Search Online
+  - [ ] Online tab (automatic when nothing local): connectivity check, results with Download, retry states
+  - [ ] Cancel / Continue Anyway / Use Selected INI (`update_project_ini` with resync)
+- [ ] Search for INI Online dialog: filter, "Use local file…", Refresh (cache fallback notice), last-updated line, Download & Use — `components/dialogs/OnlineIniDialog.tsx`
+- [ ] Background stale INI-listing refresh every 30 min (`refresh_online_inis_if_stale`)
+- [ ] Tune mismatch "Difference Report" after sync: one changed INI dialog per page, project vs ECU side by side (read-only, changed fields highlighted), Previous/Next, Use LibreTune Settings / Ignore / Use ECU Settings — `components/dialogs/TuneMismatchDialog.tsx`
+- [ ] INI changed while connected → "Syncing with ECU…" and resync; demo mode change → refresh — `hooks/useEcuEventListeners.ts`
+
+### Tune files
+- [ ] Save dialog: signature, file, "unsaved changes"; Save, Save As… (.msq/.json), Cancel; optional "Burn Tune to ECU?" after save (`auto_burn_on_close`) — `components/tuner-ui/dialogs/SaveDialog.tsx`
+- [ ] Load dialog: recent tune files (click selects, double-click loads), Browse… (.msq/.json), Load — `components/tuner-ui/dialogs/LoadDialog.tsx`
+- [ ] Open tables and curves refresh after a load (`tune:loaded`)
+- [ ] Restore points: create (toast with filename); list (file, date, size), Load (warns if modified), Delete (confirm), count, Create button — `components/dialogs/RestorePointsDialog.tsx`
+- [ ] Tune history (git): Initialize Version Control; branch dropdown, New Branch; Create Checkpoint (message, optional note); timeline (sha, time, message, note, Current badge); View Changes (files, constants old/new); Restore (checkout) — `components/TuneHistoryPanel.tsx`
+- [ ] INI migration report after a load: severity, sections Type Changed / Scale-Offset Changed / Storage Changed / Removed / New (20 each), warning; Continue / Dismiss — `components/dialogs/MigrationReportDialog.tsx`
+- [ ] Load audit prompt "N errors, M warnings": Not now / Review (list with file:line and source) — `components/dialogs/LoadAuditDialog.tsx`
+
+### Project, connection and definitions settings
+- [ ] Auto-connect to ECU when the port is available (per project, `update_project_auto_connect`)
+- [ ] Project ECU definition: shows the INI, Change… picks another (`update_project_ini`)
+- [ ] Default runtime packet mode (`runtime_packet_mode`)
+- [ ] Auto-sync and reconnect after controller commands (`auto_reconnect_after_controller_command`, on)
+- [ ] Auto-reconnect after firmware updates (`auto_reconnect_after_firmware`, on)
+- [ ] Live connection metrics (Rx/Tx B/s) in settings
+- [ ] Demo mode (simulated ECU), applied at once and starting/stopping the stream (`set_demo_mode`)
+- [ ] Auto-burn on close: confirm burning after save (`auto_burn_on_close`)
+- [ ] Auto-commit on save: Never / Always / Ask (`auto_commit_on_save`) *(React: only AI applies read it)*
+- [ ] Commit message format with {date}, {time}, {table} (`commit_message_format`) *(React: {table} is not filled in)*
+- [ ] ECU Definitions tab: Import INI File…, imported list (name, signature), Remove with confirm (`import_ini`, `list_repository_inis`, `remove_ini`)
+- [ ] INI include folders: Add Folder…, Find TS Folder (`detect_ts_include_dirs`), Remove, takes effect on the next load (`ini_include_dirs`)
+
+## M6 — logging
+
+### Data logging tab — `components/tuner-ui/DataLogView.tsx`
+- [ ] Live / Playback badge, loaded file name, load errors
+- [ ] Chart mode: Graph Log (stacked panes) or Overlay
+- [ ] Sample rate 1 / 5 / 10 / 20 / 50 / 100 Hz
+- [ ] Record / Stop, appending until Clear; recording keeps going with the tab closed (`start_logging`, `stop_logging`, `get_logging_status`)
+- [ ] Auto-record on key on/off with key state shown
+- [ ] Clear; Save as `.ltlog` (timestamped name); Load (`.ltlog`, `.mlg` via backend; `.csv`, `.msl`, `.log` parsed) — `utils/parseLogFile.ts`
+- [ ] Export / Import graph setup JSON (tabs, scales, sample rate)
+- [ ] Status: Recording / Loaded / Stopped, samples, duration, channels, streamed file
+- [ ] Playback: Play/Pause, speed 0.25×–4×, seek slider with times, click chart to seek, Load Another, Back to Live
+- [ ] Overlay mode: channel checklist (max 6) with colours and values, auto-scaled lines, playback cursor
+- [ ] Stats panel: single channel card (mean, median, std dev, min, max, P25, P75, IQR) or multi-channel table — `components/tuner-ui/LoggerStatsPanel.tsx`
+- [ ] Keeps the whole log, not 4096 samples *(React: capped at 4096)*
+
+### Graph log — `components/tuner-ui/GraphLog.tsx`, `stores/graphLogStore.ts`
+- [ ] Tabs: rename (double-click), add, remove; default Fuel and Ignition tabs
+- [ ] 4 panes per tab, left and right channel each; quick channel picker
+- [ ] Pane config: channels by category, auto scale, min/max
+- [ ] Colours, peak marker, live value in the label
+- [ ] Zoom: Q / A, buttons, wheel; scroll: drag, Shift+wheel, scrollbar; "Jump to newest"
+- [ ] Data cursor: click to place, ←/→ (Shift ×10), Esc clears; hover marker; time axis
+- [ ] Layout and scales remembered
+- [ ] Hide a pane (store has it, no UI)
+
+### Datalog viewer (offline log analysis) — `components/tuner-ui/DatalogViewer.tsx`
+- [ ] Open `.ltlog` / `.csv` / `.msl` / `.mlg` / `.txt`; table picker; Analyse; Apply N cells (`analyse_log_file`, `update_table_data`)
+- [ ] Missing rpm/load/AFR channel warning; channel names mapped from aliases
+- [ ] Sub-tabs Analyse / Traces (graph log) / Explore
+- [ ] Settings: weighting, confidence weight, smallest change, steady ms, min coolant, max throttle rate, exhaust delay *(React: target AFR, rpm range, authority hardcoded)*
+- [ ] Unseen-sample score (gain %, % worse, folds); "Why samples were dropped" table
+- [ ] Result grid in Change or Coverage mode; cell details (VE now/proposed/change, samples, confidence, measured/target AFR)
+- [ ] Timeline strip coloured by accept/reject reason, legend, hover, ticks for the selected cell
+- [ ] Explore: histogram channel and bins (1–200); scatter X/Y; filter expression; histogram stats (min, max, mean, median, p05–p95); scatter counts; "N of M samples" (`analyse_datalog`) — `components/tuner-ui/LogExplore.tsx`
+
+### Diagnostics loggers — `components/diagnostics/`
+- [ ] Tooth logger: duration 1–600 s, teeth/rev, Capture/Stop, live records, auto-save CSV to `datalogs/`, Export CSV, stats (RPM, teeth/rev, avg, variability, min/max µs, missing tooth), coloured bar chart — `ToothLoggerView.tsx`
+- [ ] Composite logger: logger picker, Capture/Stop, auto-save, Export, zoom 1–10× and scroll, stats (rate, samples, duration, pulses, sync lost), Primary / Secondary / Sync / Voltage traces — `CompositeLoggerView.tsx`
+- [ ] Trigger oscilloscope (INI csv loggers): picker, Capture/Stop, zoom/scroll, traces from INI record fields, stats, Export CSV — `TriggerScopeView.tsx`
+- [ ] Output channel status (every 2 s): channel summary, protocol (block size, blocks/read), transfer mode, stream stats, data rates — `OutputChannelStatus.tsx`
+- [ ] CAN traffic monitor (SLCAN): port, baud 9600–460800, CAN bitrate 10–1000 k, Start/Stop, frame table (time, ID, std/ext, data/remote, bytes; last 10k), Save .txt, Clear, count — `SlcanMonitor.tsx`
+
+### Logging settings (Settings → General → Data Logging)
+- [ ] Enable auto-record (`auto_record_enabled`) *(React: saved, never read)*
+- [ ] Key-on threshold 50–500 RPM (`key_on_threshold_rpm`, 100)
+- [ ] Key-off timeout 1–10 s (`key_off_timeout_sec`, 2) *(React: half-second values fail to save; applies only after a stream restart)*
+
+## M7 — AutoTune and AFR delay test
+
+### AutoTune tab — `components/tuner-ui/AutoTune.tsx`
+- [ ] DISCONNECTED badge; Start blocked offline with a toast
+- [ ] Primary table picker (`list_tunable_tables`, trims labelled "per-cylinder trim"; picks the INI VeAnalyze table first)
+- [ ] Secondary table: enable + picker (other fuel tables incl. numbered siblings; "No other fuel tables"); Primary/Secondary view switch
+- [ ] Table change mid-session reconfigures live; "Unsent recommendations" prompt: Cancel / Discard & Switch / Send & Switch
+- [ ] Re-attaches to a running session when the tab reopens (`get_autotune_status`)
+- [ ] Preflight before Start (`preflight_autotune`) — dialog:
+  - [ ] Verdict (won't work / worth checking / ready), resolved AFR target table and picker
+  - [ ] Hit weighting None / Soft / Medium / Hard; base weight; min change
+  - [ ] INI-declared filters with editable session values and "Use INI value" (`get_declared_analyze_filters`)
+  - [ ] Findings by severity with now → suggested; "Apply & re-check" for fixable ones
+  - [ ] Transport delay: fitted model summary or hint, scale with flow, idle anchor, floor, "Use fitted" (`save_delay_model`)
+  - [ ] Cancel / Start AutoTune / Start anyway
+- [ ] Controls: Start / Stop, Send to ECU (`send_autotune_recommendations`), Burn (`burn_autotune_recommendations`; no React button), Close
+- [ ] Load Ref / Save Ref CSV *(React: the loaded reference is never used)*
+- [ ] Live counter: samples accepted, top rejection reasons ("count× reason", "+N more", tooltip), warning when nothing is accepted
+- [ ] Heatmap modes: Hit Weighting, Change Magnitude (richer blue / leaner red, shows recommended value), Value Only; legends (`get_autotune_heatmap`)
+- [ ] Y-axis flip; trace line overlay; live current-cell highlight from the axis channels
+- [ ] Cell hit-count badge (99+) and tooltip (beginning value, recommended, hits)
+- [ ] Lock / Unlock cells sent to the backend (`lock_autotune_cells`, `unlock_autotune_cells`) *(React: lock is local only; buttons always disabled)*
+- [ ] Statistics: total hits, cells with data, average change, locked cells
+- [ ] Target: Target AFR (10–20), algorithm Simple / Weighted Average / PID, load source MAP / MAF / TPS with auto-detection hint
+- [ ] Filters: min/max RPM, min coolant (in project units), custom expression, max TPS rate, exclude accel enrich, require steady state + steady ms
+- [ ] Authority: max change per cell (absolute and %), min/max cell value
+- [ ] Reference tables: target AFR table, lambda delay table; lambda delay ms (idle delay when flow-scaled), flow-scale + floor, strict delay match with warning
+- [ ] Settings remembered per table
+- [ ] Tune health card: grade and score, coverage, anomaly/prediction badges, Refresh; tabs Regions (coverage, smoothness, monotonicity, recommendations) / Anomalies (type, cell, severity) / Predictions (method, confidence, current → predicted) (`get_tune_health_report`) — `components/tuner-ui/TuneHealth.tsx`
+
+### AFR delay test — `components/dialogs/AfrDelayTestDialog.tsx`
+- [ ] Intro and safety box (enrich only, RAM only, WUE slot restored)
+- [ ] Step size 3–20 %, hold 500–5000 ms, settle 500–10000 ms, repeats 1–200, run until stopped; time estimate
+- [ ] Live progress: bar, phase, message, WUE baseline → applied, measured ms @ rpm/load, rejection reason
+- [ ] Delay table rpm × load (mean · n, spread tooltip) with Clear (`get_afr_delay_table`, `clear_afr_delay_samples`)
+- [ ] AFR response overlay: per-step traces, median, half-excursion marker, "N usable of M" — `components/dialogs/DelayTraceOverlay.tsx`
+- [ ] Start / Stop and restore / Close (`run_afr_delay_test`, `abort_afr_delay_test`)
+
+## M8 — the rest
+
+### AI assistant — `components/agent/`
+- [ ] Docked right panel toggled from Tools (visibility saved); opens on `agent:ask` — `AgentSidePanel.tsx`
+- [ ] Resizable width (280–640 px)
+- [ ] Header: token counter, Chat history, New chat, Pop out, Hide
+- [ ] Chat history: open / delete; latest opens on start; saved on every change (`agent_list_chats`, `agent_load_chat`, `agent_save_chat`, `agent_delete_chat`)
+- [ ] Table context from "Ask AI" with prefilled input
+- [ ] Chat: disabled / needs-risk-ack / needs-provider states; examples; transcript; live progress ("reading X…"); Enter sends, Shift+Enter newline; Send ↔ Stop (`agent_send_message`, `agent_stop`) — `ChatPanel.tsx`
+- [ ] Review queue: tier badge (Safe/Caution/Dangerous), label, reason, clamp note, validation errors/warnings, Accept / Reject; Accept all valid, Reject all, "Stage N accepted changes (does not burn)"; applied summary (restore point, commit) for 8 s; batch-drift warnings shown *(React: cleared before they show)* (`agent_apply_proposals`) — `ProposalQueue.tsx`
+- AI settings (Settings → General → AI Assistant)
+  - [ ] Risk acknowledgement (`ai_risk_acknowledged`) gating Enable AI Assistant (`ai_assistant_enabled`)
+  - [ ] Preset: OpenAI, Anthropic, Google, Ollama (local), LM Studio (local) *(React: old model ids)*
+  - [ ] Provider: ChatGPT plan / OpenAI-compatible / Anthropic / Google (`ai_provider`)
+  - [ ] Base URL (`ai_base_url`), API key in the OS keychain (`ai_api_key`), model (`ai_model`)
+  - [ ] ChatGPT plan: status, saved accounts, Continue/Reconnect, Add account, Sign out, Manage usage, model list (`chatgpt_*`, `ai_chatgpt_model`) — `ChatGptPlanSection.tsx`
+  - [ ] Capability tier: Read / Tune / Config (`ai_capability_tier`)
+- MCP server settings (apply at once) — `components/tuner-ui/dialogs/McpServerSection.tsx`
+  - [ ] Expose tools over MCP: running on 127.0.0.1:PORT / stopped (`mcp_status`, `mcp_set_enabled`)
+  - [ ] Port 1024–65535 (8765) with Apply port (`mcp_set_port`)
+  - [ ] Access token: masked, Show, Regenerate (`mcp_get_token`, `mcp_regenerate_token`)
+  - [ ] Ready-made `claude mcp add …` command, selected on focus
+
+### Firmware — `components/dialogs/FirmwareUpdateDialog.tsx`
+- [ ] Normal update: firmware Browse…, suggested file, companion note, guidance with risk level, switch to recommended method, flash address (.bin), high-risk ack, detected tools with install links (STM32CubeProgrammer, dfu-util, BootCommander, objcopy), connect-first and do-not-unplug warnings
+- [ ] DFU recovery: OpenBLT bootloader + application files, address, full chip erase
+- [ ] Explicit method choice DFU / OpenBLT *(React: implicit)*
+- [ ] Streaming log, result, automatic reconnect; Close / Reconnect / Update Firmware / Recover ECU
+- [ ] Enter DFU / controller-command confirm: description, Cancel / Execute Once / Always Allow (remembered), 20 s timeout, toast — `components/console/ControllerCommandDialog.tsx`
+
+### Console and Lua — `components/console/`
+- [ ] ECU console tab: header with type, DISCONNECTED badge, Enter DFU, Clear History; styled command/response/error lines; persistent history; Enter sends, ↑/↓ history; quick commands help, status, hello, triggerinfo, tsinfo, tempinfo, tpsinfo, mapinfo, analoginfo, caninfo, sdinfo — `EcuConsole.tsx`
+- [ ] FOME fast comms toggle (backend `fome_fast_comms_enabled`) *(React: checkbox does nothing; no settings UI)*
+- [ ] Lua editor tab: unavailable message without a luaScript constant; DISCONNECTED / SYNCED; Load from ECU (on open), Run Snippet (selection or first line), Upload + Burn + Reset, Clear Output; quick luareset / luamemory / help; output log — `LuaConsole.tsx`
+
+### Plugins — `components/PluginPanel.tsx`
+- [ ] Plugin manager: Load Plugin (.wasm), Refresh
+- [ ] Permission consent: Read Tables / Write Constants / Subscribe Channels / Execute Actions
+- [ ] Plugin cards and details (version, state, description, permissions, executions, last result); Execute, Unload *(React: action results "not wired up yet")*
+
+### Math channels — `components/dialogs/MathChannelsDialog.tsx`
+- [ ] Channel list with add; editor: name (locked when editing), units, expression with autocomplete (↑/↓, Tab/Enter, Esc)
+- [ ] Live validation and preview value (`check_math_expression`, `preview_math_expression`)
+- [ ] Save, Delete (confirm), Export / Import JSON, formula reference
+
+### Comparison and dyno
+- [ ] Table Compare: Table A/B, swap, Compare; cells changed / total / max / avg; High (≥10 %), Medium (5–10 %), Low groups (`compare_tables`) — `components/dialogs/TableComparisonDialog.tsx`
+- [ ] Tune File Diff: A/B paths with Browse (A prefilled with the current tune), Compare; summary; filters All/Scalar/Added/Removed, search, sort, severity colours, 200-row cap; select + "Merge N from B → Current" (`compare_tune_files`, `merge_from_tune`) — `components/dialogs/TuneFileDiffDialog.tsx`
+- [ ] Dyno: import CSV/TXT/TSV, HP / Torque / Both, peak markers, run list with remove, compare A vs B (difference curves, average change) (`load_dyno_run`, `compare_dyno_runs`) — `components/tuner-ui/DynoOverlay.tsx`
+
+### 3D table view — `components/tables/TableEditor3D.tsx`, `components/tables/3d/SceneComponents.tsx`
+- [ ] Toggle from the table editor; Back to 2D
+- [ ] Surface with heatmap colours, normalized axes; Wireframe and Show Cells toggles; fullscreen
+- [ ] Rotate, zoom, pan (damped); click a face selects the cell (also in 2D)
+- [ ] Selected-cell outline, live-cell marker, 3D trail
+- [ ] Axis box, floor grid, X/Y/Z labels with units, corner bin values; Y-axis-bottom mirroring
+- [ ] Info bar (range, size, hint); hover tooltip (X, Y, value) *(React: dead)*
+- [ ] Keys from the hotkey list: M/K yaw ±10°, N/J roll ±10°, Z top-down view *(React: listed in HotkeyManager, not implemented)*
+
+### Help, onboarding, about
+- [ ] User manual viewer: TOC sidebar (`toc.json`, fallback), Home, sidebar toggle, Markdown sections, in-manual links, external links in browser, images, Prev/Next, Open Online — `components/dialogs/UserManualViewer.tsx`
+- [ ] Onboarding at first start: 7 steps, progress dots, Previous / Next / Get Started, "don't show again", Open User Manual (`is_onboarding_completed`, `mark_onboarding_completed`) — `components/dialogs/OnboardingDialog.tsx` *(React: text names menu paths that don't exist)*
+- [ ] About: logo, version, build id, description, GitHub / Documentation links, licence — `components/tuner-ui/dialogs/AboutDialog.tsx`
+- [ ] Update check in About: Check / Checking…, up to date, error, "Version X available" + notes, Install and restart / Later — `components/tuner-ui/dialogs/UpdateSection.tsx`
+- [ ] Quiet update check at startup with a 10 s toast
+
+### Internationalization — `i18n/`
+- [ ] Language setting: English, Português (Brasil), Magyar, 简体中文 (`language`)
+- [ ] App chrome (menus, toolbar, dialogs, errors) translated; INI text and channel names left as they are
+- [ ] Locale namespaces common, menu, dialog, errors with English fallback
+
+## M9 — workspace
+
+- [ ] Command palette (#423) (no React equivalent; the sidebar search is closest)
+- [ ] Drag/split panes (#424)
+- [ ] Pop a tab out into its own window (React: ↗ button or double-click a tab) — `hooks/useTabPopout.ts`, `PopOutWindow.tsx`
+  - [ ] Pop-out header: Dock (returns the tab to the main window) and close; window title; loading/error states
+  - [ ] All tab types can pop out *(React: console, loggers, port editor, datalog viewer show "Unsupported content type")*
+  - [ ] Live data and table/curve edits stay in sync both ways
+  - [ ] Burn and "open table" work from a pop-out *(React: events nobody listens to)*
+  - [ ] The Dashboard pops out without being duplicated *(React: duplicated)*
+  - [ ] Window position and size remembered (`tauri-plugin-window-state`)
+- [ ] AI assistant pop-out (460×720) with Dock, sharing the docked panel's chat *(React: separate, history-less AgentDock)* — `components/agent/AgentDock.tsx`
+- [ ] Save/burn prompt on quit and on Close Project (#425; React has none)
+
+## Decide: port or drop
+
+Not reachable by users in React, saved but unused, or only documented.
+
+- [ ] SettingsView tab (Demo Mode button, theme radio list, "Show help icons on all fields" `show_all_help_icons`). Only reachable by restoring a saved `settings` tab. Move `show_all_help_icons` into the Settings dialog — `components/SettingsView.tsx`
+- [ ] Indicator panel settings: column count Auto/8–16 (`indicator_column_count`), fill empty cells (`indicator_fill_empty`), text fit Scale/Wrap (`indicator_text_fit`). Saved, never read; their `IndicatorRow` component is never imported — `components/dashboards/IndicatorRow.tsx`
+- [ ] Heatmap custom colour stops (`update_heatmap_custom_stops`): no UI can pick or edit them — `utils/useHeatmapSettings.ts`
+- [ ] Unit preferences for volume (L/gal) and fuel economy (L/100km, mpg): in the model, no UI — `contexts/useUnitPreferences.tsx`
+- [ ] New Tune dialog (`new_tune`): mounted, never opened — `components/tuner-ui/dialogs/NewTuneDialog.tsx`
+- [ ] Open Tune dialog: MSQ preview, INI match by signature, create a project from a tune — never imported — `components/dialogs/OpenTuneDialog.tsx`
+- [ ] Performance fields dialog: vehicle specs, HP/torque, drag, 0-60, quarter mile — mounted, never opened — `components/dialogs/PerformanceFieldsDialog.tsx`
+- [ ] Quick start guide (9 steps): never imported — `components/dialogs/QuickStartGuide.tsx`
+- [ ] Action recorder (record/replay, `.ltaction` import/export, Lua insert): never imported; calls unregistered `validate_action_set`, `save_file_dialog`, `open_file_dialog` — `components/ActionRecorder.tsx`, `components/ActionManagement.ts`
+- [ ] Tune annotations panel (notes with Info/Warning/Critical/Success/Todo tags; backend `*_annotation` commands): never imported — `components/tuner-ui/AnnotationsPanel.tsx`
+- [ ] Apply predicted fills from tune health (`get_predicted_fills`; read-only in React)
+- [ ] Tune health outside AutoTune (React shows it only in the AutoTune tab)
+- [ ] Dyno overlay on VE tables (`get_dyno_table_overlay`, `detect_dyno_headers`; no UI); dyno AFR/boost columns; saving runs
+- [ ] Export / import the whole tune as CSV (`export_tune_as_csv`, `import_tune_from_csv`; no UI)
+- [ ] Sidebar leaves draggable onto the dashboard ("Drag to dashboard to create gauge"; leaves are menu targets, not channels)
+- [ ] Shortcuts documented in `docs/src/reference/shortcuts.md` but not implemented in React: Ctrl+Shift+S Save As, Ctrl+Shift+C / Ctrl+Shift+D connect / disconnect, Ctrl+1–9 tab, Ctrl+W close tab, F11 full screen, Ctrl+D dashboard, Ctrl+L logging, F1 help, Ctrl+? shortcuts, Ctrl+Shift+V paste special, Delete clear cell, 3 toggle 3D, Enter confirm in dialogs
+- [ ] Hotkey editor "Custom" category and scheme import (promised, missing) — `components/dialogs/HotkeyEditor.tsx`
+- [ ] Debug hook `window.__libretune_debug()` (single realtime read, `debug_single_realtime_read`) — `App.tsx`
+
+## Appendix — backend commands
+
+The Tauri commands registered in `src-tauri/src/lib.rs` (`invoke_handler`), 261 in all, grouped by the `src-tauri/src/commands/` module that defines them. Each one is a `Backend` method in `crates/libretune-backend`. **(unused)** means no file in `crates/libretune-app/src` names it (tests excluded); **(only in unreachable UI)** means only never-opened components name it. This list is for reference and is not ticked.
+
+- **Connection**: `get_serial_ports`, `get_serial_ports_detailed`, `connect_to_ecu`, `sync_ecu_data`, `disconnect_ecu`, `get_connection_status`, `auto_load_last_ini` **(unused)**, `release_serial_port_blockers`, `get_build_info`
+- **Adaptive timing**: `enable_adaptive_timing` **(unused)**, `disable_adaptive_timing` **(unused)**, `get_adaptive_timing_stats` **(unused)**
+- **Realtime**: `get_realtime_data`, `debug_single_realtime_read`, `start_realtime_stream`, `stop_realtime_stream`
+- **Demo**: `set_demo_mode`, `get_demo_mode`
+- **Console / Lua**: `get_ecu_type`, `send_console_command`, `get_console_history`, `clear_console_history`, `run_lua_script` **(unused)**
+- **SLCAN**: `slcan_start`, `slcan_stop`, `slcan_status` **(unused)**
+- **INI loading / metadata**: `load_ini` **(unused)**, `get_available_inis` **(unused)**, `get_protocol_defaults`, `get_protocol_capabilities` **(unused)**, `get_ini_capabilities`, `get_ve_analyze_config`, `get_temperature_units_status`, `set_temperature_units`
+- **INI menus and dialogs**: `get_menu_tree`, `get_searchable_index`, `get_dialog_definition`, `get_indicator_panel`, `get_readout_panel`, `get_help_topic`, `evaluate_expression`, `evaluate_string_expression`, `get_port_editor`, `get_port_editor_assignments`, `save_port_editor_assignments`
+- **INI meta**: `get_tables`, `get_curves` **(unused)**, `get_gauge_configs`, `get_gauge_config`, `get_frontpage` **(unused; used by GPUI M0)**, `list_tunable_tables`, `list_trim_tables`
+- **Channels**: `get_available_channels`, `get_output_channel_status`, `get_status_bar_defaults`
+- **Constants**: `get_constant`, `get_constant_value`, `get_constant_string_value`, `get_all_constant_values`, `update_constant`, `update_constant_array` **(unused)**, `update_constant_string`
+- **Tables and curves**: `get_table_data`, `get_table_info`, `update_table_data`, `get_curve_data`, `update_curve_data`, `export_table_to_file`, `import_table_from_file`, `compare_tables`, `generate_table_values`
+- **Table ops**: `rebin_table`, `resize_table_size`, `smooth_table`, `interpolate_cells`, `interpolate_linear`, `add_offset`, `fill_region`, `scale_cells`, `set_cells_equal`
+- **Tune files**: `get_tune_info`, `new_tune` **(only in unreachable UI)**, `save_tune`, `save_tune_as`, `load_tune`, `list_tune_files`, `burn_to_ecu`, `execute_controller_command`, `check_pin_conflicts`, `reset_tune_to_defaults`, `export_tune_as_csv` **(unused)**, `import_tune_from_csv` **(unused)**, `get_msq_info` **(only in unreachable UI)**
+- **Tune sync / mismatch**: `use_project_tune`, `use_ecu_tune`, `mark_tune_modified` **(unused)**, `write_project_tune_to_ecu` **(unused)**, `save_tune_to_project` **(unused)**, `get_tune_mismatch_dialog_index`, `get_tune_mismatch_dialog_view`
+- **Tune cache**: `get_tune_cache_status` **(unused)**, `load_all_pages` **(unused)**
+- **Migration / audit**: `get_migration_report`, `clear_migration_report`, `get_tune_ini_metadata` **(unused)**, `get_tune_constant_manifest` **(unused)**, `get_load_audit`
+- **Tune compare**: `compare_tune_files`, `merge_from_tune`
+- **Tune health**: `get_tune_health_report`, `get_tune_anomalies`, `get_predicted_fills`, `get_dyno_table_overlay` **(unused)**
+- **Annotations**: `set_annotation`, `get_annotation` **(unused)**, `get_table_annotations`, `delete_annotation`, `get_all_annotations` (all **only in unreachable UI**: AnnotationsPanel)
+- **AutoTune**: `start_autotune`, `stop_autotune`, `get_autotune_status`, `get_autotune_recommendations`, `get_autotune_heatmap`, `send_autotune_recommendations`, `burn_autotune_recommendations` **(unused)**, `lock_autotune_cells`, `unlock_autotune_cells`, `preflight_autotune`, `save_delay_model` **(unused)**, `get_declared_analyze_filters`, `build_autotune_proposal` **(unused)**, `save_autotune_proposal` **(unused)**
+- **AFR delay test**: `run_afr_delay_test`, `abort_afr_delay_test`, `get_afr_delay_table`, `clear_afr_delay_samples`
+- **Data logging**: `start_logging`, `stop_logging`, `get_logging_status`, `get_log_entries`, `clear_log`, `save_log`, `load_log_file`, `read_text_file` **(unused)**, `write_text_file`
+- **Log analysis**: `analyse_log`, `analyse_log_file`, `analyse_datalog`
+- **Diagnostic loggers**: `start_tooth_capture`, `stop_tooth_capture`, `list_diagnostic_loggers`
+- **File IO**: `read_file_contents`, `write_file_contents`
+- **Dyno**: `load_dyno_run`, `detect_dyno_headers` **(unused)**, `compare_dyno_runs`
+- **Math channels**: `get_math_channels`, `set_math_channel`, `delete_math_channel`, `validate_math_expression` **(unused)**, `check_math_expression`, `preview_math_expression`
+- **Dashboards**: `get_dash_file`, `save_dash_file`, `validate_dashboard`, `create_new_dashboard`, `rename_dashboard`, `duplicate_dashboard`, `export_dashboard`, `delete_dashboard`, `list_available_dashes`, `check_dash_conflict`, `import_dash_file`, `get_dashboard_templates` **(unused)**, `reset_dashboards_to_defaults` **(unused)**
+- **Sensor calibration**: `get_temperature_calibration_bins` **(unused)**, `list_calibration_presets`, `preview_afr_calibration`, `build_thermistor_curve`, `write_temperature_calibration`, `write_afr_calibration`, `get_tps_calibration_info`, `write_tps_calibration`
+- **Firmware**: `get_firmware_flasher_info`, `get_firmware_update_guidance`, `suggest_firmware_companion`, `update_ecu_firmware`, `recover_ecu_firmware_dfu`
+- **Projects**: `get_projects_path` **(unused)**, `list_projects`, `create_project`, `open_project`, `close_project`, `get_current_project`, `update_project_connection`, `update_project_auto_connect`, `delete_project`, `update_project_ini`, `find_matching_inis`
+- **Restore points**: `create_restore_point`, `list_restore_points`, `load_restore_point`, `delete_restore_point`
+- **TS import**: `preview_tunerstudio_import`, `import_tunerstudio_project`
+- **Git**: `git_init_project`, `git_has_repo`, `git_commit`, `git_history`, `git_diff`, `git_checkout`, `git_list_branches`, `git_create_branch`, `git_switch_branch`, `git_current_branch`, `git_has_changes` **(unused)**
+- **Base map**: `generate_base_map`, `apply_base_map`
+- **INI repository**: `init_ini_repository`, `list_repository_inis`, `import_ini`, `scan_for_inis` **(unused)**, `remove_ini`
+- **Online INI**: `check_internet_connectivity`, `search_online_inis`, `refresh_online_inis`, `refresh_online_inis_if_stale`, `download_ini`
+- **AI assistant**: `agent_status`, `agent_send_message`, `agent_apply_proposals`, `agent_stop`, `agent_list_chats`, `agent_load_chat`, `agent_save_chat`, `agent_delete_chat`, `chatgpt_status`, `chatgpt_sign_in`, `chatgpt_select_account`, `chatgpt_sign_out`, `chatgpt_models`
+- **MCP**: `mcp_status`, `mcp_set_enabled`, `mcp_set_port`, `mcp_get_token`, `mcp_regenerate_token`
+- **Settings**: `get_settings`, `update_setting`, `update_settings`, `detect_ts_include_dirs`, `update_heatmap_custom_stops`, `get_hotkey_bindings`, `save_hotkey_bindings`, `is_onboarding_completed`, `mark_onboarding_completed`
+- **WASM plugins**: `load_wasm_plugin`, `unload_wasm_plugin`, `list_wasm_plugins`, `execute_wasm_plugin`, `get_wasm_plugin_info` **(unused)**
+- **Webview only (drop)**: `log_webview_message`
+
+Called by React but **not registered** (the call always fails): `get_gauge_categories` (`components/dashboards/GaugeContextMenu.tsx`), `validate_action_set`, `save_file_dialog`, `open_file_dialog` (`components/ActionRecorder.tsx`, never mounted).
