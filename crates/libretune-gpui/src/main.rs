@@ -7,6 +7,7 @@ mod layout;
 mod leaving;
 mod look;
 mod menu_tree;
+mod notify;
 mod panes;
 mod readouts;
 mod settings_model;

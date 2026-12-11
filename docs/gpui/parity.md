@@ -169,13 +169,13 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Ctrl+Tab / Ctrl+Shift+Tab next/previous tab (default bindings in the editor, never wired in React)
 
 ### Notifications and shared UI
-- [ ] Toasts: success / warning / error / info; stacked; click or × dismisses; 4 s default, longer per toast — `contexts/ToastContext.tsx`
-- [ ] Global loading overlay with a message ("Initializing LibreTune…", "Loading project…", "Loading tune file…", "Syncing with ECU…") — `contexts/LoadingContext.tsx`
-- [ ] Error details dialog: message, details, "Copy for Bug Report" (date, platform), Close — `components/dialogs/ErrorDetailsDialog.tsx`
+- [ ] Toasts: success / warning / error / info; stacked; click or × dismisses; 4 s default, longer per toast — `contexts/ToastContext.tsx` *(GPUI: built on gpui-kit's notifications, bottom right above the status bar; 5 s default (the kit's), `toast_for` for longer; stacked as a deck that fans out on hover)*
+- [ ] Global loading overlay with a message ("Initializing LibreTune…", "Loading project…", "Loading tune file…", "Syncing with ECU…") — `contexts/LoadingContext.tsx` *(GPUI: built, shown after 300 ms so a quick start doesn't flash it; "Initializing LibreTune…" at start, the other messages come with M5)*
+- [ ] Error details dialog: message, details, "Copy for Bug Report" (date, platform), Close — `components/dialogs/ErrorDetailsDialog.tsx` *(GPUI: built; the report also gives the version and build id; used when the demo ECU fails to start)*
 - [ ] Modal dialog primitive: sm/md/lg/xl/full sizes, close ×, Esc and backdrop close (can be locked while busy); Esc closes only the top dialog *(React: closes all stacked dialogs)* — `components/common/Dialog.tsx`
 - [ ] Risk acknowledgement banner with a required checkbox (high/medium) — `components/common/RiskAcknowledgement.tsx`
 - [ ] Native confirm / prompt replacements for the places React uses `alert` / `confirm` / `prompt` (signature backup, math channels, tune history, "Set Equal" prompt)
-- [ ] Window title "<project> — LibreTune" or "LibreTune" — `hooks/useEcuEventListeners.ts`
+- [ ] Window title "<project> — LibreTune" or "LibreTune" — `hooks/useEcuEventListeners.ts` *(GPUI: built)*
 
 ## M2 — table editor and curves
 

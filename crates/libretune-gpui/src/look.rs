@@ -259,6 +259,7 @@ pub fn apply(look: Look, system: WindowAppearance, cx: &mut App) {
         None,
         cx,
     );
+    crate::notify::place_toasts(cx);
     cx.refresh_windows();
 }
 

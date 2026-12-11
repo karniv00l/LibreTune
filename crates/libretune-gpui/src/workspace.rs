@@ -10,6 +10,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::popover::{Popover, PopoverState};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{tree, TreeEvent, TreeItem, TreeState};
 use gpui_kit::component::{h_flex, v_flex, Icon, Sizable as _, TitleBar};
@@ -33,6 +34,7 @@ use crate::layout::{
 use crate::leaving::{self, Answer, TuneState};
 use crate::look::{AppData, Lt};
 use crate::menu_tree::{self, Kind, Node};
+use crate::notify::{self, Kind as Toast};
 use crate::panes::{self, drop_zone, Axis, Edge, PaneId, Panes, Zone};
 use crate::readouts::{
     channel_label, channel_readout, format_auto, gauge_readout, logging_dot_lit, logging_label,
@@ -83,6 +85,9 @@ pub struct Workspace {
     tree: Entity<TreeState>,
     filter: Entity<InputState>,
     /// Folders open (the default) or closed, for the expand/collapse-all button.
+    /// What the app is busy with ("Initializing LibreTune…"), and since
+    /// when: the loading overlay shows it.
+    busy: Option<(SharedString, Instant)>,
     /// Data logging: (recording, how long in ms), from `poll_logging`.
     logging: Option<(bool, u64)>,
     /// Open sidebar folders (saved per project).
@@ -196,6 +201,7 @@ impl Workspace {
             filter,
             open_folders: BTreeSet::new(),
             logging: None,
+            busy: Some(("Initializing LibreTune…".into(), Instant::now())),
             layout_save: None,
             panes: Panes::default(),
             project_key: None,
@@ -309,9 +315,20 @@ impl Workspace {
                 .await
                 .and_then(|r| r.map_err(String::from));
             let _ = this.update(cx, |this, cx| {
+                this.busy = None;
                 match result {
                     Ok(loaded) => this.loaded(loaded, cx),
-                    Err(e) => this.error = Some(e),
+                    Err(e) => {
+                        notify::error_dialog(
+                            this.window,
+                            "Could not start the demo ECU",
+                            "LibreTune couldn't start its simulated ECU, so there is no tune \
+                             to show.",
+                            Some(e.clone()),
+                            cx,
+                        );
+                        this.error = Some(e);
+                    }
                 }
                 cx.notify();
             });
@@ -329,8 +346,20 @@ impl Workspace {
         self.restore_panes(cx);
         self.restore_folders(cx);
         self.refresh_tree(cx);
+        self.set_title(cx);
         #[cfg(debug_assertions)]
         self.debug_open(cx);
+    }
+
+    /// The window's title: "<project> — LibreTune", or "LibreTune" with no
+    /// project (the Window menu and the app switcher show it).
+    fn set_title(&self, cx: &mut Context<Self>) {
+        let demo = self.status.as_ref().is_some_and(|s| s.demo_mode);
+        let title = window_title(demo.then_some("Demo ECU"));
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, _| window.set_window_title(&title));
+        });
     }
 
     /// Rebuild the sidebar from the INI tree, the filter and expand-all.
@@ -386,13 +415,18 @@ impl Workspace {
         };
     }
 
-    fn save_folders(&self, cx: &App) {
+    fn save_folders(&self, cx: &mut App) {
         if let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>()) {
             let folders = OpenFolders {
                 open: self.open_folders.clone(),
             };
             if let Err(e) = folders.save(dir, key) {
-                eprintln!("could not save the open sidebar folders: {e}");
+                notify::toast(
+                    self.window,
+                    Toast::Warning,
+                    format!("Couldn't save which sidebar folders are open: {e}"),
+                    cx,
+                );
             }
         }
     }
@@ -429,6 +463,28 @@ impl Workspace {
     /// for screenshots.
     #[cfg(debug_assertions)]
     fn debug_open(&mut self, cx: &mut Context<Self>) {
+        // LIBRETUNE_DEBUG_TOAST=1: one toast of each kind, a long one, and
+        // the error dialog.
+        if std::env::var_os("LIBRETUNE_DEBUG_TOAST").is_some() {
+            let w = self.window;
+            notify::toast(w, Toast::Info, "Opened the demo tune", cx);
+            notify::toast(w, Toast::Success, "Burned to the ECU", cx);
+            notify::toast(w, Toast::Warning, "VE Table changed by more than 10 %", cx);
+            notify::toast_for(
+                w,
+                Toast::Error,
+                "Couldn't write to the ECU: the connection was lost (stays 10 s)",
+                Duration::from_secs(10),
+                cx,
+            );
+            notify::error_dialog(
+                w,
+                "Could not open the project",
+                "The tune file couldn't be read.",
+                Some("tune.msq: line 12: expected </page>, found end of file".into()),
+                cx,
+            );
+        }
         // LIBRETUNE_DEBUG_SEARCH="fuel": start with that in the sidebar search.
         if let Ok(query) = std::env::var("LIBRETUNE_DEBUG_SEARCH") {
             let filter = self.filter.clone();
@@ -573,7 +629,12 @@ impl Workspace {
     fn panes_changed(&mut self, cx: &mut Context<Self>) {
         if let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>()) {
             if let Err(e) = self.panes.save(dir, key) {
-                eprintln!("could not save the pane layout: {e}");
+                notify::toast(
+                    self.window,
+                    Toast::Warning,
+                    format!("Couldn't save the tab layout: {e}"),
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -744,10 +805,15 @@ impl Workspace {
         }
     }
 
-    fn save_layout(&self, cx: &App) {
+    fn save_layout(&self, cx: &mut App) {
         if let Some(AppData(dir)) = cx.try_global::<AppData>() {
             if let Err(e) = self.layout.save(dir) {
-                eprintln!("could not save the window layout: {e}");
+                notify::toast(
+                    self.window,
+                    Toast::Warning,
+                    format!("Couldn't save the window layout: {e}"),
+                    cx,
+                );
             }
         }
     }
@@ -1715,9 +1781,57 @@ impl Render for Workspace {
             .line_height(relative(1.4))
             .bg(lt.colors.bg)
             .text_color(lt.colors.text)
+            .relative()
             .child(title_bar)
             .child(body)
             .child(status_bar)
+            .children(self.loading_overlay(&lt))
+    }
+}
+
+impl Workspace {
+    /// The loading overlay: a message with a spinner over the window, which
+    /// takes no clicks. Shown only once the work has taken 300 ms, so a
+    /// quick start doesn't flash it.
+    fn loading_overlay(&self, lt: &Lt) -> Option<AnyElement> {
+        let (message, since) = self.busy.clone()?;
+        if since.elapsed() < Duration::from_millis(300) {
+            return None;
+        }
+        let colors = lt.colors;
+        Some(
+            div()
+                .id("loading-overlay")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(colors.bg.opacity(0.6))
+                .child(
+                    h_flex()
+                        .gap(px(12.))
+                        .px(px(22.))
+                        .py(px(16.))
+                        .rounded(px(10.))
+                        .bg(colors.overlay)
+                        .border_1()
+                        .border_color(colors.border_strong)
+                        .shadow_lg()
+                        .child(Spinner::new().color(colors.accent))
+                        .child(message),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+/// "<project> — LibreTune", or "LibreTune" with none.
+fn window_title(project: Option<&str>) -> String {
+    match project {
+        Some(name) => format!("{name} — LibreTune"),
+        None => "LibreTune".to_string(),
     }
 }
 
@@ -2058,7 +2172,15 @@ fn front_page_gauges(front: &[String], all: Vec<GaugeInfo>) -> Vec<GaugeInfo> {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that brings in gpui's own `test` macro.
-    use super::{arrives_in, front_page_gauges, kind_icon, kind_name, GaugeInfo, Kind};
+    use super::{
+        arrives_in, front_page_gauges, kind_icon, kind_name, window_title, GaugeInfo, Kind,
+    };
+
+    #[test]
+    fn the_window_is_titled_after_the_project() {
+        assert_eq!(window_title(Some("Demo ECU")), "Demo ECU — LibreTune");
+        assert_eq!(window_title(None), "LibreTune");
+    }
 
     fn gauge(name: &str) -> GaugeInfo {
         GaugeInfo {
