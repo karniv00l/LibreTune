@@ -231,18 +231,19 @@ uncached view. Live data arrives 20 times a second, so:
   (`workspace::Region`, `TableView`): they redraw only when the workspace or
   the table itself changes.
 - Live data notifies only what shows it: the status bar (at most 5 times a
-  second, as fast as numbers can be read) and the dashboard's gauges (at the
-  data's rate, and only while on screen). It never calls the workspace's
+  second, as fast as numbers can be read) and the dashboard (at the
+  display's rate, and only while on screen; see below). It never calls the workspace's
   `cx.notify()`; data starting or stopping does, once.
 - Anything new that shows live values (live cursor, AutoTune) is a view of
   its own that the live tick notifies, not part of a cached region.
 - Two rates, kept apart. The data rate (how often the ECU is polled) is a
   setting, defaulting per ECU and capped by what the link sustains; today
-  it is fixed at 20 Hz (`STREAM_INTERVAL_MS`). The drawing rate of gauges
-  (M4) is the display's (60 Hz at least, 120 Hz on ProMotion): needles,
-  bars and sweeps glide between samples on animation frames and stop
-  asking for frames once they reach the latest value, so a still engine
-  costs nothing. Numbers do not glide: they show the latest sample.
+  it is fixed at 20 Hz (`STREAM_INTERVAL_MS`). The dashboard (M4) draws at
+  the display's rate (60 Hz at least, 120 Hz on ProMotion) while it is on
+  screen: its needles, bars, sweeps and graphs glide between samples on
+  animation frames and stop asking for frames once they reach the latest
+  value, so a still engine costs nothing. Numbers do not glide: they show
+  the latest sample. The status bar stays at 5 Hz.
 
 Measured on the demo, release build: ~3 % CPU on the dashboard.
 
