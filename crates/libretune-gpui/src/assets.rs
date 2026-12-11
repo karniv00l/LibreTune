@@ -25,6 +25,10 @@ const EXTRA: &[(&str, &[u8])] = &[
     ),
     ("icons/plug.svg", include_bytes!("../assets/icons/plug.svg")),
     (
+        "icons/wrench.svg",
+        include_bytes!("../assets/icons/wrench.svg"),
+    ),
+    (
         "icons/ruler.svg",
         include_bytes!("../assets/icons/ruler.svg"),
     ),
@@ -108,6 +112,8 @@ pub mod icon {
     pub const DASHBOARD: &str = "icons/layout-dashboard.svg";
     pub const SIDEBAR: &str = "icons/panel-left.svg";
     pub const CLOSE: &str = "icons/close.svg";
+    // LibreTune's own (`EXTRA`).
+    pub const TOOL: &str = "icons/wrench.svg";
 }
 
 /// The design's fonts (`lt.css`: Inter for text, JetBrains Mono for numbers),
@@ -190,6 +196,7 @@ mod tests {
             icon::ASSISTANT,
             icon::KEYBOARD,
             icon::DEFINITIONS,
+            icon::TOOL,
         ] {
             let svg = AppAssets
                 .load(path)

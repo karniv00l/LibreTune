@@ -208,4 +208,9 @@ fn app_actions(cx: &mut App) {
     cx.on_action(|_: &AppearanceSystem, cx| look::change(cx, |l| l.mode = Mode::System));
     cx.on_action(|_: &AppearanceNight, cx| look::change(cx, |l| l.mode = Mode::Night));
     cx.on_action(|_: &AppearanceDay, cx| look::change(cx, |l| l.mode = Mode::Day));
+    cx.on_action(|_: &HideApp, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    // One window, so bringing all to front is bringing the app forward.
+    cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
 }

@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 use libretune_core::hotkeys::{self, Scope, Shortcut, SHORTCUTS};
 
-use crate::app_menus::{action_for, menus};
+use crate::app_menus::{action_for, menus, ToolsMenu};
 use crate::bridge::BackendHandle;
 
 pub struct Keys {
@@ -36,6 +36,8 @@ pub fn install(custom: HashMap<String, String>, backend: BackendHandle, cx: &mut
         bound: HashMap::new(),
         backend,
     });
+    // First, so a user's own key for one of these wins.
+    cx.bind_keys(crate::app_menus::system_bindings(cx.platform_info().os));
     apply(cx);
 }
 
@@ -151,10 +153,20 @@ fn apply(cx: &mut App) {
     cx.global_mut::<Keys>().bound = bound;
     cx.bind_keys(out);
     // The menus show each command's shortcut: rebuild them.
-    cx.set_menus(menus());
+    refresh_menus(cx);
+}
+
+/// Rebuild the app menus: after keys change, or the Tools menu does.
+pub fn refresh_menus(cx: &mut App) {
+    let os = cx.platform_info().os;
+    let tools = cx
+        .try_global::<ToolsMenu>()
+        .map(|t| t.0.clone())
+        .unwrap_or_default();
+    cx.set_menus(menus(os, &tools));
     #[cfg(not(target_os = "macos"))]
     gpui_kit::component::GlobalState::global_mut(cx)
-        .set_app_menus(menus().into_iter().map(|m| m.owned()).collect());
+        .set_app_menus(menus(os, &tools).into_iter().map(|m| m.owned()).collect());
 }
 
 /// Keys as this platform shows them: "⌘⇧S" on macOS, "Ctrl+Shift+S"

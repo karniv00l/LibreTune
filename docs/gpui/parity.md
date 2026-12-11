@@ -32,8 +32,8 @@ The GPUI migration is done when every box in this file is ticked
 ## M1 — app frame
 
 ### Menus (macOS system menu bar; title-bar menus on Windows/Linux)
-- [ ] App menu (macOS): Services, Hide, Hide Others, Show All, Quit — `menus/useNativeMacMenu.ts`
-- [ ] Window menu (macOS): Minimize, Maximize, Close Window, Bring All to Front — `menus/useNativeMacMenu.ts`
+- [ ] App menu (macOS): Services, Hide, Hide Others, Show All, Quit — `menus/useNativeMacMenu.ts` *(GPUI: built 2026-12-11, also About and Settings; ⌘H / ⌥⌘H)*
+- [ ] Window menu (macOS): Minimize, Maximize, Close Window, Bring All to Front — `menus/useNativeMacMenu.ts` *(GPUI: built 2026-12-11, Maximize is Zoom; Windows/Linux have no App or Window menu: Settings… and Exit are in File, About in Help)*
 - [ ] Title-bar menu bar (Windows/Linux): Alt+access-key opens a menu, ←/→ between menus (skipping dividers), ↑/↓ in a menu, Enter, Esc, hover-switch, nested submenus, checked items, disabled items, shortcut column, "⋯ More menus" overflow — `components/tuner-ui/MenuBar.tsx`
 - [ ] Menu labels translated, with access keys and shortcuts in the locale strings — `i18n/locales/*/menu.json`
 - File menu, with a project open — `menus/buildMenuItems.ts`
@@ -57,8 +57,8 @@ The GPUI migration is done when every box in this file is ticked
   - [ ] Dashboard (re-creates or activates the Dashboard tab)
   - [ ] Toggle Sidebar
   - [ ] Theme ▸ (checked list of themes)
-  - [ ] Enter Full Screen (macOS role) — `menus/useNativeMacMenu.ts`
-- Tools menu (items gated by INI capabilities, project and connection) — `menus/buildMenuItems.ts`
+  - [ ] Enter Full Screen (macOS role) — `menus/useNativeMacMenu.ts` *(GPUI: Toggle Full Screen on every platform, ⌃⌘F on macOS, F11 elsewhere)*
+- Tools menu (items gated by INI capabilities, project and connection) — `menus/buildMenuItems.ts` *(GPUI, 2026-12-11: the list and its gating are in core, `libretune_core::tools_menu`, tested; each tool opens a tab naming its milestone until it's built)*
   - [ ] AutoTune (needs a project)
   - [ ] CAN Traffic Monitor (SLCAN) (always shown)
   - [ ] Data Logging, Datalog Viewer…, Output Channel Status (INI has datalog entries or output channels)
@@ -76,8 +76,8 @@ The GPUI migration is done when every box in this file is ticked
   - [ ] Generate Base Map…
   - [ ] Plugins…
   - [ ] AI Assistant (checked toggle)
-  - [ ] ECU Connection…
-  - [ ] Settings…
+  - [ ] ECU Connection… *(changed: in the ECU menu only, as Connect…)*
+  - [ ] Settings… *(changed: in the app menu on macOS, File elsewhere; not repeated in Tools)*
   - [ ] Check for Updates… (opens About, which checks right away)
 - Help menu — `menus/buildMenuItems.ts`
   - [ ] User Manual

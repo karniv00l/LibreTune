@@ -23,8 +23,9 @@ use libretune_core::protocol::ConnectionState;
 
 use crate::app_menus::{
     CloseTab, CloseWindow, FocusNextPane, FocusPreviousPane, MergePanes, Minimize,
-    MoveTabToNextPane, MoveTabToPreviousPane, NextTab, OpenSettings, PreviousTab, Quit,
-    SearchSidebar, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleSidebar, Zoom,
+    MoveTabToNextPane, MoveTabToPreviousPane, NextTab, OpenSettings, OpenTool, PreviousTab, Quit,
+    SearchSidebar, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen,
+    ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -136,6 +137,7 @@ struct Loaded {
     channels: Vec<String>,
     channel_info: Vec<ChannelInfo>,
     menus: Vec<libretune_core::ini::Menu>,
+    caps: libretune_core::ini::IniCapabilities,
     curves: HashSet<String>,
     /// INI name → the words inside it, for the sidebar search.
     index: HashMap<String, Vec<String>>,
@@ -319,6 +321,7 @@ impl Workspace {
                         channels: b.get_status_bar_defaults().await?,
                         channel_info: b.get_available_channels().await?,
                         menus: b.get_menu_tree(None).await?,
+                        caps: b.get_ini_capabilities().await?,
                         curves: b.get_curves().await?.into_iter().map(|c| c.name).collect(),
                         // Searching by name still works without it.
                         index: b.get_searchable_index().await.unwrap_or_default(),
@@ -355,12 +358,42 @@ impl Workspace {
         self.channel_info = loaded.channel_info;
         self.nodes = menu_tree::build(&loaded.menus, &loaded.curves);
         self.search_index = loaded.index;
+        self.set_tools_menu(&loaded.caps, cx);
         self.restore_panes(cx);
         self.restore_folders(cx);
         self.refresh_tree(cx);
         self.set_title(cx);
         #[cfg(debug_assertions)]
         self.debug_open(cx);
+    }
+
+    /// The Tools menu for the loaded INI and the connection. M5 brings
+    /// projects; until then the loaded INI (the demo ECU's) is the project.
+    fn set_tools_menu(&self, caps: &libretune_core::ini::IniCapabilities, cx: &mut Context<Self>) {
+        let connected = self
+            .status
+            .as_ref()
+            .is_some_and(|s| s.state == ConnectionState::Connected);
+        let entries = libretune_core::tools_menu::entries(libretune_core::tools_menu::Context {
+            caps: Some(caps),
+            project_open: true,
+            connected,
+        });
+        cx.defer(move |cx| crate::app_menus::set_tools(entries, cx));
+    }
+
+    /// Open a Tools menu tool in a tab (a placeholder until its milestone).
+    fn open_tool(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        let Some(tool) = libretune_core::tools_menu::all()
+            .into_iter()
+            .find(|t| t.id == id)
+        else {
+            return;
+        };
+        let title = tool.label.trim_end_matches('…').to_string();
+        self.close_settings(cx);
+        self.panes.open(Content::Tool { id: id.to_string() }, title);
+        self.panes_changed(cx);
     }
 
     /// The window's title: "<project> — LibreTune", or "LibreTune" with no
@@ -591,6 +624,13 @@ impl Workspace {
                     });
                 })
                 .detach();
+            } else if let Some(id) = label.strip_prefix("Tool:") {
+                let tool = libretune_core::tools_menu::all()
+                    .into_iter()
+                    .find(|t| t.id == id);
+                if let Some(tool) = tool {
+                    self.open_tool(tool.id, cx);
+                }
             } else if let Some(rest) = label.strip_prefix("Settings") {
                 let wanted = rest.trim_start_matches(':').trim();
                 let section = Section::ALL.into_iter().find(|s| s.label() == wanted);
@@ -1810,6 +1850,12 @@ impl Workspace {
                 Content::Ini { kind, target } => {
                     placeholder(&tab.title, kind, &target, lt).into_any_element()
                 }
+                Content::Tool { id } => v_flex()
+                    .gap(px(12.))
+                    .max_w(px(640.))
+                    .child(page_heading(tab.title.clone(), "Tool", lt))
+                    .child(note(tool_arrives(&id), lt))
+                    .into_any_element(),
             },
         };
         v_flex()
@@ -2191,6 +2237,13 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<MoveTabToNextPane>(&workspace, cx, |w, cx| w.move_tab_to_next_pane(true, cx));
     on::<MoveTabToPreviousPane>(&workspace, cx, |w, cx| w.move_tab_to_next_pane(false, cx));
     on::<MergePanes>(&workspace, cx, |w, cx| w.merge_panes(cx));
+    {
+        let workspace = workspace.clone();
+        cx.on_action(move |a: &OpenTool, cx| {
+            let id = a.id;
+            let _ = workspace.update(cx, |w, cx| w.open_tool(id, cx));
+        });
+    }
     // One main window, so Close Window quits, with the same check (#425).
     on::<Quit>(&workspace, cx, |w, cx| w.request_leave(cx));
     on::<CloseWindow>(&workspace, cx, |w, cx| w.request_leave(cx));
@@ -2205,6 +2258,12 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
         let window = w.window_handle();
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, _| window.zoom_window());
+        });
+    });
+    on::<ToggleFullScreen>(&workspace, cx, |w, cx| {
+        let window = w.window_handle();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, _| window.toggle_fullscreen());
         });
     });
 }
@@ -2407,6 +2466,18 @@ fn content_icon(content: &Content) -> &'static str {
     match content {
         Content::Dashboard => icon::DASHBOARD,
         Content::Ini { kind, .. } => kind_icon(*kind),
+        Content::Tool { id } if id == "autotune" => icon::AUTOTUNE,
+        Content::Tool { .. } => icon::TOOL,
+    }
+}
+
+/// Which milestone brings a Tools menu tool (PLAN.md's table).
+fn tool_arrives(id: &str) -> &'static str {
+    match id {
+        "datalog" | "datalog_viewer" | "output_channels" | "tooth_logger" | "composite_logger"
+        | "trigger_scope" => "Logging arrives in M6.",
+        "autotune" | "afr_delay_test" => "AutoTune and the AFR delay test arrive in M7.",
+        _ => "This tool arrives in M8.",
     }
 }
 

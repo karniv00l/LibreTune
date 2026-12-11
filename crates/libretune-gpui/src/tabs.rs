@@ -12,6 +12,8 @@ pub enum Content {
     Dashboard,
     /// Something from the sidebar: an INI dialog, table, curve, ...
     Ini { kind: Kind, target: String },
+    /// A tool from the Tools menu, by its id in `libretune_core::tools_menu`.
+    Tool { id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

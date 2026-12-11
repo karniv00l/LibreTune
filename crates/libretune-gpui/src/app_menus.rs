@@ -8,6 +8,50 @@
 
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::*;
+use libretune_core::tools_menu::{self, Entry};
+
+/// Open a tool from the Tools menu (`libretune_core::tools_menu` ids).
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = libretune, no_json)]
+pub struct OpenTool {
+    pub id: &'static str,
+}
+
+/// The Tools menu as it is now: the workspace sets it when an INI loads or
+/// the connection changes ([`set_tools`]).
+#[derive(Default)]
+pub struct ToolsMenu(pub Vec<Entry>);
+
+impl Global for ToolsMenu {}
+
+/// Show `entries` as the Tools menu.
+pub fn set_tools(entries: Vec<Entry>, cx: &mut App) {
+    cx.set_global(ToolsMenu(entries));
+    crate::keys::refresh_menus(cx);
+}
+
+fn tools(entries: &[Entry]) -> Menu {
+    // Before an INI loads: every tool, greyed out.
+    let fallback;
+    let entries = if entries.is_empty() {
+        fallback = tools_menu::all()
+            .into_iter()
+            .map(|tool| Entry::Tool {
+                tool,
+                enabled: false,
+            })
+            .collect::<Vec<_>>();
+        &fallback
+    } else {
+        entries
+    };
+    Menu::new("Tools").items(entries.iter().map(|e| match e {
+        Entry::Separator => MenuItem::separator(),
+        Entry::Tool { tool, enabled } => {
+            MenuItem::action(tool.label, OpenTool { id: tool.id }).disabled(!enabled)
+        }
+    }))
+}
 
 actions!(
     libretune,
@@ -16,6 +60,10 @@ actions!(
         Quit,
         About,
         OpenSettings,
+        // macOS app menu
+        HideApp,
+        HideOthers,
+        ShowAll,
         // File (M5 wires the project and tune commands). There is no Save:
         // every change is kept as it happens (PLAN.md, "Autosave and
         // history"); ⌘S adds a named checkpoint to the history instead.
@@ -51,6 +99,8 @@ actions!(
         Minimize,
         Zoom,
         CloseWindow,
+        BringAllToFront,
+        ToggleFullScreen,
         TextLarger,
         TextSmaller,
         TextReset,
@@ -96,32 +146,67 @@ pub fn action_for(id: &str) -> Option<Box<dyn Action>> {
     })
 }
 
-pub fn menus() -> Vec<Menu> {
-    vec![
-        Menu::new("LibreTune").items([
+/// Keys the operating system's conventions fix, not the user (they're not
+/// on the Keyboard page): Hide, Hide Others and full screen on macOS,
+/// F11 for full screen elsewhere.
+pub fn system_bindings(os: OperatingSystem) -> Vec<KeyBinding> {
+    if os == OperatingSystem::Mac {
+        vec![
+            KeyBinding::new("cmd-h", HideApp, None),
+            KeyBinding::new("cmd-alt-h", HideOthers, None),
+            KeyBinding::new("cmd-ctrl-f", ToggleFullScreen, None),
+        ]
+    } else {
+        vec![KeyBinding::new("f11", ToggleFullScreen, None)]
+    }
+}
+
+/// The app menus for `os`. macOS gets its app menu (About, Settings,
+/// Services, Hide, Quit) and Window menu; Windows and Linux keep Settings
+/// and Exit in File and About in Help, as their apps do.
+pub fn menus(os: OperatingSystem, tool_entries: &[Entry]) -> Vec<Menu> {
+    let mac = os == OperatingSystem::Mac;
+    let mut out = Vec::new();
+    if mac {
+        out.push(Menu::new("LibreTune").items([
             MenuItem::action("About LibreTune", About),
             MenuItem::separator(),
             MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
+            MenuItem::action("Hide LibreTune", HideApp),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            MenuItem::separator(),
             MenuItem::action("Quit LibreTune", Quit),
-        ]),
-        Menu::new("File").items([
-            MenuItem::action("New Project…", NewProject),
-            MenuItem::action("Open Project…", OpenProject),
-            MenuItem::action("Close Project", CloseProject),
+        ]));
+    }
+    let mut file = vec![
+        MenuItem::action("New Project…", NewProject),
+        MenuItem::action("Open Project…", OpenProject),
+        MenuItem::action("Close Project", CloseProject),
+        MenuItem::separator(),
+        MenuItem::action("Add Checkpoint…", AddCheckpoint),
+        MenuItem::action("History…", ShowHistory),
+        MenuItem::separator(),
+        MenuItem::action("Load Tune…", LoadTune),
+        MenuItem::action("Export Tune…", ExportTune),
+        MenuItem::separator(),
+        MenuItem::action("Burn to ECU", BurnTune),
+        MenuItem::separator(),
+        MenuItem::action("Close Tab", CloseTab),
+    ];
+    if !mac {
+        file.extend([
             MenuItem::separator(),
-            MenuItem::action("Add Checkpoint…", AddCheckpoint),
-            MenuItem::action("History…", ShowHistory),
+            MenuItem::action("Settings…", OpenSettings),
             MenuItem::separator(),
-            MenuItem::action("Load Tune…", LoadTune),
-            MenuItem::action("Export Tune…", ExportTune),
-            MenuItem::separator(),
-            MenuItem::action("Burn to ECU", BurnTune),
-            MenuItem::separator(),
-            MenuItem::action("Close Tab", CloseTab),
-        ]),
+            MenuItem::action("Exit", Quit),
+        ]);
+    }
+    out.push(Menu::new("File").items(file));
+    out.extend([
         Menu::new("Edit").items([
             MenuItem::os_action("Undo", Undo, OsAction::Undo),
             MenuItem::os_action("Redo", Redo, OsAction::Redo),
@@ -162,19 +247,34 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Night", AppearanceNight),
                 MenuItem::action("Day", AppearanceDay),
             ])),
+            MenuItem::separator(),
+            MenuItem::action("Toggle Full Screen", ToggleFullScreen),
         ]),
+        tools(tool_entries),
         Menu::new("ECU").items([
             MenuItem::action("Connect…", Connect),
             MenuItem::action("Disconnect", Disconnect),
         ]),
-        Menu::new("Window").items([
+    ]);
+    if mac {
+        out.push(Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
             MenuItem::separator(),
             MenuItem::action("Close Window", CloseWindow),
-        ]),
-        Menu::new("Help").items([MenuItem::action("User Manual", UserManual)]),
-    ]
+            MenuItem::separator(),
+            MenuItem::action("Bring All to Front", BringAllToFront),
+        ]));
+    }
+    let mut help = vec![MenuItem::action("User Manual", UserManual)];
+    if !mac {
+        help.extend([
+            MenuItem::separator(),
+            MenuItem::action("About LibreTune", About),
+        ]);
+    }
+    out.push(Menu::new("Help").items(help));
+    out
 }
 
 #[cfg(test)]
@@ -182,6 +282,17 @@ mod tests {
     use super::{action_for, menus};
     use gpui_kit::{Keystroke, OperatingSystem};
     use libretune_core::hotkeys::{Scope, SHORTCUTS};
+
+    #[test]
+    fn no_default_shortcut_takes_a_system_key() {
+        // ⌘H, ⌥⌘H, ⌃⌘F on macOS and F11 elsewhere (system_bindings).
+        let system = ["secondary-h", "secondary-alt-h", "secondary-ctrl-f", "f11"];
+        for s in SHORTCUTS {
+            for keys in s.defaults {
+                assert!(!system.contains(keys), "{} takes {keys}", s.id);
+            }
+        }
+    }
 
     #[test]
     fn every_app_shortcut_has_an_action_and_keys_gpui_reads() {
@@ -200,6 +311,31 @@ mod tests {
                 }
             }
         }
-        assert!(menus().iter().all(|m| !m.items.is_empty()));
+        for os in [OperatingSystem::Mac, OperatingSystem::Linux] {
+            assert!(menus(os, &[]).iter().all(|m| !m.items.is_empty()));
+        }
+        let names = |os| {
+            menus(os, &[])
+                .iter()
+                .map(|m| m.name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(OperatingSystem::Mac),
+            [
+                "LibreTune",
+                "File",
+                "Edit",
+                "View",
+                "Tools",
+                "ECU",
+                "Window",
+                "Help"
+            ]
+        );
+        assert_eq!(
+            names(OperatingSystem::Linux),
+            ["File", "Edit", "View", "Tools", "ECU", "Help"]
+        );
     }
 }
