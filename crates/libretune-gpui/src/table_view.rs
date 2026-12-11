@@ -712,9 +712,8 @@ impl Render for TableView {
                         .split(',')
                         .filter_map(|n| n.trim().parse().ok())
                         .collect();
-                    for (i, block) in corners.chunks_exact(4).enumerate() {
-                        let pick =
-                            Selection::cell((block[0], block[1])).extend_to((block[2], block[3]));
+                    for (i, [c0, r0, c1, r1]) in corners.as_chunks::<4>().0.iter().enumerate() {
+                        let pick = Selection::cell((*c0, *r0)).extend_to((*c1, *r1));
                         this.selection = if i == 0 {
                             pick
                         } else {
