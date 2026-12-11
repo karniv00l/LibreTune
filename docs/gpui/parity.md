@@ -195,7 +195,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Click; drag a rectangle; Shift+click extends from the anchor — `tables/TableGrid.tsx` *(GPUI: built, waiting for the hand test)*
 - [ ] Click a row/column header selects the row/column; drag across headers; Shift+click extends — `tables/TableGrid.tsx` *(GPUI: click and Shift+click built, dragging across headers not yet; waiting for the hand test)*
 - [ ] Arrow keys move; Shift+arrow extends ("up" follows the Y orientation); Ctrl/⌘+A selects all; Esc clears — `tuner-ui/TableEditor.tsx` *(GPUI: built, waiting for the hand test)*
-- [ ] Type or Enter / double-click edits a cell in place; Enter/blur commits, Esc cancels — `tuner-ui/TableEditor.tsx` *(GPUI: also F2; the value goes to every selected cell; typed in the preferred units; a refused value stays open on Enter with the reason under the grid; built, waiting for the hand test)*
+- [ ] Type or Enter / double-click edits a cell in place; Enter/blur commits, Esc cancels — `tuner-ui/TableEditor.tsx` *(GPUI: also F2, and Backspace starts blank; only digits, minus and one decimal mark go in; every selected cell shows the value as it is typed and gets it; typed in the preferred units; a refused value stays open on Enter with the reason under the grid; built, waiting for the hand test)*
 - [ ] Cell edit dialog: [col,row], X/Y bin values, −1 / −.1 / +.1 / +1, validation against INI min/max — `components/dialogs/CellEditDialog.tsx`
 - [ ] Axis bin editing: double-click a header, Enter/blur commits, Esc cancels, saved to the ECU *(React: local only, never saved)* — `tables/TableGrid.tsx`
 - [ ] Esc on a selection resets those cells to their values when the editor opened ("Reset to Original") — `tuner-ui/TableEditor.tsx`

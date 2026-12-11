@@ -206,6 +206,41 @@ pub fn set_cells(z: &mut [Vec<f64>], selection: &Selection, value: f64) {
     }
 }
 
+/// Whether `text` can be on its way to a cell value: a minus, digits and
+/// one decimal mark (point or comma). The editor refuses anything else.
+pub fn is_entry_prefix(text: &str) -> bool {
+    let body = text.strip_prefix('-').unwrap_or(text);
+    let mut marks = 0;
+    body.chars().all(|c| {
+        if c == '.' || c == ',' {
+            marks += 1;
+            marks == 1
+        } else {
+            c.is_ascii_digit()
+        }
+    })
+}
+
+/// One step of Increase/Decrease: a unit of the last digit shown.
+pub fn step(digits: u8) -> f64 {
+    10f64.powi(-i32::from(digits))
+}
+
+/// Change every selected cell of `z` by `f`, kept within `lo..=hi`.
+pub fn adjust_cells(
+    z: &mut [Vec<f64>],
+    selection: &Selection,
+    lo: f64,
+    hi: f64,
+    f: impl Fn(f64) -> f64,
+) {
+    for (col, row) in selection.cells() {
+        if let Some(cell) = z.get_mut(row).and_then(|r| r.get_mut(col)) {
+            *cell = f(*cell).clamp(lo.min(hi), hi.max(lo));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,5 +331,26 @@ mod tests {
         let mut z = vec![vec![0.0; 3]; 2];
         set_cells(&mut z, &Selection::cell((1, 0)).extend_to((2, 1)), 7.0);
         assert_eq!(z, vec![vec![0.0, 7.0, 7.0], vec![0.0, 7.0, 7.0]]);
+    }
+
+    #[test]
+    fn the_editor_takes_only_what_can_become_a_number() {
+        for ok in ["", "-", "1", "10", "-1.5", "1,5", ".5", "12."] {
+            assert!(is_entry_prefix(ok), "{ok:?}");
+        }
+        for not in ["a", "1-", "1.2.3", "1,2.3", "--1", "1e5", " 1", "+1"] {
+            assert!(!is_entry_prefix(not), "{not:?}");
+        }
+    }
+
+    #[test]
+    fn steps_follow_the_shown_digits_and_stay_within_limits() {
+        assert_eq!(step(0), 1.0);
+        assert!((step(2) - 0.01).abs() < 1e-12);
+        let mut z = vec![vec![1.0, 99.5]];
+        adjust_cells(&mut z, &Selection::all(2, 1), 0.0, 100.0, |v| v + 1.0);
+        assert_eq!(z, vec![vec![2.0, 100.0]]);
+        adjust_cells(&mut z, &Selection::cell((0, 0)), 0.0, 100.0, |v| v - 5.0);
+        assert_eq!(z[0][0], 0.0);
     }
 }

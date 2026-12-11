@@ -31,6 +31,8 @@ pub struct CellLook {
     pub modified: bool,
     /// Outside the INI's range (`.bad`).
     pub bad: bool,
+    /// Showing a value still being typed (`.pending`, accent text).
+    pub pending: bool,
 }
 
 /// The lines between cells (`--cell-line`).
@@ -155,7 +157,9 @@ pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div
         } else {
             gpui_kit::FontWeight::MEDIUM
         })
-        .text_color(if look.locked {
+        .text_color(if look.pending {
+            colors.accent
+        } else if look.locked {
             colors.faint
         } else {
             colors.cell_text

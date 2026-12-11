@@ -1,21 +1,25 @@
 //! A table in a tab: the grid of its values over its X and Y bins, in
 //! heat colours, with a selection you make with the mouse or the keys.
 //!
-//! Typing a number, Enter, F2 or a double-click edits the selected cells:
-//! Enter (or clicking away) sets them all to the value, Escape leaves them.
+//! Typing a number (or minus, or Backspace to start blank), Enter, F2 or a
+//! double-click edits the selected cells, the value showing in all of them
+//! as it is typed: Enter (or clicking away) sets them, Escape leaves them.
+//! Increase / Decrease (`>` `.` / `<` `,` by default, Shift for ten) step
+//! them by a unit of the last digit shown.
 //!
 //! The view only draws and routes input; what the grid shows (heat steps,
 //! labels, which way Y runs), how the selection moves and what a typed value
 //! means are `libretune_core::table_grid`'s.
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, Position};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    div, px, App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton,
+    div, px, App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton,
     MouseDownEvent, MouseMoveEvent, ScrollHandle, SharedString, Subscription, Window,
 };
 use libretune_backend::table_internals::{TableData, ValueFormat};
 use libretune_core::display_units::{Conversion, UnitPrefs};
+use libretune_core::hotkeys::{self, SHORTCUTS};
 use libretune_core::table_grid::{self, Cell, EntryError, Selection};
 
 use crate::bridge::BackendHandle;
@@ -169,18 +173,28 @@ impl TableView {
         };
         let replace = first.is_none();
         let text = first.unwrap_or_else(|| table_grid::format_value(z.value(*value), z.digits));
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
+        let end = text.chars().count() as u32;
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(text)
+                .validate(|text, _| table_grid::is_entry_prefix(text))
+        });
         input.update(cx, |input, cx| {
             if replace {
                 input.select_all(window, cx);
+                input.focus(window, cx);
+            } else {
+                // After the key that started it, so the next one follows.
+                input.set_cursor_position(Position::new(0, end), window, cx);
             }
-            input.focus(window, cx);
         });
         let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
             match event {
                 InputEvent::PressEnter { .. } => this.commit(true, window, cx),
                 // Clicking away keeps what was typed, as a spreadsheet does.
                 InputEvent::Blur => this.commit(false, window, cx),
+                // Every selected cell shows what is being typed.
+                InputEvent::Change => cx.notify(),
                 _ => {}
             }
         });
@@ -237,17 +251,44 @@ impl TableView {
         self.edit = None;
         self.problem = None;
         window.focus(&self.focus, cx);
-        self.write(value, cx);
+        self.change(cx, |z, selection, _| {
+            table_grid::set_cells(z, selection, value)
+        });
     }
 
-    /// Show `value` in the selected cells at once, then write the table;
-    /// a refused write puts the old values back.
-    fn write(&mut self, value: f64, cx: &mut Context<Self>) {
+    /// Increase (`sign` 1) or Decrease (-1) the selected cells by one step
+    /// of the last digit shown, ten with Shift, within the table's limits.
+    fn step(&mut self, sign: f64, shift: bool, cx: &mut Context<Self>) {
+        let Some(data) = &self.data else {
+            return;
+        };
+        let z = Shown::new(&data.z_format, &Units::get(cx));
+        let delta = sign * table_grid::step(z.digits) * if shift { 10.0 } else { 1.0 };
+        self.problem = None;
+        self.change(cx, move |values, selection, (lo, hi)| {
+            table_grid::adjust_cells(values, selection, lo, hi, |v| {
+                // Rounded to the shown digits, so steps land on them.
+                let shown = z.value(v) + delta;
+                let scale = 10f64.powi(i32::from(z.digits));
+                z.unvalue((shown * scale).round() / scale)
+            })
+        });
+    }
+
+    /// Change the selected cells with `edit` (given the values, the
+    /// selection and the table's limits), show it at once, then write the
+    /// table; a refused write puts the old values back.
+    fn change(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut [Vec<f64>], &Selection, (f64, f64)),
+    ) {
         let Some(data) = &mut self.data else {
             return;
         };
         let before = data.z_values.clone();
-        table_grid::set_cells(&mut data.z_values, &self.selection, value);
+        let limits = (data.z_format.min, data.z_format.max);
+        edit(&mut data.z_values, &self.selection, limits);
         if data.z_values == before {
             cx.notify();
             return;
@@ -324,14 +365,33 @@ impl TableView {
             }
             return;
         }
+        let custom = crate::keys::custom(cx);
+        let bound = |id: &str| {
+            SHORTCUTS
+                .iter()
+                .find(|s| s.id == id)
+                .is_some_and(|s| hotkeys::keys(s, &custom).iter().any(|k| pressed(k, keys)))
+        };
+        for (id, sign) in [("table.increase", 1.0), ("table.decrease", -1.0)] {
+            if bound(id) {
+                cx.stop_propagation();
+                self.step(sign, keys.modifiers.shift, cx);
+                return;
+            }
+        }
         let plain = !keys.modifiers.secondary(cx) && !keys.modifiers.alt;
         if plain && matches!(keys.key.as_str(), "enter" | "f2") {
             cx.stop_propagation();
             self.start_edit(None, window, cx);
             return;
         }
+        if plain && matches!(keys.key.as_str(), "backspace" | "delete") {
+            cx.stop_propagation();
+            self.start_edit(Some(String::new()), window, cx);
+            return;
+        }
         if let Some(c) = keys.key_char.as_deref().filter(|_| plain) {
-            if c.len() == 1 && c.chars().all(|c| c.is_ascii_digit() || ".,-".contains(c)) {
+            if c.len() == 1 && c.chars().all(|c| c.is_ascii_digit() || c == '-') {
                 cx.stop_propagation();
                 self.start_edit(Some(c.to_string()), window, cx);
                 return;
@@ -449,6 +509,10 @@ impl TableView {
                 .children(y_heads),
         );
 
+        let typed: Option<SharedString> = self
+            .edit
+            .as_ref()
+            .map(|edit| edit.input.read(cx).value().to_string().into());
         let body_rows = shown_rows.iter().map(|&row| {
             let cells = (0..cols).map(|col| {
                 let value = data.z_values[row][col];
@@ -463,13 +527,20 @@ impl TableView {
                         .flex_shrink_0()
                         .into_any_element();
                 }
+                let selected = self.selection.contains((col, row));
+                let pending = typed.as_ref().filter(|_| selected);
                 let look = CellLook {
                     heat: Some(table_grid::heat_step(value, lo, hi, HEAT_STEPS)),
-                    selected: self.selection.contains((col, row)),
+                    selected,
+                    pending: pending.is_some(),
                     bad: value < data.z_format.min || value > data.z_format.max,
                     ..Default::default()
                 };
-                grid_cell(table_grid::format_value(z.value(value), z.digits), look, lt)
+                let label = match pending {
+                    Some(text) => text.to_string(),
+                    None => table_grid::format_value(z.value(value), z.digits),
+                };
+                grid_cell(label, look, lt)
                     .id(("cell", row * cols + col))
                     .w(px(cell_w))
                     .flex_shrink_0()
@@ -574,8 +645,27 @@ impl Render for TableView {
         if self.data.is_some() {
             if let Some(text) = self.debug_edit.take() {
                 cx.defer_in(window, move |this, window, cx| {
+                    // LIBRETUNE_DEBUG_TABLE_SELECT=c0,r0,c1,r1 selects a
+                    // block first.
+                    let corners: Vec<usize> = std::env::var("LIBRETUNE_DEBUG_TABLE_SELECT")
+                        .unwrap_or_default()
+                        .split(',')
+                        .filter_map(|n| n.trim().parse().ok())
+                        .collect();
+                    if let [c0, r0, c1, r1] = corners[..] {
+                        this.selection = Selection::cell((c0, r0)).extend_to((c1, r1));
+                    }
                     let enter = text.ends_with('!');
-                    this.start_edit(Some(text.trim_end_matches('!').to_string()), window, cx);
+                    let typed = text.trim_end_matches('!');
+                    // One key at a time, as typing would.
+                    let mut chars = typed.chars().map(String::from);
+                    this.start_edit(Some(chars.next().unwrap_or_default()), window, cx);
+                    if let Some(edit) = &this.edit {
+                        for c in chars {
+                            edit.input
+                                .update(cx, |input, cx| input.insert(c, window, cx));
+                        }
+                    }
                     if enter {
                         this.commit(true, window, cx);
                     }
@@ -656,6 +746,7 @@ fn size(data: &TableData) -> (usize, usize) {
 
 /// Numbers of one kind (X bins, Y bins or values) as the user wants them:
 /// converted to their units, with the decimals that keep the precision.
+#[derive(Clone)]
 struct Shown {
     conversion: Option<Conversion>,
     digits: u8,
@@ -696,5 +787,84 @@ fn axis_title(name: &str, units: &str) -> String {
         name.to_string()
     } else {
         format!("{name} ({units})")
+    }
+}
+
+/// Whether `spec`, a shortcut's key as the catalogue writes it (">",
+/// "shift-.", "secondary-z"), is the key just pressed. A plain symbol
+/// matches the character typed, whichever keys make it.
+fn pressed(spec: &str, keys: &Keystroke) -> bool {
+    // The key is the last part; "-" itself may be the key ("shift--").
+    let (mods, key) = match spec.strip_suffix("--") {
+        Some(rest) => (rest, "-"),
+        None => match spec.rsplit_once('-') {
+            Some((mods, key)) if !key.is_empty() => (mods, key),
+            _ => ("", spec),
+        },
+    };
+    let m = &keys.modifiers;
+    if mods.is_empty() && key.chars().count() == 1 {
+        let bare = !m.control && !m.alt && !m.platform;
+        return bare && keys.key_char.as_deref() == Some(key);
+    }
+    let secondary = cfg!(target_os = "macos");
+    let (mut shift, mut alt, mut control, mut platform) = (false, false, false, false);
+    for part in mods.split('-').filter(|p| !p.is_empty()) {
+        match part {
+            "shift" => shift = true,
+            "alt" => alt = true,
+            "ctrl" | "control" => control = true,
+            "cmd" | "platform" | "super" | "win" => platform = true,
+            "secondary" if secondary => platform = true,
+            "secondary" => control = true,
+            _ => return false,
+        }
+    }
+    keys.key == key
+        && m.shift == shift
+        && m.alt == alt
+        && m.control == control
+        && m.platform == platform
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::Modifiers;
+
+    fn key(key: &str, key_char: Option<&str>, modifiers: Modifiers) -> Keystroke {
+        Keystroke {
+            modifiers,
+            key: key.into(),
+            key_char: key_char.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn a_plain_symbol_matches_the_character_typed() {
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        assert!(pressed(">", &key(".", Some(">"), shift)));
+        assert!(pressed(".", &key(".", Some("."), Modifiers::default())));
+        assert!(pressed(",", &key(",", Some(","), Modifiers::default())));
+        assert!(!pressed(">", &key(".", Some("."), Modifiers::default())));
+        let cmd = Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        assert!(!pressed(".", &key(".", Some("."), cmd)), "⌘. is not .");
+    }
+
+    #[test]
+    fn modified_keys_match_exactly() {
+        let ctrl = Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        assert!(pressed("ctrl-z", &key("z", None, ctrl)));
+        assert!(!pressed("ctrl-shift-z", &key("z", None, ctrl)));
+        assert!(pressed("ctrl--", &key("-", None, ctrl)));
     }
 }

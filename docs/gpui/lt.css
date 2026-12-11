@@ -178,6 +178,7 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .grid td.mod::before{content:"";position:absolute;top:3px;left:3px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
 .grid td.lock::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,transparent 0 5px,rgba(127,127,127,.18) 5px 6px)}
 .grid td.bad{box-shadow:inset 0 0 0 1px var(--danger)}
+.grid td.pending{color:var(--accent)}
 .grid td.editing{padding:0 6px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--accent);text-align:left}
 .grid td.up,.grid td.down{font-size:calc(var(--fs-cell) - 1px)}
 .grid td .delta{display:block;font-size:10px;line-height:1;color:var(--muted)}

@@ -320,7 +320,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Increase selected cells",
         G::TableEditing,
         S::Table,
-        &[">"],
+        &[">", "."],
         M2,
     ),
     s(
@@ -328,7 +328,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Decrease selected cells",
         G::TableEditing,
         S::Table,
-        &["<"],
+        &["<", ","],
         M2,
     ),
     s(
