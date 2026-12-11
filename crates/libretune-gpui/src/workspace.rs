@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
@@ -136,6 +136,7 @@ impl Workspace {
         })
         .detach();
         Self::listen(events, cx);
+        Self::tick(cx);
         Self::start_demo(backend.clone(), cx);
         // The close button asks first, like Quit (#425).
         let this = cx.entity().downgrade();
@@ -190,6 +191,21 @@ impl Workspace {
                 {
                     break;
                 }
+            }
+        })
+        .detach();
+    }
+
+    /// Redraw twice a second, so the rate and the connection state drop
+    /// when updates stop arriving. (Not every frame: that rebuilt the whole
+    /// window 120 times a second for nothing.)
+    fn tick(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
             }
         })
         .detach();
@@ -1337,8 +1353,6 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Keep the rate display honest when updates stop arriving.
-        cx.on_next_frame(window, |_, _, cx| cx.notify());
         let lt = Lt::get(cx).clone();
         let title_bar = self.title_bar(window, cx);
         let body = match &self.settings {
