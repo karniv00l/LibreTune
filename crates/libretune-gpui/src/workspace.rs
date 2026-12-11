@@ -87,6 +87,10 @@ pub struct Workspace {
     /// The open table tabs' views, by table name: kept while a tab shows
     /// the table (in any pane), so its selection and scroll survive.
     tables: HashMap<String, Entity<TableView>>,
+    /// For each open dialog tab, the table it is built around, once the
+    /// backend has said (`None`: none). Until M3 draws dialogs, such a
+    /// dialog shows its table.
+    dialog_tables: HashMap<String, Option<String>>,
     /// The sidebar's current search result.
     found: menu_tree::Found,
     tree: Entity<TreeState>,
@@ -211,6 +215,7 @@ impl Workspace {
             nodes: Vec::new(),
             search_index: HashMap::new(),
             tables: HashMap::new(),
+            dialog_tables: HashMap::new(),
             found: menu_tree::Found::default(),
             tree,
             filter,
@@ -868,28 +873,77 @@ impl Workspace {
 
     /// A view for every open table tab, none for closed ones.
     fn sync_views(&mut self, cx: &mut Context<Self>) {
-        let open: HashSet<String> = self
+        let mut tables = HashSet::new();
+        let mut dialogs = HashSet::new();
+        for tab in self
             .panes
             .order()
             .into_iter()
             .filter_map(|pane| self.panes.tabs(pane))
             .flat_map(|tabs| tabs.all())
-            .filter_map(|tab| match &tab.content {
+        {
+            match &tab.content {
                 Content::Ini {
                     kind: Kind::Table,
                     target,
-                } => Some(target.clone()),
-                _ => None,
-            })
-            .collect();
-        self.tables.retain(|target, _| open.contains(target));
-        for target in open {
+                } => {
+                    tables.insert(target.clone());
+                }
+                Content::Ini {
+                    kind: Kind::Dialog,
+                    target,
+                } => {
+                    dialogs.insert(target.clone());
+                }
+                _ => {}
+            }
+        }
+        self.dialog_tables
+            .retain(|dialog, _| dialogs.contains(dialog));
+        for dialog in dialogs {
+            match self.dialog_tables.get(&dialog) {
+                Some(Some(table)) => {
+                    tables.insert(table.clone());
+                }
+                Some(None) => {}
+                None => self.ask_dialog_table(dialog, cx),
+            }
+        }
+        self.tables.retain(|target, _| tables.contains(target));
+        for target in tables {
             if !self.tables.contains_key(&target) {
                 let backend = self.backend.clone();
                 let view = cx.new(|cx| TableView::new(backend, target.clone(), cx));
                 self.tables.insert(target, view);
             }
         }
+    }
+
+    /// The table view a dialog tab shows until M3, if it has one.
+    fn dialog_table_view(&self, dialog: &str) -> Option<Entity<TableView>> {
+        let table = self.dialog_tables.get(dialog)?.as_ref()?;
+        self.tables.get(table).cloned()
+    }
+
+    /// Ask which table `dialog` is built around, then show it.
+    fn ask_dialog_table(&mut self, dialog: String, cx: &mut Context<Self>) {
+        // Asked once: a failed answer counts as "none".
+        self.dialog_tables.insert(dialog.clone(), None);
+        let name = dialog.clone();
+        let ask = self
+            .backend
+            .run(|b| async move { b.get_dialog_table(name).await.ok().flatten() });
+        cx.spawn(async move |this, cx| {
+            let table = ask.await.ok().flatten();
+            let _ = this.update(cx, |this, cx| {
+                if table.is_some() && this.dialog_tables.contains_key(&dialog) {
+                    this.dialog_tables.insert(dialog, table);
+                    this.sync_views(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Quit, Close Window or the close button (#425): ask first when the
@@ -1902,6 +1956,16 @@ impl Workspace {
                         .cached(StyleRefinement::default().size_full())
                         .into_any_element()
                 }
+                Content::Ini {
+                    kind: Kind::Dialog,
+                    ref target,
+                } if self.dialog_table_view(target).is_some() => self
+                    .dialog_table_view(target)
+                    .map(|view| {
+                        view.cached(StyleRefinement::default().size_full())
+                            .into_any_element()
+                    })
+                    .unwrap_or_else(|| div().into_any_element()),
                 Content::Ini { kind, target } => {
                     placeholder(&tab.title, kind, &target, lt).into_any_element()
                 }

@@ -91,6 +91,15 @@ impl Backend {
         Err(format!("Dialog {} not found", name).into())
     }
 
+    /// The table a dialog is built around, if it has exactly one table
+    /// panel ([`libretune_core::ini::EcuDefinition::dialog_table`]): its
+    /// name, as `get_table_data` takes it.
+    pub async fn get_dialog_table(&self, name: String) -> BackendResult<Option<String>> {
+        let def_guard = self.definition.lock().await;
+        let def = def_guard.as_ref().ok_or("Definition not loaded")?;
+        Ok(def.dialog_table(&name).map(|t| t.name.clone()))
+    }
+
     /// Retrieves an indicator panel definition from the INI file.
     ///
     /// # Arguments
