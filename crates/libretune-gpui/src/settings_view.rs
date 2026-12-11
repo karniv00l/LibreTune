@@ -1,12 +1,13 @@
-//! The Settings tab. M1: Appearance. Later milestones add their sections.
+//! The Settings tab. M1: Appearance (after the canvas's `Appearance.dc.html`).
+//! Later milestones add their sections.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{h_flex, v_flex, Selectable as _, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::look::{self, Density, Lt, Mode, TextSize, Variant};
 use crate::theme::text;
+use crate::ui::{page_heading, segmented};
 
 /// Accent choices: (name, seed). `None` is the theme's own.
 pub const ACCENTS: [(&str, Option<&str>); 7] = [
@@ -25,99 +26,103 @@ pub fn render(cx: &mut App) -> impl IntoElement {
     let colors = lt.colors;
     v_flex()
         .w_full()
-        .max_w(px(720.))
-        .p_6()
-        .gap_5()
+        .max_w(px(760.))
+        .gap(px(12.))
+        .child(page_heading(
+            "Appearance",
+            "Changes apply immediately.",
+            &lt,
+        ))
         .child(
-            div()
-                .text_size(lt.text(text::TITLE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("Appearance"),
+            v_flex()
+                .child(row(
+                    &lt,
+                    "Mode",
+                    "Match system switches with macOS, Windows or your desktop.",
+                    segmented(
+                        "mode",
+                        vec![
+                            ("Night", Mode::Night),
+                            ("Day", Mode::Day),
+                            ("Match system", Mode::System),
+                        ],
+                        look.mode,
+                        &lt,
+                        |m, cx| look::change(cx, |l| l.mode = m),
+                    ),
+                ))
+                .child(row(
+                    &lt,
+                    "Theme",
+                    "A starting point. Each has a night and a day palette.",
+                    segmented(
+                        "variant",
+                        vec![("Graphite", Variant::Graphite), ("Ink", Variant::Ink)],
+                        look.variant,
+                        &lt,
+                        |v, cx| look::change(cx, |l| l.variant = v),
+                    ),
+                ))
+                .child(row(
+                    &lt,
+                    "Accent",
+                    "Selection, focus and the active tab.",
+                    h_flex()
+                        .gap(px(8.))
+                        .children(ACCENTS.iter().enumerate().map(|(i, (name, seed))| {
+                            let selected = look.accent.as_deref() == *seed;
+                            let fill = seed
+                                .map(crate::theme::Palette::color)
+                                .unwrap_or(colors.accent);
+                            div()
+                                .id(("accent", i))
+                                .size(px(26.))
+                                .rounded_full()
+                                .border_2()
+                                .border_color(if selected { colors.text } else { colors.border })
+                                .p(px(3.))
+                                .cursor_pointer()
+                                .child(div().size_full().rounded_full().bg(fill))
+                                .tooltip({
+                                    let name = *name;
+                                    move |window, cx| Tooltip::new(name).build(window, cx)
+                                })
+                                .on_click(move |_, _, cx| {
+                                    look::change(cx, |l| l.accent = seed.map(str::to_string))
+                                })
+                        })),
+                ))
+                .child(row(
+                    &lt,
+                    "Density",
+                    "Compact fits about 20 % more table rows on screen.",
+                    segmented(
+                        "density",
+                        vec![
+                            ("Comfortable", Density::Comfortable),
+                            ("Compact", Density::Compact),
+                        ],
+                        look.density,
+                        &lt,
+                        |d, cx| look::change(cx, |l| l.density = d),
+                    ),
+                ))
+                .child(row(
+                    &lt,
+                    "Text size",
+                    "Scales all text. Also ⌘+ and ⌘− (Ctrl on Windows and Linux).",
+                    segmented(
+                        "text-size",
+                        TextSize::ALL.iter().map(|t| (t.label(), *t)).collect(),
+                        look.text_size,
+                        &lt,
+                        |t, cx| look::change(cx, |l| l.text_size = t),
+                    ),
+                )),
         )
-        .child(row(
-            &lt,
-            "Theme",
-            "Graphite is neutral grey; Ink is a deeper blue-black.",
-            segmented(
-                "variant",
-                [("Graphite", Variant::Graphite), ("Ink", Variant::Ink)],
-                look.variant,
-                |look, v| look.variant = v,
-            ),
-        ))
-        .child(row(
-            &lt,
-            "Night or day",
-            "Follow System switches with macOS, Windows or your desktop.",
-            segmented(
-                "mode",
-                [
-                    ("Follow System", Mode::System),
-                    ("Night", Mode::Night),
-                    ("Day", Mode::Day),
-                ],
-                look.mode,
-                |look, m| look.mode = m,
-            ),
-        ))
-        .child(row(
-            &lt,
-            "Density",
-            "Compact fits more rows on screen.",
-            segmented(
-                "density",
-                [
-                    ("Comfortable", Density::Comfortable),
-                    ("Compact", Density::Compact),
-                ],
-                look.density,
-                |look, d| look.density = d,
-            ),
-        ))
-        .child(row(
-            &lt,
-            "Text size",
-            "Also ⌘+ and ⌘− (Ctrl on Windows and Linux).",
-            segmented(
-                "text-size",
-                TextSize::ALL.map(|t| (t.label(), t)),
-                look.text_size,
-                |look, t| look.text_size = t,
-            ),
-        ))
-        .child(row(
-            &lt,
-            "Accent",
-            "Selection, focus and the active tab.",
-            h_flex()
-                .gap_2()
-                .children(ACCENTS.iter().enumerate().map(|(i, (name, seed))| {
-                    let selected = look.accent.as_deref() == *seed;
-                    let fill = seed
-                        .map(crate::theme::Palette::color)
-                        .unwrap_or(colors.accent);
-                    div()
-                        .id(("accent", i))
-                        .size(px(26.))
-                        .rounded_full()
-                        .border_2()
-                        .border_color(if selected { colors.text } else { colors.border })
-                        .p(px(3.))
-                        .cursor_pointer()
-                        .child(div().size_full().rounded_full().bg(fill))
-                        .tooltip({
-                            let name = *name;
-                            move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(name).build(window, cx)
-                            }
-                        })
-                        .on_click(move |_, _, cx| {
-                            look::change(cx, |look| look.accent = seed.map(str::to_string))
-                        })
-                })),
-        ))
 }
 
+/// A setting: its name and hint on the left, the control on the right.
 fn row(
     lt: &Lt,
     title: &'static str,
@@ -127,49 +132,23 @@ fn row(
     let colors = lt.colors;
     h_flex()
         .w_full()
-        .gap_6()
-        .py_3()
+        .justify_between()
+        .gap(px(16.))
+        .py(px(14.))
         .border_b_1()
         .border_color(colors.border)
         .child(
             v_flex()
-                .flex_1()
-                .gap_0p5()
+                .gap(px(2.))
+                .child(div().text_size(lt.text(text::ROW)).child(title))
                 .child(
                     div()
-                        .text_size(lt.text(text::BODY))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(lt.text(text::CAPTION))
+                        .w(px(300.))
+                        .text_size(lt.text(text::SMALL))
                         .text_color(colors.muted)
+                        .line_height(relative(1.4))
                         .child(hint),
                 ),
         )
         .child(control)
-}
-
-/// A row of buttons, one per choice; the current one is selected.
-fn segmented<T: Copy + PartialEq + 'static, const N: usize>(
-    id: &'static str,
-    choices: [(&'static str, T); N],
-    current: T,
-    set: fn(&mut look::Look, T),
-) -> impl IntoElement {
-    h_flex().gap_1().children(
-        choices
-            .into_iter()
-            .enumerate()
-            .map(move |(i, (label, value))| {
-                Button::new((id, i))
-                    .label(label)
-                    .small()
-                    .when(value == current, |b| b.primary())
-                    .when(value != current, |b| b.ghost())
-                    .selected(value == current)
-                    .on_click(move |_, _, cx| look::change(cx, |look| set(look, value)))
-            }),
-    )
 }

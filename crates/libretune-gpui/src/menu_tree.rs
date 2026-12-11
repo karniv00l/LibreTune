@@ -186,6 +186,33 @@ pub fn find<'a>(nodes: &'a [Node], id: &str) -> Option<&'a Node> {
     })
 }
 
+/// The rows matching `query` (case-insensitive, in the label or the INI
+/// name), with the groups that lead to them. A group whose own label matches
+/// keeps all its rows. An empty query keeps everything.
+pub fn filter(nodes: &[Node], query: &str) -> Vec<Node> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return nodes.to_vec();
+    }
+    fn keep(node: &Node, query: &str) -> Option<Node> {
+        let hit =
+            node.label.to_lowercase().contains(query) || node.target.to_lowercase().contains(query);
+        if hit {
+            return Some(node.clone());
+        }
+        let children: Vec<Node> = node
+            .children
+            .iter()
+            .filter_map(|c| keep(c, query))
+            .collect();
+        (!children.is_empty()).then(|| Node {
+            children,
+            ..node.clone()
+        })
+    }
+    nodes.iter().filter_map(|n| keep(n, &query)).collect()
+}
+
 /// The ids from the top down to the first node labelled `label`.
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub fn path_to_label(nodes: &[Node], label: &str) -> Option<Vec<String>> {
@@ -202,7 +229,7 @@ pub fn path_to_label(nodes: &[Node], label: &str) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build, clean_label, find, path_to_label, Kind};
+    use super::{build, clean_label, filter, find, path_to_label, Kind};
     use libretune_core::ini::{Menu, MenuItem};
     use std::collections::HashSet;
 
@@ -335,6 +362,49 @@ mod tests {
             ["m0", "m0/2", "m0/2/0"]
         );
         assert!(path_to_label(&tree, "nope").is_none());
+    }
+
+    #[test]
+    fn filtering_keeps_matches_and_the_groups_leading_to_them() {
+        let tree = build(
+            &[
+                menu(
+                    "Fuel",
+                    vec![
+                        table("VE Table", "veTable1Map"),
+                        dialog("Injectors", "injDlg"),
+                    ],
+                ),
+                menu("Ignition", vec![table("Spark Table", "sparkMap")]),
+            ],
+            &HashSet::new(),
+        );
+        let labels = |nodes: &[super::Node]| -> Vec<String> {
+            nodes
+                .iter()
+                .flat_map(|n| {
+                    std::iter::once(n.label.clone())
+                        .chain(n.children.iter().map(|c| c.label.clone()))
+                })
+                .collect()
+        };
+        assert_eq!(labels(&filter(&tree, "ve tab")), ["Fuel", "VE Table"]);
+        assert_eq!(
+            labels(&filter(&tree, "TABLE")),
+            ["Fuel", "VE Table", "Ignition", "Spark Table"]
+        );
+        assert_eq!(
+            labels(&filter(&tree, "injdlg")),
+            ["Fuel", "Injectors"],
+            "matches the INI name too"
+        );
+        assert_eq!(
+            labels(&filter(&tree, "ignition")),
+            ["Ignition", "Spark Table"],
+            "a matching group keeps its rows"
+        );
+        assert!(filter(&tree, "nothing like it").is_empty());
+        assert_eq!(filter(&tree, "  "), tree);
     }
 
     #[test]

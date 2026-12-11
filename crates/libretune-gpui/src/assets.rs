@@ -32,6 +32,18 @@ const EXTRA: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/flame.svg"),
     ),
     ("icons/save.svg", include_bytes!("../assets/icons/save.svg")),
+    (
+        "icons/wand-sparkles.svg",
+        include_bytes!("../assets/icons/wand-sparkles.svg"),
+    ),
+    (
+        "icons/activity.svg",
+        include_bytes!("../assets/icons/activity.svg"),
+    ),
+    (
+        "icons/chevrons-down-up.svg",
+        include_bytes!("../assets/icons/chevrons-down-up.svg"),
+    ),
 ];
 
 /// Icon paths for the views (`Icon::empty().path(...)`).
@@ -43,12 +55,41 @@ pub mod icon {
     pub const HELP: &str = "icons/circle-question-mark.svg";
     pub const BURN: &str = "icons/flame.svg";
     pub const SAVE: &str = "icons/save.svg";
+    pub const AUTOTUNE: &str = "icons/wand-sparkles.svg";
+    pub const LOG: &str = "icons/activity.svg";
+    pub const COLLAPSE_ALL: &str = "icons/chevrons-down-up.svg";
+    // From gpui-kit's own set.
+    pub const EXPAND_ALL: &str = "icons/chevrons-up-down.svg";
+    pub const UNDO: &str = "icons/undo-2.svg";
+    pub const REDO: &str = "icons/redo-2.svg";
+    pub const SEARCH: &str = "icons/search.svg";
     // From gpui-kit's own set.
     pub const FOLDER: &str = "icons/folder.svg";
     pub const DASHBOARD: &str = "icons/layout-dashboard.svg";
     pub const SETTINGS: &str = "icons/settings.svg";
     pub const SIDEBAR: &str = "icons/panel-left.svg";
     pub const CLOSE: &str = "icons/close.svg";
+}
+
+/// The design's fonts (`lt.css`: Inter for text, JetBrains Mono for numbers),
+/// both under the SIL Open Font License (`assets/fonts/LICENSE-*`).
+pub const FONTS: [&[u8]; 8] = [
+    include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+    include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Inter-Bold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
+];
+
+/// Make the bundled fonts available to the app.
+pub fn load_fonts(cx: &gpui_kit::App) {
+    let fonts = FONTS.iter().map(|f| Cow::Borrowed(*f)).collect();
+    if let Err(e) = cx.text_system().add_fonts(fonts) {
+        eprintln!("could not load the bundled fonts: {e}");
+    }
 }
 
 pub struct AppAssets;
@@ -77,7 +118,7 @@ impl AssetSource for AppAssets {
 
 #[cfg(test)]
 mod tests {
-    use super::{icon, AppAssets};
+    use super::{icon, AppAssets, FONTS};
     use gpui_kit::AssetSource;
 
     #[test]
@@ -90,6 +131,13 @@ mod tests {
             icon::HELP,
             icon::BURN,
             icon::SAVE,
+            icon::AUTOTUNE,
+            icon::LOG,
+            icon::COLLAPSE_ALL,
+            icon::EXPAND_ALL,
+            icon::UNDO,
+            icon::REDO,
+            icon::SEARCH,
             icon::FOLDER,
             icon::DASHBOARD,
             icon::SETTINGS,
@@ -106,6 +154,9 @@ mod tests {
             AppAssets.load("icons/no-such-icon.svg").is_err(),
             "a missing icon is an error, as in gpui-kit"
         );
+        for font in FONTS {
+            assert_eq!(&font[..4], &[0, 1, 0, 0], "a TrueType font");
+        }
         assert!(AppAssets
             .list("icons/")
             .unwrap()

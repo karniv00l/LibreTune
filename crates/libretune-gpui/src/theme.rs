@@ -388,7 +388,9 @@ impl Palette {
                 "name": name,
                 "mode": if p.dark { "dark" } else { "light" },
                 "font.size": font_size,
-                "mono_font.size": 13,
+                "font.family": text::UI_FONT,
+                "mono_font.family": text::NUM_FONT,
+                "mono_font.size": text::CELL,
                 "radius": 6,
                 "radius.lg": 8,
                 "colors": colors,
@@ -402,15 +404,43 @@ impl Palette {
 
 /// Text sizes in pixels, from `lt.css` (`--fs-body`, `.t-label`, ...).
 /// Use these, not gpui's rem helpers (`text_xs` is 12 px: too small).
+/// Fonts and text sizes, from `lt.css` and the canvas screens. Sizes are px
+/// at the default text size; the user's text-size setting scales them. The
+/// whole scale is here; later milestones use the sizes the frame doesn't.
+#[allow(dead_code)]
 pub mod text {
-    /// Body text and controls (`--fs-body`).
-    pub const BODY: f32 = 14.0;
-    /// Field and readout labels (`.t-label`).
-    pub const LABEL: f32 = 13.0;
-    /// Captions, status bar, hints (`.t-caption`).
-    pub const CAPTION: f32 = 12.5;
+    /// UI text (`--font-ui`), bundled in `assets/fonts`.
+    pub const UI_FONT: &str = "Inter";
+    /// Numbers, values and cells (`--font-num`), bundled in `assets/fonts`.
+    pub const NUM_FONT: &str = "JetBrains Mono";
+
+    /// Page headings (`.t-display`, the canvas's page `h1`).
+    pub const DISPLAY: f32 = 20.0;
     /// Panel titles (`.t-title`).
     pub const TITLE: f32 = 15.0;
+    /// Section titles (`.t-section`).
+    pub const SECTION: f32 = 13.5;
+    /// Body text (`--fs-body`; compact is a pixel smaller).
+    pub const BODY: f32 = 13.0;
+    /// Tree rows (`.ti`), field rows (`.fr`), menu items (`.mi`).
+    pub const ROW: f32 = 13.0;
+    /// Buttons, tabs, fields, selects, notes, page subtitles (`.btn`, `.tab`).
+    pub const CONTROL: f32 = 12.5;
+    /// Small buttons, segments, pills, chips, the status bar, card labels
+    /// (`.btn.sm`, `.seg`, `.pill`, `.card .lab`).
+    pub const SMALL: f32 = 12.0;
+    /// Field and readout labels (`.t-label`).
+    pub const LABEL: f32 = 12.0;
+    /// Captions and help text (`.t-caption`).
+    pub const CAPTION: f32 = 11.5;
+    /// Overlines, tags, keys, the title bar's second line (`.t-over`, `.tag`).
+    pub const TINY: f32 = 11.0;
+    /// Table cells (`--fs-cell`).
+    pub const CELL: f32 = 13.0;
+    /// Big readouts (`.t-num-xl`).
+    pub const NUM_XL: f32 = 44.0;
+    /// Medium readouts (`.t-num-lg`).
+    pub const NUM_LG: f32 = 24.0;
 }
 
 /// Control and row heights, from `lt.css` (`--h-control` ...).
@@ -709,9 +739,26 @@ mod tests {
     #[test]
     fn text_sizes_are_lt_css() {
         assert_eq!(text::BODY, css_px("--fs-body:", "--fs-body"));
+        assert_eq!(text::CELL, css_px("--fs-cell:", "--fs-cell"));
+        assert_eq!(text::DISPLAY, css_px(".t-display{", "font-size"));
+        assert_eq!(text::TITLE, css_px(".t-title{", "font-size"));
+        assert_eq!(text::SECTION, css_px(".t-section{", "font-size"));
         assert_eq!(text::LABEL, css_px(".t-label{", "font-size"));
         assert_eq!(text::CAPTION, css_px(".t-caption{", "font-size"));
-        assert_eq!(text::TITLE, css_px(".t-title{", "font-size"));
+        assert_eq!(text::TINY, css_px(".t-over{", "font-size"));
+        assert_eq!(text::TINY, css_px(".tag{", "font-size"));
+        assert_eq!(text::ROW, css_px(".ti{", "font-size"));
+        assert_eq!(text::ROW, css_px(".mi{", "font-size"));
+        assert_eq!(text::CONTROL, css_px(".btn{", "font-size"));
+        assert_eq!(text::CONTROL, css_px(".tab{", "font-size"));
+        assert_eq!(text::SMALL, css_px(".btn.sm{", "font-size"));
+        assert_eq!(text::SMALL, css_px(".pill{", "font-size"));
+        assert_eq!(text::SMALL, css_px(".card .lab{", "font-size"));
+        assert_eq!(text::NUM_XL, css_px(".t-num-xl{", "font-size"));
+        assert_eq!(text::NUM_LG, css_px(".t-num-lg{", "font-size"));
+        let css = include_str!("../../../docs/gpui/lt.css");
+        assert!(css.contains(&format!("--font-ui:{},", text::UI_FONT)));
+        assert!(css.contains(&format!("--font-num:'{}',", text::NUM_FONT)));
     }
 
     #[test]

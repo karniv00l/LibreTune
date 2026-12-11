@@ -170,9 +170,14 @@ impl Lt {
         cx.global::<Lt>()
     }
 
-    /// A text size from [`text`], scaled for density and the user's choice.
+    /// A text size from [`text`], scaled by the user's text size.
     pub fn text(&self, base: f32) -> Pixels {
-        px(base * self.look.body_px() / text::BODY)
+        px(base * self.look.text_size.scale())
+    }
+
+    /// Body text: a pixel smaller when compact (`--fs-body`).
+    pub fn body(&self) -> Pixels {
+        px(self.look.body_px())
     }
 }
 

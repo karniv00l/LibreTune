@@ -17,7 +17,7 @@
   --cell-text:#f2f4f6; --cell-line:rgba(0,0,0,.18); --live-ring:#ffffff;
   /* type */
   --font-ui:Inter,system-ui,sans-serif; --font-num:'JetBrains Mono',ui-monospace,monospace;
-  --fs-body:14px; --fs-cell:13px;
+  --fs-body:13px; --fs-cell:13px;
   /* space, radius, elevation */
   --sp-1:2px; --sp-2:4px; --sp-3:6px; --sp-4:8px; --sp-5:12px; --sp-6:16px; --sp-7:20px; --sp-8:24px; --sp-9:32px;
   --r-sm:4px; --r-md:6px; --r-lg:8px; --r-xl:10px; --r-full:999px;
@@ -44,15 +44,15 @@
   --shadow-pop:0 10px 28px rgba(20,30,40,.16),0 0 0 1px var(--border);
   --shadow-win:0 24px 60px rgba(20,30,40,.18);
 }
-.lt.compact{ --h-control:24px; --h-row:25px; --h-tree:24px; --h-tab:30px; --h-field-row:32px; --fs-body:13px; --fs-cell:12px; }
+.lt.compact{ --h-control:24px; --h-row:25px; --h-tree:24px; --h-tab:30px; --h-field-row:32px; --fs-body:12px; --fs-cell:12px; }
 
 /* type */
 .t-display{font-size:20px;font-weight:600;letter-spacing:-.01em;margin:0}
 .t-title{font-size:15px;font-weight:600;margin:0}
 .t-section{font-size:13.5px;font-weight:600;margin:0}
-.t-body{font-size:14px;line-height:1.5}
-.t-label{font-size:13px;font-weight:500;color:var(--muted)}
-.t-caption{font-size:12.5px;color:var(--faint)}
+.t-body{font-size:13px;line-height:1.5}
+.t-label{font-size:12px;font-weight:500;color:var(--muted)}
+.t-caption{font-size:11.5px;color:var(--faint)}
 .t-over{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
 .t-num{font-family:var(--font-num);font-variant-numeric:tabular-nums}
 .t-num-lg{font-family:var(--font-num);font-size:24px;font-weight:600}

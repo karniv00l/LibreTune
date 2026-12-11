@@ -9,6 +9,7 @@ mod readouts;
 mod settings_view;
 mod tabs;
 mod theme;
+mod ui;
 mod workspace;
 
 use std::sync::Arc;
@@ -37,6 +38,7 @@ fn main() {
         .with_assets(assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            assets::load_fonts(cx);
             let mut look = Look::load(&app_data);
             // LIBRETUNE_APPEARANCE=night|day overrides the saved mode for this run.
             match std::env::var("LIBRETUNE_APPEARANCE").as_deref() {
@@ -64,6 +66,11 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(800.)), cx)),
                 window_min_size: Some(size(px(720.), px(480.))),
+                // The design's title bar is 52 px; centre the traffic lights in it.
+                titlebar: Some(TitlebarOptions {
+                    traffic_light_position: Some(workspace::traffic_lights()),
+                    ..TitleBar::title_bar_options()
+                }),
                 ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
