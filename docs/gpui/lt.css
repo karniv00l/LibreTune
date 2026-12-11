@@ -180,6 +180,9 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .grid td.bad{box-shadow:inset 0 0 0 1px var(--danger)}
 .grid td.up,.grid td.down{font-size:calc(var(--fs-cell) - 1px)}
 .grid td .delta{display:block;font-size:10px;line-height:1;color:var(--muted)}
+/* In the app the X bins stay on top and the Y bins on the left while the values
+   scroll; cells share the page's width between 52 and 88px, then scroll. The
+   corner names both axes, X above (right) and Y below (left). */
 .grid th.edit{box-shadow:inset 0 0 0 1px var(--accent);color:var(--text)}
 .h0{background:var(--heat-0)}.h1{background:var(--heat-1)}.h2{background:var(--heat-2)}.h3{background:var(--heat-3)}.h4{background:var(--heat-4)}.h5{background:var(--heat-5)}.h6{background:var(--heat-6)}.h7{background:var(--heat-7)}
 .d0{background:var(--div-0)}.d1{background:var(--div-1)}.d2{background:var(--div-2)}.d3{background:var(--div-3)}.d4{background:var(--div-4)}.d5{background:var(--div-5)}.d6{background:var(--div-6)}.d7{background:var(--div-7)}

@@ -43,7 +43,10 @@ takes input meant for the user's own LibreTune window.
 or screenshot it mid-way; `LIBRETUNE_DEBUG_OPEN=…,Sidebar` toggles the
 sidebar two seconds after start, and `…,Folders` opens or closes every
 sidebar folder, and `…,Tool:<id>` opens a Tools menu tool (ids in
-`libretune_core::tools_menu`). `LIBRETUNE_DEBUG_PANIC=1` crashes two
+`libretune_core::tools_menu`), and `…,Table:<name>` opens a table by its
+INI name (`Table:veTableTbl`), sidebar entry or not;
+`LIBRETUNE_DEBUG_TABLE_SCROLL=300,400` starts its values scrolled, to see
+the headers follow. `LIBRETUNE_DEBUG_PANIC=1` crashes two
 seconds after start, to see the crash report at the next start. The appearance is saved in `appearance.json` in the
 app data folder.
 

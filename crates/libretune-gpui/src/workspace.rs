@@ -43,6 +43,7 @@ use crate::readouts::{
 };
 use crate::settings_model::Section;
 use crate::settings_view::SettingsView;
+use crate::table_view::TableView;
 use crate::tabs::Content;
 use crate::theme::text;
 use crate::ui::motion::{self, appear, fade_in, sliding, Axis as MotionAxis};
@@ -83,6 +84,9 @@ pub struct Workspace {
     nodes: Vec<Node>,
     /// The words inside each INI item (`Loaded::index`).
     search_index: HashMap<String, Vec<String>>,
+    /// The open table tabs' views, by table name: kept while a tab shows
+    /// the table (in any pane), so its selection and scroll survive.
+    tables: HashMap<String, Entity<TableView>>,
     /// The sidebar's current search result.
     found: menu_tree::Found,
     tree: Entity<TreeState>,
@@ -206,6 +210,7 @@ impl Workspace {
             error: None,
             nodes: Vec::new(),
             search_index: HashMap::new(),
+            tables: HashMap::new(),
             found: menu_tree::Found::default(),
             tree,
             filter,
@@ -624,6 +629,16 @@ impl Workspace {
                     });
                 })
                 .detach();
+            } else if let Some(name) = label.strip_prefix("Table:") {
+                // Any table by its INI name, menu entry or not.
+                self.panes.open(
+                    Content::Ini {
+                        kind: Kind::Table,
+                        target: name.to_string(),
+                    },
+                    name,
+                );
+                self.panes_changed(cx);
             } else if let Some(id) = label.strip_prefix("Tool:") {
                 let tool = libretune_core::tools_menu::all()
                     .into_iter()
@@ -812,6 +827,7 @@ impl Workspace {
 
     /// The pane layout changed: keep it and redraw.
     fn panes_changed(&mut self, cx: &mut Context<Self>) {
+        self.sync_views(cx);
         if let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>()) {
             if let Err(e) = self.panes.save(dir, key) {
                 notify::toast(
@@ -847,6 +863,33 @@ impl Workspace {
         });
         self.panes = panes;
         self.project_key = Some(key);
+        self.sync_views(cx);
+    }
+
+    /// A view for every open table tab, none for closed ones.
+    fn sync_views(&mut self, cx: &mut Context<Self>) {
+        let open: HashSet<String> = self
+            .panes
+            .order()
+            .into_iter()
+            .filter_map(|pane| self.panes.tabs(pane))
+            .flat_map(|tabs| tabs.all())
+            .filter_map(|tab| match &tab.content {
+                Content::Ini {
+                    kind: Kind::Table,
+                    target,
+                } => Some(target.clone()),
+                _ => None,
+            })
+            .collect();
+        self.tables.retain(|target, _| open.contains(target));
+        for target in open {
+            if !self.tables.contains_key(&target) {
+                let backend = self.backend.clone();
+                let view = cx.new(|cx| TableView::new(backend, target.clone(), cx));
+                self.tables.insert(target, view);
+            }
+        }
     }
 
     /// Quit, Close Window or the close button (#425): ask first when the
@@ -1847,6 +1890,12 @@ impl Workspace {
                 .into_any_element(),
             Some(tab) => match tab.content {
                 Content::Dashboard => self.dashboard(lt, cx).into_any_element(),
+                Content::Ini {
+                    kind: Kind::Table,
+                    ref target,
+                } if self.tables.contains_key(target) => {
+                    self.tables[target].clone().into_any_element()
+                }
                 Content::Ini { kind, target } => {
                     placeholder(&tab.title, kind, &target, lt).into_any_element()
                 }

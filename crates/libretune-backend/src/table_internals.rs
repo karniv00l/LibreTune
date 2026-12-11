@@ -124,6 +124,32 @@ pub struct TableData {
     /// Present when the INI declares TunerStudio dynamically sized arrays.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size_info: Option<TableSizeInfoDto>,
+    /// Units, decimals and range of the X bins, Y bins (default for a 2D
+    /// table) and values, from their INI constants.
+    pub x_format: ValueFormat,
+    pub y_format: ValueFormat,
+    pub z_format: ValueFormat,
+}
+
+/// How a table's numbers are shown and the range they may take: from the
+/// INI constant that holds them.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct ValueFormat {
+    pub units: String,
+    pub digits: u8,
+    pub min: f64,
+    pub max: f64,
+}
+
+impl ValueFormat {
+    pub fn of(constant: &Constant) -> Self {
+        Self {
+            units: constant.units.clone(),
+            digits: constant.digits,
+            min: constant.min,
+            max: constant.max,
+        }
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -387,6 +413,9 @@ pub async fn get_table_data_internal(
         x_output_channel,
         y_output_channel,
         size_info,
+        x_format: ValueFormat::of(&x_const),
+        y_format: y_const.as_ref().map(ValueFormat::of).unwrap_or_default(),
+        z_format: ValueFormat::of(&z_const),
     })
 }
 

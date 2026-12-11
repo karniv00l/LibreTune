@@ -63,6 +63,7 @@ pub mod protocol;
 pub mod realtime;
 pub mod simulator;
 pub mod table_file;
+pub mod table_grid;
 pub mod table_ops;
 pub mod tools_menu;
 pub mod tune;

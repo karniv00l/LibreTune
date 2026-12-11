@@ -6,7 +6,7 @@
 use crate::constant_values::collect_scalar_constant_values;
 use crate::curve_ops::CurveData;
 use crate::menu::evaluate_visibility;
-use crate::table_internals::{read_const_values, TableData};
+use crate::table_internals::{read_const_values, TableData, ValueFormat};
 use crate::{Backend, BackendResult};
 use libretune_core::ini::expression::StringContext;
 use libretune_core::ini::{
@@ -441,6 +441,9 @@ fn table_data_from_tune(
         x_output_channel: table.x_output_channel.clone(),
         y_output_channel: table.y_output_channel.clone(),
         size_info: None,
+        x_format: ValueFormat::of(x_const),
+        y_format: y_const.map(ValueFormat::of).unwrap_or_default(),
+        z_format: ValueFormat::of(z_const),
     })
 }
 

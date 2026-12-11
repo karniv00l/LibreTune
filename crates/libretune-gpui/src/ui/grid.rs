@@ -1,0 +1,178 @@
+//! The data grid (`lt.css` `.grid`): a framed table of number cells with
+//! header cells, for tables and curves. Cells take a heat colour and the
+//! states the design draws on top of it: selected, live, locked, modified,
+//! out of range.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{div, px, Div, Hsla, SharedString};
+
+use crate::look::Lt;
+use crate::theme::text;
+
+/// Narrowest a value cell gets before the grid scrolls sideways.
+pub const CELL_MIN_W: f32 = 52.0;
+/// Widest a value cell grows to fill the page.
+pub const CELL_MAX_W: f32 = 88.0;
+/// The Y axis' label column.
+pub const HEAD_W: f32 = 64.0;
+
+/// How a value cell is drawn, beyond its text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CellLook {
+    /// Heat step 0–7 (`.h0`–`.h7`); `None` for no colour.
+    pub heat: Option<usize>,
+    pub selected: bool,
+    /// Where the engine is now (`.live`).
+    pub live: bool,
+    /// Kept as is by every operation (`.lock`, greyed).
+    pub locked: bool,
+    /// Changed and not burned yet (`.mod`, a dot top left).
+    pub modified: bool,
+    /// Outside the INI's range (`.bad`).
+    pub bad: bool,
+}
+
+/// The lines between cells (`--cell-line`).
+fn cell_line(lt: &Lt) -> Hsla {
+    let alpha = if lt.colors.dark { 0.18 } else { 0.07 };
+    gpui_kit::black().opacity(alpha)
+}
+
+/// The grid's frame: rows go inside, top to bottom.
+pub fn grid_frame(lt: &Lt) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .border_1()
+        .border_color(lt.colors.border)
+        .rounded(px(10.))
+        .overflow_hidden()
+}
+
+/// One row of the grid.
+pub fn grid_row(lt: &Lt) -> Div {
+    div().flex().flex_row().h(px(lt.metrics.row))
+}
+
+/// A header cell (`.grid th`): an axis bin, or the corner. `edit` marks the
+/// bin being edited (`th.edit`).
+pub fn grid_head(label: impl Into<SharedString>, edit: bool, lt: &Lt) -> Div {
+    let colors = lt.colors;
+    div()
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(8.))
+        .bg(colors.raised)
+        .border_r_1()
+        .border_b_1()
+        .border_color(colors.border)
+        .font_family(text::NUM_FONT)
+        .text_size(lt.text(text::CELL - 1.))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .text_color(if edit { colors.text } else { colors.muted })
+        .when(edit, |d| d.border_1().border_color(colors.accent))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(label.into())
+}
+
+/// The corner over the Y labels: the X axis' name top right, the Y
+/// axis' bottom left (each cut short to fit; hover shows both).
+pub fn grid_corner(x_name: &str, y_name: &str, lt: &Lt) -> Div {
+    let colors = lt.colors;
+    let line = |name: &str| {
+        div()
+            .w_full()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .child(SharedString::from(name.to_string()))
+    };
+    div()
+        .h_full()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .px(px(6.))
+        .bg(colors.raised)
+        .border_r_1()
+        .border_b_1()
+        .border_color(colors.border)
+        .text_size(lt.text(text::TINY - 1.))
+        .line_height(lt.text(text::TINY + 1.))
+        .text_color(colors.faint)
+        .child(line(x_name).text_right())
+        .child(line(y_name))
+}
+
+/// A value cell (`.grid td`).
+pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div {
+    let colors = lt.colors;
+    let bg = match look.heat {
+        Some(step) => colors.heat[step.min(colors.heat.len() - 1)],
+        None => colors.panel,
+    };
+    div()
+        .relative()
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(4.))
+        .bg(bg)
+        .border_r_1()
+        .border_b_1()
+        .border_color(cell_line(lt))
+        .font_family(text::NUM_FONT)
+        .text_size(lt.text(text::CELL))
+        .font_weight(if look.live {
+            gpui_kit::FontWeight::BOLD
+        } else {
+            gpui_kit::FontWeight::MEDIUM
+        })
+        .text_color(if look.locked {
+            colors.faint
+        } else {
+            colors.cell_text
+        })
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(label.into())
+        // States are layers over the heat colour, as the design's inset
+        // shadows are.
+        .when(look.locked, |d| {
+            d.child(layer().bg(gpui_kit::black().opacity(0.18)))
+        })
+        .when(look.selected, |d| {
+            d.child(
+                layer()
+                    .bg(colors.accent_tint)
+                    .border_1()
+                    .border_color(colors.accent),
+            )
+        })
+        .when(look.bad, |d| {
+            d.child(layer().border_1().border_color(colors.danger))
+        })
+        .when(look.live, |d| {
+            d.child(layer().border_2().border_color(colors.live_ring))
+        })
+        .when(look.modified, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(3.))
+                    .left(px(3.))
+                    .size(px(5.))
+                    .rounded_full()
+                    .bg(colors.accent),
+            )
+        })
+}
+
+/// A layer over a whole cell.
+fn layer() -> Div {
+    div().absolute().top_0().left_0().right_0().bottom_0()
+}
