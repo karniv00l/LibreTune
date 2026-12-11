@@ -5251,7 +5251,6 @@ dependencies = [
  "futures",
  "gpui-kit",
  "libretune-backend",
- "libretune-core",
  "serde_json",
  "tokio",
 ]

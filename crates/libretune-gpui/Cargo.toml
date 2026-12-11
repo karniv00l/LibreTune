@@ -17,7 +17,6 @@ path = "src/main.rs"
 
 [dependencies]
 libretune-backend = { path = "../libretune-backend" }
-libretune-core = { path = "../libretune-core" }
 gpui-kit = "=0.13.0"
 tokio = { workspace = true }
 futures = "0.3"
