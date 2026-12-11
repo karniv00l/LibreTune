@@ -1585,7 +1585,8 @@ fn connection_pill(demo: bool, live: bool, with_text: bool, lt: &Lt) -> impl Int
         })
 }
 
-/// The command search (arrives later in M1); shown as the design draws it.
+/// Where the command palette will be (M9: PLAN "Command palette and the
+/// search index"); shown as the design draws it.
 fn search_button(with_prompt: bool, lt: &Lt) -> impl IntoElement {
     let colors = lt.colors;
     h_flex()
@@ -1608,7 +1609,7 @@ fn search_button(with_prompt: bool, lt: &Lt) -> impl IntoElement {
                 .text_size(lt.text(text::TINY))
                 .child("⌘K"),
         )
-        .tooltip(|window, cx| Tooltip::new("Command search arrives later in M1").build(window, cx))
+        .tooltip(|window, cx| Tooltip::new("The command palette arrives in M9").build(window, cx))
 }
 
 fn kind_icon(kind: Kind) -> &'static str {

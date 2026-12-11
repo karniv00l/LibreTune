@@ -156,7 +156,7 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Ctrl/⌘+O Load Tune — `hooks/useGlobalShortcuts.ts`
 - [ ] Ctrl/⌘+S adds a named checkpoint *(changed: PLAN "Autosave and history")*
 - [ ] Ctrl/⌘+B Burn (only when connected and modified) — `hooks/useGlobalShortcuts.ts`
-- [ ] Ctrl/⌘+K and "/" focus the sidebar search — `components/tuner-ui/Sidebar.tsx`
+- [ ] Ctrl/⌘+K and "/" focus the sidebar search — `components/tuner-ui/Sidebar.tsx` *(until M9: then ⌘K opens the command palette)*
 - [ ] Alt+letter opens a menu (title-bar menus) — `components/tuner-ui/MenuBar.tsx`
 - [ ] Settings → Keyboard Shortcuts tab: rebindable actions — `components/dialogs/HotkeyEditor.tsx`, `components/HotkeyManager.ts`
   - [ ] Actions (22): table navigate ↑↓←→, Set Equal `=`, Increase `>`, Decrease `<`, Scale `*`, Interpolate `/`, Interpolate H `h`, Interpolate V `v`, Smooth `s`, Toggle Follow `f`, Copy Ctrl+C, Paste Ctrl+V; dialog Save Ctrl+S, Undo Ctrl+Z, Redo Ctrl+Y, Cancel Esc; navigation Next Tab Ctrl+Tab, Prev Tab Ctrl+Shift+Tab, Jump to Active `g`
@@ -634,7 +634,11 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 
 ## M9 — workspace
 
-- [ ] Command palette (#423) (no React equivalent; the sidebar search is closest)
+- [ ] Command palette (#423) (no React equivalent; the sidebar search is closest). Waits for M9 so that everything it can go to exists — PLAN "Command palette and the search index"
+  - [ ] Search index in the backend: commands (with shortcuts), menu items, tables, curves, dialog fields, channels, settings; enable conditions kept and re-checked; replaces `get_searchable_index`
+  - [ ] ⌘K opens it (taking ⌘K over from the sidebar search); typing ranks matches, recently used first
+  - [ ] Running a command runs it; going to a field opens its dialog or table, scrolls to it and flashes it
+  - [ ] The sidebar search moves onto the same index
 - [ ] Drag/split panes (#424) — built ahead of M9 (`panes.rs`), waiting for the hand test
   - [ ] Drop a tab on a pane's edge to split it (side by side or top and bottom), in the middle to move it there; the target half is previewed while dragging
   - [ ] Reorder by drag within a pane and move between panes; a pane left without tabs closes (not the last)

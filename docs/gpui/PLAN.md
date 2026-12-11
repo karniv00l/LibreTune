@@ -92,6 +92,31 @@ system menu bar, or in the custom title bar on Windows and Linux.
 
 ## Decisions
 
+### Command palette and the search index (2026-12-11)
+
+The palette (#423) waits for M9, after M2–M8, so that everything it can go
+to exists by then: tables, dialog fields, curves, gauges and channels, logs,
+AutoTune, settings, and every command. It goes with an index of all of
+them, built in the backend, not in the UI:
+
+- One entry per thing: its kind (command, menu item, table, curve, dialog
+  field, channel, setting), label, other words (INI name, units, help
+  text), where it lives (menu path, dialog, panel), and how to go there
+  (what to open and which field to focus). A command's entry carries its
+  shortcut.
+- Built when the INI loads. Entries keep the INI's enable conditions,
+  re-checked as the tune changes, so a disabled field shows why.
+- It replaces today's `get_searchable_index`, which maps a sidebar item to a
+  flat list of words: enough to say a dialog matches, not which field
+  matched or how to get there.
+- Going to a field opens its dialog or table, scrolls to the field and
+  flashes it (what the React sidebar search does, parity M1 and M3).
+- Commands come from `app_menus.rs`, settings from `settings_model.rs`.
+
+Until M9, ⌘K and "/" focus the sidebar search, as in React; the title-bar
+search button shows where the palette will be. In M9 the palette takes ⌘K,
+and the sidebar search moves onto the same index.
+
 ### Settings is a view of the app, not a tab or a window (2026-12-11)
 
 Settings takes the place of the sidebar and panes, under the title bar,
@@ -136,7 +161,7 @@ decides what the engine runs after the next key-off and flash wears.
 | M6 | Logging: data log + playback, log charts, tooth / composite logger | |
 | M7 | AutoTune and the AFR delay test | |
 | M8 | The rest: AI assistant, MCP settings, firmware update, console, Lua editor, WASM plugins, math channels, dyno, 3D table, manual viewer, i18n | `parity.md` complete |
-| M9 | Workspace: command palette (#423), drag/split panes and pop-outs (#424), save prompt on quit (rest of #425) | |
+| M9 | Workspace: the search index and the command palette on it (#423, see "Command palette and the search index"), drag/split panes and pop-outs (#424), save prompt on quit (rest of #425) | ⌘K finds any command, menu item, table, field, channel or setting, and going to a field opens its dialog at it |
 | M10 | Hardware pass (FOME board, Speeduino), remove Tauri, relicense, PR | |
 
 ## Early risks
