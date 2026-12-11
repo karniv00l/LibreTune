@@ -18,7 +18,7 @@ pub struct CurveInfo {
 }
 
 /// Gauge configuration info returned to frontend
-#[derive(Serialize)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct GaugeInfo {
     pub name: String,
     pub channel: String,

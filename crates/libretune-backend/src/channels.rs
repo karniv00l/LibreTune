@@ -8,15 +8,15 @@ use serde::Serialize;
 #[derive(Serialize, Clone)]
 pub struct ChannelInfo {
     /// Channel name/identifier
-    name: String,
+    pub name: String,
     /// Human-readable label (if available)
-    label: Option<String>,
+    pub label: Option<String>,
     /// Unit of measurement
-    units: String,
+    pub units: String,
     /// Scale factor for display
-    scale: f64,
+    pub scale: f64,
     /// Translate offset for display  
-    translate: f64,
+    pub translate: f64,
 }
 
 /// Full output channel communication status for the diagnostics view.

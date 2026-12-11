@@ -20,6 +20,24 @@ Tauri-free `libretune-backend` crate (step 1, merged as #393–#422).
 - `parity.md` lists every screen, dialog and command of the current app.
   "Done" means every line is ticked.
 
+## Running
+
+```bash
+cargo run -p libretune-gpui          # follows the system's night/day setting
+LIBRETUNE_APPEARANCE=day cargo run -p libretune-gpui
+```
+
+Until M5 adds the project picker it starts the built-in demo ECU. It keeps
+its settings and projects in folders of its own (`LibreTune-gpui` in the app
+data folder, `LibreTuneProjects-gpui` in Documents), never the Tauri app's.
+
+## Status
+
+- **M0 done (2026-12-11)**: window, Graphite night/day theme from
+  `lt.css` (tested against it), backend bridge with coalesced realtime
+  updates, the INI front page's gauges live from the demo ECU (INI titles,
+  units, decimals, warning/danger colours), stream rate in the status bar.
+
 ## Look
 
 The design system on the mock canvas (`lt.css`) is the source of the theme

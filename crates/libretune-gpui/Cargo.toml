@@ -1,0 +1,28 @@
+[package]
+name = "libretune-gpui"
+description = "LibreTune's native desktop UI, built with GPUI (work in progress, see docs/gpui/PLAN.md)"
+version.workspace = true
+authors.workspace = true
+# NOTE: gpui-kit is Apache-2.0, which is not compatible with GPL-2.0-only.
+# This crate is not distributed; the project relicenses before it ships
+# (docs/gpui/PLAN.md, M10).
+license.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "libretune-gpui"
+path = "src/main.rs"
+
+[dependencies]
+libretune-backend = { path = "../libretune-backend" }
+libretune-core = { path = "../libretune-core" }
+gpui-kit = "=0.13.0"
+tokio = { workspace = true }
+futures = "0.3"
+serde_json = { workspace = true }
+dirs = "5"
+
+[dev-dependencies]
+libretune-backend = { path = "../libretune-backend", features = ["test-support"] }
