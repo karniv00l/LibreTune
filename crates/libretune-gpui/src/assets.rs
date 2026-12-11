@@ -8,6 +8,10 @@ use gpui_kit::{AssetSource, Result, SharedString};
 /// Icons LibreTune adds to gpui-kit's set, by asset path.
 const EXTRA: &[(&str, &[u8])] = &[
     (
+        "icons/chevron-down.svg",
+        include_bytes!("../assets/icons/chevron-down.svg"),
+    ),
+    (
         "icons/arrow-left.svg",
         include_bytes!("../assets/icons/arrow-left.svg"),
     ),
@@ -85,6 +89,7 @@ pub mod icon {
     pub const COLLAPSE_ALL: &str = "icons/chevrons-down-up.svg";
     pub const SIDEBAR_RIGHT: &str = "icons/panel-right.svg";
     pub const BACK: &str = "icons/arrow-left.svg";
+    pub const TAB_LIST: &str = "icons/chevron-down.svg";
     // Settings sections.
     pub const GENERAL: &str = "icons/settings.svg";
     pub const APPEARANCE: &str = "icons/palette.svg";
@@ -177,6 +182,7 @@ mod tests {
             icon::SIDEBAR_RIGHT,
             icon::CLOSE,
             icon::BACK,
+            icon::TAB_LIST,
             icon::GENERAL,
             icon::APPEARANCE,
             icon::CONNECTION,

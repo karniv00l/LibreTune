@@ -119,7 +119,7 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Tab strip with per-type icon and title; the active tab scrolls into view
 - [ ] Close with × or middle-click; Dashboard can't be closed; closing the active tab activates the last one
 - [ ] Drag to reorder, with a drop-target highlight
-- [ ] Overflow "▾" list of all tabs, each with a close button
+- [ ] Overflow "▾" list of all tabs, each with a close button *(GPUI: built per pane, shown only when the tabs overflow; waiting for the hand test)*
 - [ ] Dirty dot (●) on tabs with unsaved edits *(React: exists but is never set)*
 - [ ] Last active tab restored on launch (tool tabs by id; content tabs tried as table → curve → dialog → port editor) — `App.tsx` *(React also writes `open_tabs` but never reads it)*
 - [ ] Each tab's content is wrapped in an error boundary: "Something went wrong", expandable details, Try Again — `components/common/ErrorBoundary.tsx`

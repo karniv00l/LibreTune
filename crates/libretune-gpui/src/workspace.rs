@@ -6,11 +6,13 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
+use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{tree, TreeEvent, TreeItem, TreeState};
-use gpui_kit::component::{h_flex, v_flex, Icon, TitleBar};
+use gpui_kit::component::{h_flex, v_flex, Icon, Sizable as _, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::channels::ChannelInfo;
@@ -1311,6 +1313,9 @@ impl Workspace {
             scroll.scroll_to_item(active);
             self.tab_scrolled_to.insert(pane, key);
         }
+        // More tabs than fit: a ▾ at the end lists them all.
+        let overflowing = scroll.max_offset().x > px(0.);
+        let tab_list = overflowing.then(|| self.tab_list(pane, lt, cx));
         let count = tabs.len();
         let items = tabs.iter().enumerate().map(|(i, tab)| {
             let is_active = i == active;
@@ -1429,6 +1434,30 @@ impl Workspace {
                             })),
                     ),
             )
+            .children(tab_list)
+    }
+
+    /// The ▾ at the end of an overflowing tab strip: every tab of the pane,
+    /// to pick one or close it.
+    fn tab_list(&self, pane: PaneId, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = lt.colors;
+        let this = cx.entity().downgrade();
+        let lt = lt.clone();
+        Popover::new(("tab-list", pane as usize))
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new(("tab-list-button", pane as usize))
+                    .ghost()
+                    .small()
+                    .icon(Icon::empty().path(icon::TAB_LIST))
+                    .tooltip("All tabs"),
+            )
+            .trigger_style(
+                StyleRefinement::default()
+                    .mx(px(4.))
+                    .text_color(colors.muted),
+            )
+            .content(move |_, _, cx| tab_list_rows(&this, pane, &lt, cx))
     }
 
     fn content(&self, pane: PaneId, lt: &Lt) -> AnyElement {
@@ -1834,6 +1863,89 @@ fn kind_icon(kind: Kind) -> &'static str {
         Kind::Builtin => icon::GAUGE,
         Kind::Help => icon::HELP,
     }
+}
+
+/// The rows of a pane's tab list (see `Workspace::tab_list`).
+fn tab_list_rows(
+    workspace: &WeakEntity<Workspace>,
+    pane: PaneId,
+    lt: &Lt,
+    cx: &mut Context<PopoverState>,
+) -> AnyElement {
+    let colors = lt.colors;
+    let Some((tabs, active)) = workspace.upgrade().and_then(|w| {
+        w.read(cx)
+            .panes
+            .tabs(pane)
+            .map(|t| (t.all().to_vec(), t.active_index()))
+    }) else {
+        return div().into_any_element();
+    };
+    let popover = cx.entity();
+    v_flex()
+        .id("tab-list-rows")
+        .min_w(px(220.))
+        .max_w(px(360.))
+        .max_h(px(420.))
+        .overflow_y_scroll()
+        .gap(px(1.))
+        .text_size(lt.text(text::CONTROL))
+        .children(tabs.into_iter().enumerate().map(|(i, tab)| {
+            let is_active = i == active;
+            let pick = workspace.clone();
+            let close = workspace.clone();
+            let popover = popover.clone();
+            h_flex()
+                .id(("tab-list-row", i))
+                .h(px(28.))
+                .px(px(8.))
+                .gap(px(8.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .text_color(if is_active { colors.text } else { colors.muted })
+                .when(is_active, |r| r.bg(colors.accent_tint))
+                .when(!is_active, |r| {
+                    r.hover(|s| s.bg(colors.raised).text_color(colors.text))
+                })
+                .child(
+                    Icon::empty()
+                        .path(content_icon(&tab.content))
+                        .size(px(14.))
+                        .text_color(if is_active {
+                            colors.accent
+                        } else {
+                            colors.faint
+                        }),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(tab.title.clone()))
+                .when(tab.closable(), |r| {
+                    r.child(
+                        div()
+                            .id(("tab-list-close", i))
+                            .flex()
+                            .rounded(px(4.))
+                            .text_color(colors.faint)
+                            .hover(|s| s.bg(colors.raised).text_color(colors.text))
+                            .child(Icon::empty().path(icon::CLOSE).size(px(13.)))
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                let _ = close.update(cx, |w, cx| {
+                                    if w.panes.close(pane, i) {
+                                        w.panes_changed(cx);
+                                    }
+                                });
+                            }),
+                    )
+                })
+                .on_click(move |_, window, cx| {
+                    let _ = pick.update(cx, |w, cx| {
+                        w.panes.activate(pane, i);
+                        w.panes_changed(cx);
+                    });
+                    popover.update(cx, |p, cx| p.dismiss(window, cx));
+                })
+        }))
+        .into_any_element()
 }
 
 fn content_icon(content: &Content) -> &'static str {
