@@ -236,6 +236,13 @@ uncached view. Live data arrives 20 times a second, so:
   `cx.notify()`; data starting or stopping does, once.
 - Anything new that shows live values (live cursor, AutoTune) is a view of
   its own that the live tick notifies, not part of a cached region.
+- Two rates, kept apart. The data rate (how often the ECU is polled) is a
+  setting, defaulting per ECU and capped by what the link sustains; today
+  it is fixed at 20 Hz (`STREAM_INTERVAL_MS`). The drawing rate of gauges
+  (M4) is the display's (60 Hz at least, 120 Hz on ProMotion): needles,
+  bars and sweeps glide between samples on animation frames and stop
+  asking for frames once they reach the latest value, so a still engine
+  costs nothing. Numbers do not glide: they show the latest sample.
 
 Measured on the demo, release build: ~3 % CPU on the dashboard.
 
