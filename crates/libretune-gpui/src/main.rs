@@ -24,6 +24,7 @@ use libretune_backend::Backend;
 
 use crate::app_menus::*;
 use crate::bridge::{BackendHandle, GpuiHost, Paths};
+use crate::layout::{Layout, WindowState};
 use crate::look::{AppData, Density, Look, Mode, TextSize};
 use crate::workspace::Workspace;
 
@@ -69,8 +70,8 @@ fn main() {
             .detach();
 
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(None, window_size(), cx)),
-                window_min_size: Some(size(px(720.), px(480.))),
+                window_bounds: Some(window_bounds(&layout, cx)),
+                window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
                 // The design's title bar is 52 px; centre the traffic lights in it.
                 titlebar: Some(TitlebarOptions {
                     traffic_light_position: Some(workspace::traffic_lights()),
@@ -89,18 +90,48 @@ fn main() {
     drop(runtime);
 }
 
-/// The first window's size. Debug builds take `LIBRETUNE_DEBUG_SIZE=900x700`,
-/// for checking narrow layouts.
-fn window_size() -> Size<Pixels> {
+/// Where the window opens: where it was left, when that's still on a
+/// display; otherwise centred at 1280 × 800. Debug builds take
+/// `LIBRETUNE_DEBUG_SIZE=900x700` (centred), for checking narrow layouts.
+fn window_bounds(layout: &Layout, cx: &App) -> WindowBounds {
     #[cfg(debug_assertions)]
     if let Some((w, h)) = std::env::var("LIBRETUNE_DEBUG_SIZE").ok().and_then(|v| {
         v.split_once('x')
             .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
     }) {
-        return size(px(w), px(h));
+        return WindowBounds::centered(None, size(px(w), px(h)), cx);
     }
-    size(px(1280.), px(800.))
+    let displays: Vec<[f32; 4]> = cx
+        .displays()
+        .iter()
+        .map(|d| {
+            let b = d.bounds();
+            [
+                f32::from(b.origin.x),
+                f32::from(b.origin.y),
+                f32::from(b.size.width),
+                f32::from(b.size.height),
+            ]
+        })
+        .collect();
+    match layout.window.filter(|w| w.reachable(&displays)) {
+        Some(w) => {
+            let bounds = Bounds::new(
+                point(px(w.x), px(w.y)),
+                size(px(w.width.max(MIN_WIDTH)), px(w.height.max(MIN_HEIGHT))),
+            );
+            match w.state {
+                WindowState::Normal => WindowBounds::Windowed(bounds),
+                WindowState::Maximized => WindowBounds::Maximized(bounds),
+                WindowState::FullScreen => WindowBounds::Fullscreen(bounds),
+            }
+        }
+        None => WindowBounds::centered(None, size(px(1280.), px(800.)), cx),
+    }
 }
+
+const MIN_WIDTH: f32 = 720.0;
+const MIN_HEIGHT: f32 = 480.0;
 
 /// App-wide actions: the ones that don't need the window.
 fn app_actions(cx: &mut App) {

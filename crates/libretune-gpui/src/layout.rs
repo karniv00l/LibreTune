@@ -1,7 +1,9 @@
-//! The window's layout: the sidebar's width and visibility (saved as
-//! `layout.json` beside `appearance.json`), and which title-bar items keep
-//! their labels at a given window width.
+//! The window's layout, so the app reopens as it was left: the window's
+//! place and size and the sidebar (saved as `layout.json` beside
+//! `appearance.json`), the sidebar folders open in each project; and which
+//! title-bar items keep their labels at a given window width.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -17,7 +19,52 @@ pub struct Layout {
     pub sidebar_width: f32,
     pub sidebar_visible: bool,
     pub sidebar_side: Side,
+    /// Where the window was last; `None` until it has been moved or sized.
+    pub window: Option<SavedWindow>,
 }
+
+/// The window's place and size (its size when not maximized or full
+/// screen), in screen coordinates, and whether it was maximized or full
+/// screen.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindow {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub state: WindowState,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowState {
+    #[default]
+    Normal,
+    Maximized,
+    FullScreen,
+}
+
+impl SavedWindow {
+    /// Whether the window would open where it can be reached: enough of its
+    /// title bar (120 × 20 px) on one of `displays` (`[x, y, width, height]`)
+    /// to grab it. Not when the display it was on is gone.
+    pub fn reachable(&self, displays: &[[f32; 4]]) -> bool {
+        let sane = [self.x, self.y, self.width, self.height]
+            .iter()
+            .all(|v| v.is_finite())
+            && self.width > 0.0
+            && self.height > 0.0;
+        sane && displays.iter().any(|&[dx, dy, dw, dh]| {
+            let across = (self.x + self.width).min(dx + dw) - self.x.max(dx);
+            let down = (self.y + TITLE_STRIP).min(dy + dh) - self.y.max(dy);
+            across >= 120.0 && down >= 20.0
+        })
+    }
+}
+
+/// The part of the window's top that counts as its title bar.
+const TITLE_STRIP: f32 = 32.0;
 
 /// Which side of the window the sidebar is on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +92,7 @@ impl Default for Layout {
             sidebar_width: SIDEBAR_DEFAULT,
             sidebar_visible: true,
             sidebar_side: Side::Left,
+            window: None,
         }
     }
 }
@@ -69,6 +117,55 @@ impl Layout {
         std::fs::create_dir_all(app_data)?;
         let json = serde_json::to_string_pretty(self).expect("a Layout always serializes");
         std::fs::write(Self::path(app_data), json)
+    }
+}
+
+/// A per-project file: `<app_data>/<folder>/<project>.json`, the project key
+/// made safe for a file name.
+pub fn project_file(app_data: &Path, folder: &str, project_key: &str) -> PathBuf {
+    let safe: String = project_key
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    app_data.join(folder).join(format!("{safe}.json"))
+}
+
+/// The sidebar folders open in one project (`sidebar/<project>.json`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpenFolders {
+    pub open: BTreeSet<String>,
+}
+
+impl OpenFolders {
+    /// The project's open folders among `folders` (the INI's, now): ids the
+    /// INI no longer has are dropped. With nothing saved, all are open.
+    pub fn load(app_data: &Path, project_key: &str, folders: &BTreeSet<String>) -> Self {
+        let saved: Option<Self> =
+            std::fs::read_to_string(project_file(app_data, "sidebar", project_key))
+                .ok()
+                .and_then(|json| serde_json::from_str(&json).ok());
+        match saved {
+            Some(saved) => Self {
+                open: saved.open.intersection(folders).cloned().collect(),
+            },
+            None => Self {
+                open: folders.clone(),
+            },
+        }
+    }
+
+    pub fn save(&self, app_data: &Path, project_key: &str) -> std::io::Result<()> {
+        let path = project_file(app_data, "sidebar", project_key);
+        std::fs::create_dir_all(path.parent().expect("in a folder"))?;
+        let json = serde_json::to_string_pretty(self).expect("folders always serialize");
+        std::fs::write(path, json)
     }
 }
 
@@ -115,9 +212,83 @@ pub fn title_fit(window_width: f32, text_scale: f32) -> TitleFit {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::{
-        clamp_sidebar, title_fit, Layout, Side, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
+        clamp_sidebar, title_fit, Layout, OpenFolders, SavedWindow, Side, WindowState,
+        SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
     };
+
+    fn at(x: f32, y: f32) -> SavedWindow {
+        SavedWindow {
+            x,
+            y,
+            width: 1200.0,
+            height: 800.0,
+            state: WindowState::Normal,
+        }
+    }
+
+    #[test]
+    fn a_window_reopens_only_where_its_title_bar_can_be_grabbed() {
+        let laptop = [0.0, 0.0, 1512.0, 982.0];
+        let external = [1512.0, -200.0, 2560.0, 1440.0];
+        assert!(at(100.0, 40.0).reachable(&[laptop]));
+        assert!(at(2000.0, 0.0).reachable(&[laptop, external]));
+        assert!(
+            !at(2000.0, 0.0).reachable(&[laptop]),
+            "its display is unplugged"
+        );
+        assert!(
+            !at(1400.0, 40.0).reachable(&[laptop]),
+            "only 112 px showing"
+        );
+        assert!(at(1300.0, 40.0).reachable(&[laptop]), "212 px showing");
+        assert!(
+            !at(100.0, 970.0).reachable(&[laptop]),
+            "title bar below the screen"
+        );
+        assert!(
+            !at(100.0, -500.0).reachable(&[laptop]),
+            "title bar above it"
+        );
+        assert!(!SavedWindow {
+            width: f32::NAN,
+            ..at(0.0, 0.0)
+        }
+        .reachable(&[laptop]));
+        assert!(!SavedWindow {
+            height: 0.0,
+            ..at(0.0, 0.0)
+        }
+        .reachable(&[laptop]));
+    }
+
+    #[test]
+    fn open_folders_are_per_project_and_forget_what_the_ini_lost() {
+        let dir = std::env::temp_dir().join(format!("lt-folders-{}", std::process::id()));
+        let folders: BTreeSet<String> = ["m0", "m1", "m1/2"].map(String::from).into();
+        assert_eq!(
+            OpenFolders::load(&dir, "demo", &folders).open,
+            folders,
+            "nothing saved: all open"
+        );
+        let saved = OpenFolders {
+            open: ["m1", "m9"].map(String::from).into(),
+        };
+        saved.save(&dir, "demo").unwrap();
+        assert_eq!(
+            OpenFolders::load(&dir, "demo", &folders).open,
+            ["m1"].map(String::from).into(),
+            "m9 is gone from the INI"
+        );
+        assert_eq!(
+            OpenFolders::load(&dir, "other", &folders).open,
+            folders,
+            "another project has its own"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_sidebar_side_is_saved_and_sets_which_way_a_drag_resizes() {
@@ -150,6 +321,10 @@ mod tests {
             sidebar_width: 312.0,
             sidebar_visible: false,
             sidebar_side: Side::Right,
+            window: Some(SavedWindow {
+                state: WindowState::FullScreen,
+                ..at(-1800.0, 120.0)
+            }),
         };
         layout.save(&dir).unwrap();
         assert_eq!(Layout::load(&dir), layout);

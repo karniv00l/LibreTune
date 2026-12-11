@@ -186,6 +186,19 @@ pub fn find<'a>(nodes: &'a [Node], id: &str) -> Option<&'a Node> {
     })
 }
 
+/// The ids of every folder (group) in the tree.
+pub fn folder_ids(nodes: &[Node]) -> std::collections::BTreeSet<String> {
+    fn walk(nodes: &[Node], out: &mut std::collections::BTreeSet<String>) {
+        for n in nodes.iter().filter(|n| n.kind == Kind::Group) {
+            out.insert(n.id.clone());
+            walk(&n.children, out);
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    walk(nodes, &mut out);
+    out
+}
+
 /// The first item that opens `target` (an INI dialog, table or curve name).
 pub fn find_target<'a>(nodes: &'a [Node], target: &str) -> Option<&'a Node> {
     nodes.iter().find_map(|n| {

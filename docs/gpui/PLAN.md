@@ -117,6 +117,15 @@ Until M9, ⌘K and "/" focus the sidebar search, as in React; the title-bar
 search button shows where the palette will be. In M9 the palette takes ⌘K,
 and the sidebar search moves onto the same index.
 
+### The app reopens as it was left (2026-12-11)
+
+Everything about the window's arrangement is saved as it changes, not on
+quit, so a crash loses nothing: the window's place, size and maximized or
+full-screen state, the sidebar (width, shown, side), and per project the
+panes (tabs, order, active tab, splits, focus) and the open sidebar folders.
+A window whose display is gone opens centred. Not saved: scroll positions,
+and whether Settings was open.
+
 ### Settings is a view of the app, not a tab or a window (2026-12-11)
 
 Settings takes the place of the sidebar and panes, under the title bar,

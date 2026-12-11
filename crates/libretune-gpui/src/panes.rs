@@ -500,17 +500,7 @@ impl Panes {
     /// Where a project's layout is kept: `panes/<key>.json` in the app's
     /// data folder.
     pub fn path(app_data: &Path, project_key: &str) -> PathBuf {
-        let safe: String = project_key
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || "-_.".contains(c) {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        app_data.join("panes").join(format!("{safe}.json"))
+        crate::layout::project_file(app_data, "panes", project_key)
     }
 
     /// The saved layout, made consistent, or one pane when there is none or

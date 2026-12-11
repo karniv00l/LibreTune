@@ -103,11 +103,12 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Per-node icons from label keywords (~60 rules) with per-type defaults — `utils/nodeIcons.tsx`
 - [ ] Search box: Ctrl/⌘+K or "/" focuses it, Esc clears and blurs, × clears
   - [ ] Matches label, id and the deep field index (`get_searchable_index`)
-  - [ ] Keeps parent folders and expands them while searching; restores the previous expansion afterwards
+  - [ ] Keeps parent folders and expands them while searching; restores the previous expansion afterwards *(GPUI: built for the filter box)*
   - [ ] Highlights matches; "N results" / "No results for …"
   - [ ] The search term goes to the opened dialog, which scrolls to and flashes the matching field — `services/openTarget.ts`
-- [ ] Expand All / Collapse All toggle
-- [ ] Expanded folders saved (`sidebar_expanded_ids`); ids that no longer exist are pruned
+- [ ] Expand All / Collapse All toggle *(GPUI: collapses all when any folder is open, else opens all)*
+- [ ] Expanded folders saved (`sidebar_expanded_ids`); ids that no longer exist are pruned *(GPUI: per project, `sidebar/<project>.json`; built, waiting for the hand test)*
+- [ ] The main window reopens where it was left: place, size, maximized or full screen; centred instead when its display is gone (`layout.json`) *(new in GPUI: React only remembers pop-outs; built, waiting for the hand test)*
 - [ ] Click opens a leaf: std targets via the std handler, help topics via the help viewer, otherwise table → curve → dialog → port editor; an already-open tab is re-activated; toasts for "definition still loading" / "could not open" — `services/openTarget.ts`, `App.tsx`
 - [ ] std targets: `std_realtime` → Dashboard, `std_port_edit` → Port Editor, `std_ms2geno2` → AFR calibration, `std_ms2gentherm` → temperature calibration, `std_separator` → nothing, unknown → tried as a dialog — `App.tsx` (`handleStdTarget`)
 - [ ] Highlights the leaf of the active tab

@@ -2,14 +2,14 @@
 //! Laid out after the canvas's main screen (`Main.dc.html`).
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::tree::{tree, TreeItem, TreeState};
+use gpui_kit::component::tree::{tree, TreeEvent, TreeItem, TreeState};
 use gpui_kit::component::{h_flex, v_flex, Icon, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -25,7 +25,9 @@ use crate::app_menus::{
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
-use crate::layout::{clamp_sidebar, title_fit, Layout, Side, SIDEBAR_DEFAULT};
+use crate::layout::{
+    clamp_sidebar, title_fit, Layout, OpenFolders, SavedWindow, Side, WindowState, SIDEBAR_DEFAULT,
+};
 use crate::leaving::{self, Answer, TuneState};
 use crate::look::{AppData, Lt};
 use crate::menu_tree::{self, Kind, Node};
@@ -74,7 +76,10 @@ pub struct Workspace {
     tree: Entity<TreeState>,
     filter: Entity<InputState>,
     /// Folders open (the default) or closed, for the expand/collapse-all button.
-    expand_all: bool,
+    /// Open sidebar folders (saved per project).
+    open_folders: BTreeSet<String>,
+    /// A layout save waiting for the window to stop moving.
+    layout_save: Option<Task<()>>,
     /// The editor area: tabs in one or more tiled panes.
     panes: Panes,
     /// Whose pane layout this is (saved per project); set once loaded.
@@ -135,6 +140,14 @@ impl Workspace {
             }
         })
         .detach();
+        // Remember where the window is, to open it there next time.
+        cx.observe_window_bounds(window, |this, window, cx| this.window_moved(window, cx))
+            .detach();
+        let tree = cx.new(|cx| TreeState::new(cx));
+        cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
+            this.folder_toggled(event, cx)
+        })
+        .detach();
         Self::listen(events, cx);
         Self::tick(cx);
         Self::start_demo(backend.clone(), cx);
@@ -161,9 +174,10 @@ impl Workspace {
             rate: RateMeter::default(),
             error: None,
             nodes: Vec::new(),
-            tree: cx.new(|cx| TreeState::new(cx)),
+            tree,
             filter,
-            expand_all: true,
+            open_folders: BTreeSet::new(),
+            layout_save: None,
             panes: Panes::default(),
             project_key: None,
             tab_scroll: HashMap::new(),
@@ -267,6 +281,7 @@ impl Workspace {
         self.channel_info = loaded.channel_info;
         self.nodes = menu_tree::build(&loaded.menus, &loaded.curves);
         self.restore_panes(cx);
+        self.restore_folders(cx);
         self.refresh_tree(cx);
         #[cfg(debug_assertions)]
         self.debug_open(cx);
@@ -277,15 +292,88 @@ impl Workspace {
     fn refresh_tree(&mut self, cx: &mut Context<Self>) {
         let query = self.filter.read(cx).value().to_string();
         let shown = menu_tree::filter(&self.nodes, &query);
-        let expanded = self.expand_all || !query.trim().is_empty();
-        let items: Vec<TreeItem> = shown.iter().map(|n| tree_item(n, expanded)).collect();
+        let filtering = !query.trim().is_empty();
+        let open = &self.open_folders;
+        let items: Vec<TreeItem> = shown
+            .iter()
+            .map(|n| tree_item(n, open, filtering))
+            .collect();
         self.tree.update(cx, |tree, cx| tree.set_items(items, cx));
         cx.notify();
     }
 
+    /// Collapse every folder when any is open; otherwise open them all.
     fn toggle_expand_all(&mut self, cx: &mut Context<Self>) {
-        self.expand_all = !self.expand_all;
+        self.open_folders = if self.open_folders.is_empty() {
+            menu_tree::folder_ids(&self.nodes)
+        } else {
+            BTreeSet::new()
+        };
+        self.save_folders(cx);
         self.refresh_tree(cx);
+    }
+
+    /// A folder opened or closed by hand. Not while filtering: then every
+    /// folder shows open, and clearing the filter brings back the ones that
+    /// were.
+    fn folder_toggled(&mut self, event: &TreeEvent, cx: &mut Context<Self>) {
+        if !self.filter.read(cx).value().trim().is_empty() {
+            return;
+        }
+        let changed = match event {
+            TreeEvent::Expanded(id) => self.open_folders.insert(id.to_string()),
+            TreeEvent::Collapsed(id) => self.open_folders.remove(id.as_ref()),
+        };
+        if changed {
+            self.save_folders(cx);
+            cx.notify();
+        }
+    }
+
+    fn restore_folders(&mut self, cx: &mut Context<Self>) {
+        let folders = menu_tree::folder_ids(&self.nodes);
+        self.open_folders = match (&self.project_key, cx.try_global::<AppData>()) {
+            (Some(key), Some(AppData(dir))) => OpenFolders::load(dir, key, &folders).open,
+            _ => folders,
+        };
+    }
+
+    fn save_folders(&self, cx: &App) {
+        if let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>()) {
+            let folders = OpenFolders {
+                open: self.open_folders.clone(),
+            };
+            if let Err(e) = folders.save(dir, key) {
+                eprintln!("could not save the open sidebar folders: {e}");
+            }
+        }
+    }
+
+    /// The window moved, was resized, maximized or made full screen: save
+    /// where it is once it has stayed put for half a second.
+    fn window_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (state, bounds) = match window.window_bounds() {
+            WindowBounds::Windowed(b) => (WindowState::Normal, b),
+            WindowBounds::Maximized(b) => (WindowState::Maximized, b),
+            WindowBounds::Fullscreen(b) => (WindowState::FullScreen, b),
+        };
+        let saved = SavedWindow {
+            x: f32::from(bounds.origin.x),
+            y: f32::from(bounds.origin.y),
+            width: f32::from(bounds.size.width),
+            height: f32::from(bounds.size.height),
+            state,
+        };
+        if self.layout.window == Some(saved) {
+            return;
+        }
+        self.layout.window = Some(saved);
+        self.layout_save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |this, cx| this.save_layout(cx));
+        }));
     }
 
     /// Debug builds: `LIBRETUNE_DEBUG_OPEN="Trigger,Settings:Units"` opens
@@ -525,6 +613,8 @@ impl Workspace {
                 this.leaving = false;
                 if go {
                     this.leave_confirmed = true;
+                    // A window move still waiting to be saved.
+                    this.save_layout(cx);
                     cx.quit();
                 }
             });
@@ -718,7 +808,7 @@ impl Workspace {
         };
         let row_size = lt.text(text::ROW);
         let row_height = lt.metrics.tree;
-        let expand_all = self.expand_all;
+        let any_open = !self.open_folders.is_empty();
         let resize_handle = self.resize_handle(&lt, cx);
         let on_right = self.layout.sidebar_side == Side::Right;
         v_flex()
@@ -766,13 +856,13 @@ impl Workspace {
                     .child(
                         bar_button(
                             "expand-all",
-                            if expand_all {
+                            if any_open {
                                 icon::COLLAPSE_ALL
                             } else {
                                 icon::EXPAND_ALL
                             },
                             None,
-                            if expand_all {
+                            if any_open {
                                 "Collapse all"
                             } else {
                                 "Expand all"
@@ -1533,11 +1623,13 @@ fn drop_preview(zone: Zone, lt: &Lt) -> impl IntoElement {
     }
 }
 
-fn tree_item(node: &Node, expanded: bool) -> TreeItem {
+/// A sidebar row; a folder is open when it's in `open`, or always while
+/// filtering (so the matches show).
+fn tree_item(node: &Node, open: &BTreeSet<String>, filtering: bool) -> TreeItem {
     TreeItem::new(node.id.clone(), node.label.clone())
         .disabled(!node.enabled)
-        .expanded(expanded && node.kind == Kind::Group)
-        .children(node.children.iter().map(|n| tree_item(n, expanded)))
+        .expanded(node.kind == Kind::Group && (filtering || open.contains(&node.id)))
+        .children(node.children.iter().map(|n| tree_item(n, open, filtering)))
 }
 
 fn burn_button(with_label: bool, lt: &Lt) -> impl IntoElement {
