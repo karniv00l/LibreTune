@@ -44,6 +44,7 @@ use crate::settings_model::Section;
 use crate::settings_view::SettingsView;
 use crate::tabs::Content;
 use crate::theme::text;
+use crate::ui::motion::{appear, fade_in, sliding, Axis as MotionAxis};
 use crate::ui::{bar_button, bar_separator, dot, note, page_heading};
 use crate::units::Units;
 
@@ -1243,9 +1244,15 @@ impl Workspace {
     // ---- editor: tiled panes of tabs (#424) ------------------------------
 
     /// A node of the pane tree: a pane, or two sides with a divider.
-    fn node(&mut self, node: &panes::Node, path: Vec<bool>, cx: &mut Context<Self>) -> AnyElement {
+    fn node(
+        &mut self,
+        node: &panes::Node,
+        path: Vec<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (axis, ratio, first, second) = match node {
-            panes::Node::Pane(id) => return self.pane(*id, cx).into_any_element(),
+            panes::Node::Pane(id) => return self.pane(*id, window, cx).into_any_element(),
             panes::Node::Split {
                 axis,
                 ratio,
@@ -1253,8 +1260,8 @@ impl Workspace {
                 second,
             } => (*axis, *ratio, first, second),
         };
-        let first = self.node(first, [path.as_slice(), &[false]].concat(), cx);
-        let second = self.node(second, [path.as_slice(), &[true]].concat(), cx);
+        let first = self.node(first, [path.as_slice(), &[false]].concat(), window, cx);
+        let second = self.node(second, [path.as_slice(), &[true]].concat(), window, cx);
         let divider = self.divider(path.clone(), axis, cx);
         let bounds = self.split_bounds.clone();
         let row = axis == Axis::Row;
@@ -1369,10 +1376,22 @@ impl Workspace {
     /// One pane: its tab strip over the active tab's page. A tab dragged
     /// over the page shows where it would land: an edge splits the pane,
     /// the middle moves the tab in.
-    fn pane(&mut self, id: PaneId, cx: &mut Context<Self>) -> impl IntoElement {
+    fn pane(
+        &mut self,
+        id: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
-        let tab_bar = self.tab_bar(id, &lt, cx);
+        let tab_bar = self.tab_bar(id, &lt, window, cx);
         let content = self.content(id, &lt, cx);
+        // A tab's content fades in when the pane switches to it.
+        let shown = self
+            .panes
+            .tabs(id)
+            .and_then(|t| t.all().get(t.active_index()).map(|tab| tab.title.clone()))
+            .unwrap_or_default();
+        let content_key = format!("pane-{id}-{shown}");
         let zone = self
             .drop_target
             .filter(|(pane, _)| *pane == id && cx.has_active_drag())
@@ -1438,13 +1457,24 @@ impl Workspace {
                             .id(("pane-scroll", key))
                             .size_full()
                             .overflow_y_scroll()
-                            .child(content),
+                            .child(appear(content_key, div().size_full().child(content))),
                     )
-                    .when_some(zone, |d, zone| d.child(drop_preview(zone, &lt))),
+                    .when_some(zone, |d, zone| {
+                        d.child(fade_in(
+                            format!("drop-{id}-{zone:?}"),
+                            drop_preview(zone, &lt),
+                        ))
+                    }),
             )
     }
 
-    fn tab_bar(&mut self, pane: PaneId, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tab_bar(
+        &mut self,
+        pane: PaneId,
+        lt: &Lt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let colors = lt.colors;
         let (tabs, active) = self
             .panes
@@ -1470,6 +1500,18 @@ impl Workspace {
         let overflowing = scroll.max_offset().x > px(0.);
         let tab_list = overflowing.then(|| self.tab_list(pane, lt, cx));
         let count = tabs.len();
+        // The underline slides from tab to tab.
+        let slide = sliding(
+            format!("tab-underline-{pane}"),
+            MotionAxis::Horizontal,
+            (count > 0).then_some(active),
+            count,
+            window,
+            cx,
+        );
+        let measured = slide.measured();
+        let measure = slide.measure();
+        let underline_piece = slide.piece(div().bottom_0().h(px(2.)).bg(underline), 0.);
         let items = tabs.iter().enumerate().map(|(i, tab)| {
             let is_active = i == active;
             let closable = tab.closable();
@@ -1491,8 +1533,9 @@ impl Workspace {
                 .border_color(colors.border)
                 .text_size(lt.text(text::CONTROL))
                 .whitespace_nowrap()
-                .when(is_active, |t| {
-                    t.bg(colors.panel).text_color(colors.text).child(
+                .when(is_active, |t| t.bg(colors.panel).text_color(colors.text))
+                .when(is_active && !measured, |t| {
+                    t.child(
                         div()
                             .absolute()
                             .left_0()
@@ -1568,7 +1611,15 @@ impl Workspace {
                     .size_full()
                     .overflow_x_scroll()
                     .track_scroll(&scroll)
-                    .children(items)
+                    .relative()
+                    .child(
+                        h_flex()
+                            .h_full()
+                            .flex_shrink_0()
+                            .on_children_prepainted(measure)
+                            .children(items),
+                    )
+                    .children(underline_piece)
                     // The empty space after the last tab: dropping here moves a tab last.
                     .child(
                         div()
@@ -1788,7 +1839,7 @@ impl Render for Workspace {
                     Side::Right => (None, sidebar),
                 };
                 let root = self.panes.root().clone();
-                let editor = self.node(&root, Vec::new(), cx);
+                let editor = self.node(&root, Vec::new(), window, cx);
                 h_flex()
                     .flex_1()
                     .min_h_0()
@@ -1858,29 +1909,32 @@ impl Workspace {
         }
         let colors = lt.colors;
         Some(
-            div()
-                .id("loading-overlay")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(colors.bg.opacity(0.6))
-                .child(
-                    h_flex()
-                        .gap(px(12.))
-                        .px(px(22.))
-                        .py(px(16.))
-                        .rounded(px(10.))
-                        .bg(colors.overlay)
-                        .border_1()
-                        .border_color(colors.border_strong)
-                        .shadow_lg()
-                        .child(Spinner::new().color(colors.accent))
-                        .child(message),
-                )
-                .into_any_element(),
+            fade_in(
+                "loading-overlay-in",
+                div()
+                    .id("loading-overlay")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(colors.bg.opacity(0.6))
+                    .child(
+                        h_flex()
+                            .gap(px(12.))
+                            .px(px(22.))
+                            .py(px(16.))
+                            .rounded(px(10.))
+                            .bg(colors.overlay)
+                            .border_1()
+                            .border_color(colors.border_strong)
+                            .shadow_lg()
+                            .child(Spinner::new().color(colors.accent))
+                            .child(message),
+                    ),
+            )
+            .into_any_element(),
         )
     }
 }
@@ -1985,7 +2039,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
 
 /// Where a tab dropped now would land in a pane: the half it would take,
 /// or the whole pane.
-fn drop_preview(zone: Zone, lt: &Lt) -> impl IntoElement {
+fn drop_preview(zone: Zone, lt: &Lt) -> Div {
     let colors = lt.colors;
     let d = div()
         .absolute()

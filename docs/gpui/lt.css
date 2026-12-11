@@ -204,6 +204,20 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .tag.lg{height:22px;padding:0 8px;font-size:12px}
 .kbd-key.lg{min-width:26px;height:26px;padding:0 7px;border-color:var(--border-strong);border-radius:5px;background:var(--raised);font-family:var(--font-ui);font-size:12.5px;color:var(--text)}
 
+/* Motion (GPUI app, 2026-12). Three kinds, and only these; the app's
+   ui/motion.rs implements each. --t-panel 180ms ease-out (quint), --t-fast
+   120ms. The system's reduce-motion setting shows end states.
+   .slide   a selection indicator moves from the old pick to the new one,
+            resizing on the way: .seg's raised piece, the Settings section
+            highlight, the active tab's underline. --t-panel.
+   .appear  new content fades in, rising 4px (a page or tab's content when
+            it changes, banners); overlays and drop previews fade only.
+            --t-fast.
+   .fade    a label trades colour with a sliding indicator; a picked card or
+            swatch's ring comes on. --t-panel.
+   Never animated: live values (gauges, readouts, the status bar: data must
+   not lag), hover (instant), table cells. Toasts animate in gpui-kit. */
+
 /* Ink theme: teal seed, blue-tinted greys. Usually paired with .compact. */
 .lt.ink{
   --bg:#0a0d12; --chrome:#0e1218; --panel:#11161d; --raised:#171d27; --overlay:#1b2230; --border:#212a37; --border-strong:#313c4c;

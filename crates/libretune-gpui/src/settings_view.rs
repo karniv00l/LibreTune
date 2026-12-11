@@ -23,6 +23,7 @@ use crate::notify::{self, Kind as Toast};
 use crate::settings_model::{self, Section, Setting, Topic};
 use crate::status_channels;
 use crate::theme::{text, Colors};
+use crate::ui::motion::{appear, ring_in, sliding, Axis};
 use crate::ui::{
     button, divided, group_heading, icon_button, keycaps, note, page_heading, search_field,
     section_box, segmented, setting_row, tag, Tone,
@@ -133,8 +134,35 @@ impl SettingsView {
         self.search.read(cx).value().trim().to_string()
     }
 
-    fn nav(&self, searching: bool, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+    fn nav(
+        &self,
+        searching: bool,
+        lt: &Lt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let colors = lt.colors;
+        // The selection slides from section to section.
+        let picked = (!searching)
+            .then(|| Section::ALL.iter().position(|s| *s == self.section))
+            .flatten();
+        let slide = sliding(
+            "settings-nav",
+            Axis::Vertical,
+            picked,
+            Section::ALL.len(),
+            window,
+            cx,
+        );
+        let measured = slide.measured();
+        let piece = slide.piece(
+            div()
+                .left_0()
+                .right_0()
+                .rounded(px(6.))
+                .bg(colors.accent_tint),
+            0.,
+        );
         v_flex()
             .w(px(210.))
             .h_full()
@@ -169,41 +197,51 @@ impl SettingsView {
                     .on_click(move |_, _, cx| close(&workspace, cx))
             })
             .child(div().mb(px(10.)).child(search_field(&self.search, lt)))
-            .children(Section::ALL.iter().enumerate().map(|(i, section)| {
-                let section = *section;
-                let active = !searching && section == self.section;
-                let built = section.arrives().is_none();
-                let search = self.search.clone();
-                h_flex()
-                    .id(("section", i))
-                    .h(px(30.))
-                    .px(px(12.))
-                    .rounded(px(6.))
-                    .text_size(lt.text(text::ROW))
-                    .cursor_pointer()
-                    .text_color(if built || active {
-                        colors.text
-                    } else {
-                        colors.muted
-                    })
-                    .when(active, |s| {
-                        s.bg(colors.accent_tint).font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(!active, |s| s.hover(|s| s.bg(colors.raised)))
-                    .gap(px(10.))
-                    .child(
-                        Icon::empty()
-                            .path(section_icon(section))
-                            .size(px(15.))
-                            .text_color(if active { colors.accent } else { colors.muted }),
-                    )
-                    .child(section.label())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        // Picking a section ends a search.
-                        search.update(cx, |s, cx| s.set_value("", window, cx));
-                        this.show(section, cx);
-                    }))
-            }))
+            .child(
+                div().relative().children(piece).child(
+                    v_flex()
+                        .gap(px(2.))
+                        .on_children_prepainted(slide.measure())
+                        .children(Section::ALL.iter().enumerate().map(|(i, section)| {
+                            let section = *section;
+                            let active = !searching && section == self.section;
+                            let built = section.arrives().is_none();
+                            let search = self.search.clone();
+                            h_flex()
+                                .id(("section", i))
+                                .h(px(30.))
+                                .px(px(12.))
+                                .rounded(px(6.))
+                                .text_size(lt.text(text::ROW))
+                                .cursor_pointer()
+                                .text_color(if built || active {
+                                    colors.text
+                                } else {
+                                    colors.muted
+                                })
+                                .when(active, |s| s.font_weight(FontWeight::SEMIBOLD))
+                                .when(active && !measured, |s| s.bg(colors.accent_tint))
+                                .when(!active, |s| s.hover(|s| s.bg(colors.raised)))
+                                .gap(px(10.))
+                                .child(
+                                    Icon::empty()
+                                        .path(section_icon(section))
+                                        .size(px(15.))
+                                        .text_color(if active {
+                                            colors.accent
+                                        } else {
+                                            colors.muted
+                                        }),
+                                )
+                                .child(section.label())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    // Picking a section ends a search.
+                                    search.update(cx, |s, cx| s.set_value("", window, cx));
+                                    this.show(section, cx);
+                                }))
+                        })),
+                ),
+            )
     }
 
     fn page(&self, query: &str, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
@@ -537,37 +575,40 @@ impl SettingsView {
                 .map(|o| format!("“{}”", label_of(o)))
                 .collect::<Vec<_>>()
                 .join(", ");
-            h_flex()
-                .flex_wrap()
-                .gap(px(10.))
-                .px(px(14.))
-                .py(px(10.))
-                .rounded(px(8.))
-                .bg(colors.warn_tint)
-                .child(div().flex_1().min_w(px(240.)).child(format!(
-                    "{} is already used by {names}. Use it for “{}” instead?",
-                    keys::display(&pressed, os),
-                    label_of(id)
-                )))
-                .child(
-                    Button::new("clash-take")
-                        .primary()
-                        .label("Use it here")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            keys::take(id, pressed.clone(), cx);
-                            this.clash = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("clash-cancel")
-                        .ghost()
-                        .label("Cancel")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.clash = None;
-                            cx.notify();
-                        })),
-                )
+            appear(
+                "keys-clash",
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(10.))
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(8.))
+                    .bg(colors.warn_tint)
+                    .child(div().flex_1().min_w(px(240.)).child(format!(
+                        "{} is already used by {names}. Use it for “{}” instead?",
+                        keys::display(&pressed, os),
+                        label_of(id)
+                    )))
+                    .child(
+                        Button::new("clash-take")
+                            .primary()
+                            .label("Use it here")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                keys::take(id, pressed.clone(), cx);
+                                this.clash = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("clash-cancel")
+                            .ghost()
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.clash = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
         });
         // Clashes can only come from a settings file edited by hand.
         let clashes = hotkeys::conflicts(&custom);
@@ -939,12 +980,17 @@ impl Focusable for SettingsView {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
         let colors = lt.colors;
         let query = self.query(cx);
-        let nav = self.nav(!query.is_empty(), &lt, cx);
+        let nav = self.nav(!query.is_empty(), &lt, window, cx);
         let page = self.page(&query, &lt, cx);
+        let page_key = if query.is_empty() {
+            format!("settings-page-{}", self.section.label())
+        } else {
+            "settings-page-search".to_string()
+        };
         let workspace = self.workspace.clone();
         h_flex()
             .size_full()
@@ -972,7 +1018,8 @@ impl Render for SettingsView {
                                 .max_w(px(820.))
                                 .px(px(32.))
                                 .py(px(22.))
-                                .child(page),
+                                // A new section's page fades in.
+                                .child(appear(page_key, div().child(page))),
                         ),
                     ),
             )
@@ -1028,17 +1075,13 @@ fn theme_cards(lt: &Lt) -> impl IntoElement {
                         Variant::Ink => "Ink",
                     };
                     let label = format!("{name} · {}", if night { "night" } else { "day" });
-                    v_flex()
+                    let card = v_flex()
                         .id(("theme-card", i))
                         .w(px(180.))
                         .rounded(px(9.))
                         .overflow_hidden()
                         .border_2()
-                        .border_color(if selected {
-                            colors.accent
-                        } else {
-                            colors.border
-                        })
+                        .border_color(colors.border)
                         .cursor_pointer()
                         .child(theme_preview(&look.colors_for(variant, night)))
                         .child(div().px(px(10.)).py(px(6.)).text_size(size).child(label))
@@ -1047,7 +1090,18 @@ fn theme_cards(lt: &Lt) -> impl IntoElement {
                                 l.variant = variant;
                                 l.mode = if night { Mode::Night } else { Mode::Day };
                             })
-                        })
+                        });
+                    if selected {
+                        ring_in(
+                            format!("theme-ring-{i}"),
+                            card,
+                            colors.border,
+                            colors.accent,
+                        )
+                        .into_any_element()
+                    } else {
+                        card.into_any_element()
+                    }
                 }),
         )
 }
@@ -1113,12 +1167,12 @@ fn accent_picker(lt: &Lt) -> impl IntoElement {
         .children(ACCENTS.iter().enumerate().map(move |(i, (name, seed))| {
             let selected = look.accent.as_deref() == *seed;
             let fill = seed.map(crate::theme::Palette::color).unwrap_or(own);
-            div()
+            let swatch = div()
                 .id(("accent", i))
                 .size(px(24.))
                 .rounded_full()
                 .border_2()
-                .border_color(if selected { colors.text } else { colors.border })
+                .border_color(colors.border)
                 .p(px(3.))
                 .cursor_pointer()
                 .child(div().size_full().rounded_full().bg(fill))
@@ -1126,7 +1180,20 @@ fn accent_picker(lt: &Lt) -> impl IntoElement {
                     let name = *name;
                     move |window, cx| Tooltip::new(name).build(window, cx)
                 })
-                .on_click(move |_, _, cx| look::change(cx, |l| l.accent = seed.map(str::to_string)))
+                .on_click(move |_, _, cx| {
+                    look::change(cx, |l| l.accent = seed.map(str::to_string))
+                });
+            if selected {
+                ring_in(
+                    format!("accent-ring-{i}"),
+                    swatch,
+                    colors.border,
+                    colors.text,
+                )
+                .into_any_element()
+            } else {
+                swatch.into_any_element()
+            }
         }))
         .child(
             h_flex()

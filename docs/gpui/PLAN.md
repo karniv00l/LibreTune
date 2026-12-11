@@ -97,6 +97,20 @@ system menu bar, or in the custom title bar on Windows and Linux.
 
 ## Decisions
 
+### Motion is part of the design system (2026-12-11)
+
+Animation is limited to three kinds, built only through `ui/motion.rs` and
+listed in `lt.css` ("Motion"): a **slide** for selection indicators (the
+segmented switch's raised piece, the Settings section highlight, the tab
+underline: the indicator moves to the new pick and resizes on the way,
+180 ms ease-out), an **appear** for new content (a page or tab's content
+when it changes, banners: a 120 ms fade with a 4 px rise; overlays and drop
+previews only fade), and a **fade** for colours that follow a slide or a
+selection ring coming on. Live values, hover and table cells are never
+animated: tuning data must not lag behind the ECU. GPUI shows end states when
+the system asks to reduce motion. A new animation uses one of these kinds or
+adds a kind here, in `lt.css` and in `motion.rs` together.
+
 ### Pages use page-size controls from the design system (2026-12-11)
 
 The canvas's control sizes (28 px buttons, 24 px small buttons, 20 px

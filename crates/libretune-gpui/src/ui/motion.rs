@@ -1,16 +1,29 @@
-//! Motion: the design's durations and easing (`lt.css` `--t-fast`,
-//! `--t-panel`), and helpers for animating between two values. GPUI skips
-//! animations (shows the end state) when the system asks to reduce motion.
+//! Motion: the design system's animations. Three kinds, and only these:
+//!
+//! - **Slide** ([`sliding`]): a selection indicator moves from the old pick
+//!   to the new one, resizing on the way (segmented switches, the Settings
+//!   sections, the tab underline). [`PANEL`], ease-out.
+//! - **Appear** ([`appear`], [`fade_in`] for overlays): something new fades
+//!   in, rising a few pixels (a page or tab's content when it changes,
+//!   banners, overlays, drop previews). [`FAST`].
+//! - **Fade** ([`fade_text`], [`ring_in`]): a label trades colour with a
+//!   moving indicator; a picked card or swatch's ring comes on. [`PANEL`].
+//!
+//! Never animated: live values (gauges, readouts, the status bar: data must
+//! not lag), hover (instant), table cells. Toasts animate in gpui-kit.
+//! GPUI shows every animation's end state when the system asks to reduce
+//! motion. Timings are `lt.css`'s `--t-fast` and `--t-panel`.
 
 use std::time::Duration;
 
-use gpui_kit::{ease_out_quint, Animation, Hsla};
+use gpui_kit::*;
 
-/// Hover and press feedback (`--t-fast`).
-#[allow(dead_code)]
+/// Appearing, and hover-scale feedback (`--t-fast`).
 pub const FAST: Duration = Duration::from_millis(120);
-/// Things that move or resize: a sliding highlight, a panel (`--t-panel`).
+/// Things that move or resize: a sliding indicator (`--t-panel`).
 pub const PANEL: Duration = Duration::from_millis(180);
+/// How far appearing content rises, in px.
+const RISE: f32 = 4.;
 
 /// A one-shot animation over `duration` that settles quickly.
 pub fn settle(duration: Duration) -> Animation {
@@ -35,9 +48,211 @@ pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
     }
 }
 
+/// Fades `el` in, rising [`RISE`] px, each time an element with this `key`
+/// appears (a new key restarts it: key a page by what it shows). Moves by
+/// offset only, so nothing around it shifts.
+pub fn appear<E: Styled + IntoElement + 'static>(
+    key: impl Into<SharedString>,
+    el: E,
+) -> AnimationElement<E> {
+    el.with_animation(ElementId::Name(key.into()), settle(FAST), |el, t| {
+        el.opacity(t).relative().top(px(RISE * (1. - t)))
+    })
+}
+
+/// Fades `el` in, without moving it: for overlays and other absolutely
+/// placed elements, whose offsets [`appear`] would override.
+pub fn fade_in<E: Styled + IntoElement + 'static>(
+    key: impl Into<SharedString>,
+    el: E,
+) -> AnimationElement<E> {
+    el.with_animation(ElementId::Name(key.into()), settle(FAST), |el, t| {
+        el.opacity(t)
+    })
+}
+
+/// A selection ring coming on: `el`'s border goes from `from` to `to` each
+/// time it appears under `key` (render it with this only while selected).
+pub fn ring_in<E: Styled + IntoElement + 'static>(
+    key: impl Into<SharedString>,
+    el: E,
+    from: Hsla,
+    to: Hsla,
+) -> AnimationElement<E> {
+    el.with_animation(ElementId::Name(key.into()), settle(PANEL), move |el, t| {
+        el.border_color(mix(from, to, t))
+    })
+}
+
+/// Which way a [`sliding`] indicator moves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    Horizontal,
+    Vertical,
+}
+
+/// Where a row (or column) of items is, and which move is running.
+struct SlideState {
+    /// Each item's start and length along the axis, from the last frame,
+    /// relative to the first item.
+    spans: Vec<(f32, f32)>,
+    at: usize,
+    from: Option<usize>,
+    run: u64,
+}
+
+/// A selection indicator that slides between items. Make one per render
+/// with [`sliding`]; attach [`Sliding::measure`] to the items' container
+/// (`on_children_prepainted`, the items its only children) and put
+/// [`Sliding::piece`] in a `relative()` ancestor whose content starts where
+/// the first item does (plus `inset`).
+pub struct Sliding {
+    key: SharedString,
+    state: WeakEntity<SlideState>,
+    axis: Axis,
+    spans: Vec<(f32, f32)>,
+    at: usize,
+    from: Option<usize>,
+    run: u64,
+    measured: bool,
+}
+
+/// The indicator for `count` items, `picked` of them selected, remembered
+/// under `key` (unique in the window).
+pub fn sliding(
+    key: impl Into<SharedString>,
+    axis: Axis,
+    picked: Option<usize>,
+    count: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> Sliding {
+    let key = key.into();
+    let state = window.use_keyed_state(
+        ElementId::Name(format!("{key}-state").into()),
+        cx,
+        |_, _| SlideState {
+            spans: Vec::new(),
+            at: picked.unwrap_or(0),
+            from: None,
+            run: 0,
+        },
+    );
+    if let Some(p) = picked {
+        state.update(cx, |s, _| {
+            if s.at != p {
+                s.from = Some(s.at);
+                s.at = p;
+                s.run += 1;
+            }
+        });
+    }
+    let s = state.read(cx);
+    let measured = picked.is_some() && s.spans.len() == count && s.at < count;
+    Sliding {
+        key,
+        axis,
+        spans: s.spans.clone(),
+        at: s.at,
+        from: s.from.filter(|f| *f < s.spans.len()),
+        run: s.run,
+        measured,
+        state: state.downgrade(),
+    }
+}
+
+impl Sliding {
+    /// Whether the items have been measured: until then the picked item
+    /// draws its own selected look, and [`Self::piece`] is `None`.
+    pub fn measured(&self) -> bool {
+        self.measured
+    }
+
+    /// Whether item `i` is the one the indicator is leaving or reaching
+    /// in the current move (for [`fade_text`]).
+    pub fn involves(&self, i: usize) -> bool {
+        self.measured && self.from.is_some() && (i == self.at || self.from == Some(i))
+    }
+
+    /// The move's id for animations that follow it.
+    pub fn id(&self, part: &str) -> ElementId {
+        ElementId::NamedInteger(format!("{}-{part}", self.key).into(), self.run)
+    }
+
+    /// Records the items' places; give it to `on_children_prepainted`.
+    pub fn measure(&self) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
+        let state = self.state.clone();
+        let axis = self.axis;
+        move |bounds, _, cx| {
+            let along = |b: &Bounds<Pixels>| match axis {
+                Axis::Horizontal => (f32::from(b.origin.x), f32::from(b.size.width)),
+                Axis::Vertical => (f32::from(b.origin.y), f32::from(b.size.height)),
+            };
+            let Some(first) = bounds.first().map(along) else {
+                return;
+            };
+            let spans: Vec<(f32, f32)> = bounds
+                .iter()
+                .map(|b| {
+                    let (start, len) = along(b);
+                    (start - first.0, len)
+                })
+                .collect();
+            let _ = state.update(cx, |s, _| {
+                if s.spans != spans {
+                    s.spans = spans;
+                }
+            });
+        }
+    }
+
+    /// The indicator: `el` (styled, sized across the axis by the caller)
+    /// placed on the picked item, sliding there from the last one. `inset`
+    /// is where the first item starts in the `relative()` ancestor.
+    pub fn piece(&self, el: Div, inset: f32) -> Option<AnyElement> {
+        if !self.measured {
+            return None;
+        }
+        let to = self.spans[self.at];
+        let start = self.from.map_or(to, |f| self.spans[f]);
+        let axis = self.axis;
+        let place = move |el: Div, t: f32| {
+            let (pos, len) = (inset + lerp(start.0, to.0, t), lerp(start.1, to.1, t));
+            match axis {
+                Axis::Horizontal => el.absolute().left(px(pos)).w(px(len)),
+                Axis::Vertical => el.absolute().top(px(pos)).h(px(len)),
+            }
+        };
+        Some(if self.from.is_some() {
+            el.with_animation(self.id("piece"), settle(PANEL), place)
+                .into_any_element()
+        } else {
+            place(el, 1.).into_any_element()
+        })
+    }
+}
+
+/// `label` fading from `from` to `to` with a move of `slide` (see
+/// [`Sliding::involves`]); `part` names it among the move's animations.
+pub fn fade_text(
+    slide: &Sliding,
+    part: &str,
+    label: impl IntoElement + 'static,
+    from: Hsla,
+    to: Hsla,
+) -> AnyElement {
+    div()
+        .child(label)
+        .with_animation(slide.id(part), settle(PANEL), move |el, t| {
+            el.text_color(mix(from, to, t))
+        })
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{lerp, mix};
+    use gpui_kit::Hsla;
 
     #[test]
     fn values_and_colours_go_from_start_to_end() {
