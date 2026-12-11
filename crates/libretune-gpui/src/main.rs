@@ -15,6 +15,7 @@ mod settings_view;
 mod tabs;
 mod theme;
 mod ui;
+mod units;
 mod workspace;
 
 use std::sync::Arc;
@@ -53,6 +54,7 @@ fn main() {
                 Ok("day") => look.mode = Mode::Day,
                 _ => {}
             }
+            cx.set_global(units::Units(units::load(&app_data)));
             cx.set_global(AppData(app_data));
             look::apply(look, cx.window_appearance(), cx);
 

@@ -37,14 +37,15 @@ use crate::menu_tree::{self, Kind, Node};
 use crate::notify::{self, Kind as Toast};
 use crate::panes::{self, drop_zone, Axis, Edge, PaneId, Panes, Zone};
 use crate::readouts::{
-    channel_label, channel_readout, format_auto, gauge_readout, logging_dot_lit, logging_label,
-    Level, RateMeter, Readout,
+    channel_label, channel_readout, channel_units, gauge_readout, logging_dot_lit, logging_label,
+    shown, Level, RateMeter, Readout,
 };
 use crate::settings_model::Section;
 use crate::settings_view::SettingsView;
 use crate::tabs::Content;
 use crate::theme::text;
 use crate::ui::{bar_button, bar_separator, dot, note, page_heading};
+use crate::units::Units;
 
 /// Realtime stream interval asked of the backend, in milliseconds.
 const STREAM_INTERVAL_MS: u64 = 50;
@@ -818,16 +819,17 @@ impl Workspace {
         }
     }
 
-    fn readouts(&self) -> Vec<Readout> {
+    fn readouts(&self, cx: &App) -> Vec<Readout> {
+        let prefs = Units::get(cx);
         if self.gauges.is_empty() {
             self.channels
                 .iter()
-                .map(|c| channel_readout(c, &self.channel_info, &self.values))
+                .map(|c| channel_readout(c, &self.channel_info, &self.values, &prefs))
                 .collect()
         } else {
             self.gauges
                 .iter()
-                .map(|g| gauge_readout(g, &self.values))
+                .map(|g| gauge_readout(g, &self.values, &prefs))
                 .collect()
         }
     }
@@ -1314,7 +1316,7 @@ impl Workspace {
     fn pane(&mut self, id: PaneId, cx: &mut Context<Self>) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
         let tab_bar = self.tab_bar(id, &lt, cx);
-        let content = self.content(id, &lt);
+        let content = self.content(id, &lt, cx);
         let zone = self
             .drop_target
             .filter(|(pane, _)| *pane == id && cx.has_active_drag())
@@ -1555,7 +1557,7 @@ impl Workspace {
             .content(move |_, _, cx| tab_list_rows(&this, pane, &lt, cx))
     }
 
-    fn content(&self, pane: PaneId, lt: &Lt) -> AnyElement {
+    fn content(&self, pane: PaneId, lt: &Lt, cx: &App) -> AnyElement {
         let tab = self.panes.tabs(pane).and_then(|t| t.active()).cloned();
         let page = match tab {
             None => v_flex()
@@ -1569,7 +1571,7 @@ impl Workspace {
                 .child(note("⌘W closes this pane.", lt))
                 .into_any_element(),
             Some(tab) => match tab.content {
-                Content::Dashboard => self.dashboard(lt).into_any_element(),
+                Content::Dashboard => self.dashboard(lt, cx).into_any_element(),
                 Content::Ini { kind, target } => {
                     placeholder(&tab.title, kind, &target, lt).into_any_element()
                 }
@@ -1585,13 +1587,10 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn dashboard(&self, lt: &Lt) -> impl IntoElement {
+    fn dashboard(&self, lt: &Lt, cx: &App) -> impl IntoElement {
         let colors = lt.colors;
-        h_flex()
-            .flex_wrap()
-            .content_start()
-            .gap(px(12.))
-            .children(self.readouts().into_iter().map(|r| {
+        h_flex().flex_wrap().content_start().gap(px(12.)).children(
+            self.readouts(cx).into_iter().map(|r| {
                 let value_color = match r.level {
                     Level::Normal => colors.text,
                     Level::Warn => colors.warn,
@@ -1632,7 +1631,8 @@ impl Workspace {
                                     .child(r.units),
                             ),
                     )
-            }))
+            }),
+        )
     }
 
     // ---- status bar ------------------------------------------------------
@@ -1648,17 +1648,19 @@ impl Workspace {
             (None, true) => (colors.ok, "Connected".to_string()),
             (None, false) => (colors.faint, "Not connected".to_string()),
         };
+        let prefs = Units::get(cx);
         let channels = self
             .channels
             .iter()
             .map(|name| {
                 let label = channel_label(name, &self.gauges, &self.channel_info);
-                let value = self
-                    .values
-                    .get(name)
-                    .map(|v| format_auto(*v))
-                    .unwrap_or_else(|| "—".into());
-                format!("{label} {value}")
+                let (value, units) = shown(
+                    self.values.get(name).copied(),
+                    channel_units(name, &self.gauges, &self.channel_info),
+                    None,
+                    &prefs,
+                );
+                format!("{label} {value} {units}").trim_end().to_string()
             })
             .collect::<Vec<_>>()
             .join(" · ");

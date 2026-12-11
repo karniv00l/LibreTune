@@ -140,8 +140,8 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Density: comfortable / compact (PLAN "Look")
 - [ ] Accent colour seed and overridable ok/warn/danger colours (PLAN "Look")
 - [ ] Text size setting (PLAN M1)
-- [ ] Units preset: Metric (°C, kPa) / Imperial (°F, PSI) / Custom (`units_system`) *(React: Custom is saved as Metric)* — `SettingsDialog.tsx`
-- Unit preferences, applied app-wide (gauges, tables, dialogs, AI unit hints) — `contexts/useUnitPreferences.tsx`, `utils/unitConversions.ts`
+- [ ] Units preset: Metric (°C, kPa) / Imperial (°F, PSI) / Custom (`units_system`) *(React: Custom is saved as Metric)* — `SettingsDialog.tsx` *(GPUI: built; Custom shows when the units below are a mix; the INI's `CELSIUS` switch moves to project settings in M5, PLAN "Units are how values are shown")*
+- Unit preferences, applied app-wide (gauges, tables, dialogs, AI unit hints) — `contexts/useUnitPreferences.tsx`, `utils/unitConversions.ts` *(React: only the AI assistant reads them. GPUI: built in core `display_units`, applied to the dashboard and status bar; tables and dialogs with M2/M3, the assistant with M8)*
   - [ ] Temperature: °C / °F / K
   - [ ] Pressure: kPa / PSI / bar / inHg
   - [ ] Air-fuel ratio: AFR / Lambda

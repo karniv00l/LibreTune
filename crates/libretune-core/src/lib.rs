@@ -47,6 +47,7 @@ pub mod calibration;
 pub mod dash;
 pub mod datalog;
 pub mod demo;
+pub mod display_units;
 pub mod dynamic_table;
 pub mod ecu;
 pub mod ini;

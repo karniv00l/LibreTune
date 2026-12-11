@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use libretune_backend::channels::ChannelInfo;
 use libretune_backend::ini_meta::GaugeInfo;
+use libretune_core::display_units::UnitPrefs;
 
 /// How a value sits against its gauge's limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,22 +25,66 @@ pub struct Readout {
     pub level: Level,
 }
 
+/// A value and its unit as the user wants them: converted when `units` is
+/// one the user shows differently (°C as °F, AFR as λ). With `digits` (the
+/// INI's decimals) the precision is kept across the conversion; without, it
+/// follows the value's size.
+pub fn shown(
+    value: Option<f64>,
+    units: &str,
+    digits: Option<u8>,
+    prefs: &UnitPrefs,
+) -> (String, String) {
+    let conversion = prefs.conversion(units);
+    let value = value
+        .map(|v| {
+            let v = conversion.map_or(v, |c| c.apply(v));
+            match digits {
+                Some(d) => format_digits(v, conversion.map_or(d, |c| c.digits(d))),
+                None => format_auto(v),
+            }
+        })
+        .unwrap_or_else(|| "—".into());
+    let units = conversion.map_or_else(|| units.to_string(), |c| c.units.to_string());
+    (value, units)
+}
+
 /// A readout for an INI gauge: its title, units, decimal places and
-/// warning / danger limits.
-pub fn gauge_readout(gauge: &GaugeInfo, values: &HashMap<String, f64>) -> Readout {
-    let value = values.get(&gauge.channel).copied();
+/// warning / danger limits, in the user's units. The level is worked out
+/// in the INI's units, where the limits are.
+pub fn gauge_readout(
+    gauge: &GaugeInfo,
+    values: &HashMap<String, f64>,
+    prefs: &UnitPrefs,
+) -> Readout {
+    let raw = values.get(&gauge.channel).copied();
+    let (value, units) = shown(raw, &gauge.units, Some(gauge.digits), prefs);
     Readout {
         label: if gauge.title.trim().is_empty() {
             gauge.channel.clone()
         } else {
             gauge.title.clone()
         },
-        value: value
-            .map(|v| format_digits(v, gauge.digits))
-            .unwrap_or_else(|| "—".into()),
-        units: gauge.units.clone(),
-        level: value.map(|v| level(gauge, v)).unwrap_or(Level::Normal),
+        value,
+        units,
+        level: raw.map(|v| level(gauge, v)).unwrap_or(Level::Normal),
     }
+}
+
+/// A channel's unit: from a gauge that shows it, else the INI's channel
+/// definition.
+pub fn channel_units<'a>(name: &str, gauges: &'a [GaugeInfo], infos: &'a [ChannelInfo]) -> &'a str {
+    gauges
+        .iter()
+        .find(|g| g.channel == name)
+        .map(|g| g.units.as_str())
+        .or_else(|| {
+            infos
+                .iter()
+                .find(|i| i.name == name)
+                .map(|i| i.units.as_str())
+        })
+        .unwrap_or("")
 }
 
 /// A readout for a bare channel (no INI gauge): its INI label and units.
@@ -65,18 +110,18 @@ pub fn channel_readout(
     name: &str,
     infos: &[ChannelInfo],
     values: &HashMap<String, f64>,
+    prefs: &UnitPrefs,
 ) -> Readout {
     let info = infos.iter().find(|i| i.name == name);
+    let ini_units = info.map(|i| i.units.as_str()).unwrap_or("");
+    let (value, units) = shown(values.get(name).copied(), ini_units, None, prefs);
     Readout {
         label: info
             .and_then(|i| i.label.clone())
             .filter(|l| !l.trim().is_empty())
             .unwrap_or_else(|| name.to_string()),
-        value: values
-            .get(name)
-            .map(|v| format_auto(*v))
-            .unwrap_or_else(|| "—".into()),
-        units: info.map(|i| i.units.clone()).unwrap_or_default(),
+        value,
+        units,
         level: Level::Normal,
     }
 }
@@ -217,7 +262,7 @@ mod tests {
     fn a_gauge_readout_uses_the_ini_title_units_and_digits() {
         let values = HashMap::from([("coolant".to_string(), 87.26)]);
         assert_eq!(
-            gauge_readout(&gauge(), &values),
+            gauge_readout(&gauge(), &values, &UnitPrefs::metric()),
             Readout {
                 label: "Coolant temp".into(),
                 value: "87.3".into(),
@@ -229,8 +274,32 @@ mod tests {
             title: " ".into(),
             ..gauge()
         };
-        let r = gauge_readout(&no_title, &HashMap::new());
+        let r = gauge_readout(&no_title, &HashMap::new(), &UnitPrefs::metric());
         assert_eq!((r.label.as_str(), r.value.as_str()), ("coolant", "—"));
+    }
+
+    #[test]
+    fn readouts_are_shown_in_the_users_units() {
+        let values = HashMap::from([("coolant".to_string(), 87.26)]);
+        let r = gauge_readout(&gauge(), &values, &UnitPrefs::imperial());
+        assert_eq!((r.value.as_str(), r.units.as_str()), ("189.1", "°F"));
+        // Limits stay in the INI's units: 87 °C is still normal.
+        assert_eq!(r.level, Level::Normal);
+        let lambda = UnitPrefs {
+            mixture: libretune_core::display_units::Mixture::Lambda,
+            ..UnitPrefs::metric()
+        };
+        assert_eq!(
+            shown(Some(14.7), "AFR", Some(1), &lambda),
+            ("1.00".to_string(), "λ".to_string())
+        );
+        // Units it doesn't know are left alone.
+        assert_eq!(
+            shown(Some(12.5), "deg", Some(1), &UnitPrefs::imperial()),
+            ("12.5".to_string(), "deg".to_string())
+        );
+        assert_eq!(channel_units("coolant", &[gauge()], &[]), "°C");
+        assert_eq!(channel_units("nothing", &[gauge()], &[]), "");
     }
 
     #[test]
@@ -281,12 +350,15 @@ mod tests {
             translate: 0.0,
         }];
         let values = HashMap::from([("RPMValue".to_string(), 912.4)]);
-        let r = channel_readout("RPMValue", &infos, &values);
+        let r = channel_readout("RPMValue", &infos, &values, &UnitPrefs::metric());
         assert_eq!(
             (r.label.as_str(), r.value.as_str(), r.units.as_str()),
             ("Engine speed", "912", "RPM")
         );
-        assert_eq!(channel_readout("x", &infos, &values).label, "x");
+        assert_eq!(
+            channel_readout("x", &infos, &values, &UnitPrefs::metric()).label,
+            "x"
+        );
     }
 
     #[test]

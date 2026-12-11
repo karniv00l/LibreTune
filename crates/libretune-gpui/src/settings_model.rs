@@ -50,7 +50,9 @@ impl Section {
             Section::General => "Startup, demo mode and how LibreTune asks before acting.",
             Section::Appearance => "Changes apply immediately.",
             Section::Connection => "How LibreTune finds and talks to the ECU.",
-            Section::Units => "Units for temperatures, pressures and mixture.",
+            Section::Units => {
+                "How values are shown: gauges, the status bar, and later tables and dialogs."
+            }
             Section::DataLogging => "What gets logged, and where.",
             Section::AutoTune => "Defaults for new AutoTune sessions.",
             Section::Assistant => "The bring-your-own-model assistant and its local server.",
@@ -63,8 +65,8 @@ impl Section {
     /// come.
     pub fn arrives(self) -> Option<&'static str> {
         match self {
-            Section::Appearance => None,
-            Section::Units | Section::Keyboard => Some("later in M1"),
+            Section::Appearance | Section::Units => None,
+            Section::Keyboard => Some("later in M1"),
             Section::General | Section::Connection | Section::Definitions => Some("in M5"),
             Section::DataLogging => Some("in M6"),
             Section::AutoTune => Some("in M7"),
@@ -83,6 +85,12 @@ pub enum Setting {
     Density,
     TextSize,
     Sidebar,
+    UnitPreset,
+    Temperature,
+    Pressure,
+    Mixture,
+    Speed,
+    Fuel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,24 +217,45 @@ pub const TOPICS: &[Topic] = &[
     ),
     topic(
         S::Units,
+        "Units",
+        "Metric or imperial, or pick each one below.",
+        "metric imperial us system preset",
+        Some(Setting::UnitPreset),
+    ),
+    topic(
+        S::Units,
         "Temperature",
-        "°C or °F.",
-        "celsius fahrenheit clt iat",
-        None,
+        "Coolant, intake air, oil.",
+        "celsius fahrenheit kelvin clt iat",
+        Some(Setting::Temperature),
     ),
     topic(
         S::Units,
         "Pressure",
-        "kPa or psi.",
-        "map boost bar psi kpa",
-        None,
+        "Manifold pressure, boost, fuel and oil pressure.",
+        "map boost bar psi kpa inhg vacuum",
+        Some(Setting::Pressure),
     ),
     topic(
         S::Units,
         "Mixture",
-        "AFR or lambda.",
-        "afr lambda o2 wideband",
-        None,
+        "Air-fuel ratio, or lambda (1.00 is stoichiometric).",
+        "afr lambda o2 wideband ego",
+        Some(Setting::Mixture),
+    ),
+    topic(
+        S::Units,
+        "Speed",
+        "Vehicle speed.",
+        "kmh kph mph vss",
+        Some(Setting::Speed),
+    ),
+    topic(
+        S::Units,
+        "Fuel",
+        "Its stoichiometric ratio converts between AFR and lambda.",
+        "stoich gasoline petrol e85 ethanol methanol diesel flex",
+        Some(Setting::Fuel),
     ),
     topic(
         S::DataLogging,
@@ -305,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn every_section_has_topics_and_only_appearance_is_built() {
+    fn a_section_is_built_exactly_when_nothing_in_it_is_to_come() {
         for section in Section::ALL {
             assert!(topics(section).next().is_some(), "{section:?} is empty");
             let built = topics(section).any(|t| t.setting.is_some());

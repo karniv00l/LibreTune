@@ -18,7 +18,9 @@ use crate::look::{self, Density, Look, Lt, Mode, TextSize, Variant};
 use crate::settings_model::{self, Section, Setting, Topic};
 use crate::theme::{text, Colors};
 use crate::ui::{note, page_heading, segmented};
+use crate::units::{self, Units};
 use crate::workspace::Workspace;
+use libretune_core::display_units::{Fuel, Mixture, Preset, Pressure, Speed, Temperature};
 
 /// Accent choices: (name, seed). `None` is the theme's own.
 pub const ACCENTS: [(&str, Option<&str>); 7] = [
@@ -243,7 +245,102 @@ impl SettingsView {
             .into_any_element();
         };
         let look = lt.look.clone();
+        let prefs = Units::get(cx);
         let (control, extra): (AnyElement, Option<AnyElement>) = match setting {
+            Setting::UnitPreset => (
+                segmented(
+                    "unit-preset",
+                    vec![
+                        ("Metric", Some(Preset::Metric)),
+                        ("Imperial", Some(Preset::Imperial)),
+                        // Shown when the units below are a mix; picking it
+                        // changes nothing.
+                        ("Custom", None),
+                    ],
+                    prefs.preset(),
+                    lt,
+                    |p, cx| {
+                        if let Some(p) = p {
+                            units::change(cx, |u| *u = u.with_preset(p));
+                        }
+                    },
+                )
+                .into_any_element(),
+                None,
+            ),
+            Setting::Temperature => (
+                segmented(
+                    "temperature",
+                    vec![
+                        ("°C", Temperature::Celsius),
+                        ("°F", Temperature::Fahrenheit),
+                        ("K", Temperature::Kelvin),
+                    ],
+                    prefs.temperature,
+                    lt,
+                    |t, cx| units::change(cx, |u| u.temperature = t),
+                )
+                .into_any_element(),
+                None,
+            ),
+            Setting::Pressure => (
+                segmented(
+                    "pressure",
+                    vec![
+                        ("kPa", Pressure::Kpa),
+                        ("PSI", Pressure::Psi),
+                        ("bar", Pressure::Bar),
+                        ("inHg", Pressure::InHg),
+                    ],
+                    prefs.pressure,
+                    lt,
+                    |p, cx| units::change(cx, |u| u.pressure = p),
+                )
+                .into_any_element(),
+                None,
+            ),
+            Setting::Mixture => (
+                segmented(
+                    "mixture",
+                    vec![("AFR", Mixture::Afr), ("λ Lambda", Mixture::Lambda)],
+                    prefs.mixture,
+                    lt,
+                    |m, cx| units::change(cx, |u| u.mixture = m),
+                )
+                .into_any_element(),
+                None,
+            ),
+            Setting::Speed => (
+                segmented(
+                    "speed",
+                    vec![("km/h", Speed::Kmh), ("mph", Speed::Mph)],
+                    prefs.speed,
+                    lt,
+                    |s, cx| units::change(cx, |u| u.speed = s),
+                )
+                .into_any_element(),
+                None,
+            ),
+            Setting::Fuel => (
+                segmented(
+                    "fuel",
+                    Fuel::ALL.iter().map(|f| (f.label(), *f)).collect(),
+                    prefs.fuel,
+                    lt,
+                    |f, cx| units::change(cx, |u| u.fuel = f),
+                )
+                .into_any_element(),
+                Some(
+                    div()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(lt.colors.muted)
+                        .child(format!(
+                            "λ 1.00 is AFR {:.1} with this fuel.",
+                            prefs.fuel.stoich()
+                        ))
+                        .into_any_element(),
+                ),
+            ),
             Setting::Mode => (
                 segmented(
                     "mode",

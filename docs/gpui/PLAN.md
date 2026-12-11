@@ -94,6 +94,22 @@ system menu bar, or in the custom title bar on Windows and Linux.
 
 ## Decisions
 
+### Units are how values are shown (2026-12-11)
+
+React has two unit settings that overlap: `units_system` (metric/imperial),
+which sets the INI's `CELSIUS` symbol so the definition itself reports °C or
+°F and has to reload, and display units in localStorage (°C/°F/K,
+kPa/PSI/bar/inHg, AFR/λ, km/h/mph, fuel), which only the AI assistant reads.
+GPUI's Settings › Units is the display units, applied to every value shown:
+the dashboard and status bar now, tables, curves and dialogs as they arrive
+(M2, M3). The conversion lives in core (`display_units`): units are matched
+exactly ("deg" of timing or "sec" are never temperatures; React's patterns
+match any unit ending in C), every conversion is linear so it serves limits
+too, and decimals follow the scale (100 kPa → 14.5 PSI, AFR 14.7 → λ 1.00).
+Limits and levels stay in the INI's units. The INI's own `CELSIUS` choice is a
+project setting and comes with M5. Saved in `units.json` with the keys the
+assistant reads, so M8 can pass them on as they are.
+
 ### Command palette and the search index (2026-12-11)
 
 The palette (#423) waits for M9, after M2–M8, so that everything it can go
