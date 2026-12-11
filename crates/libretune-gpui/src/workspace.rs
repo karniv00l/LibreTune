@@ -1895,7 +1895,7 @@ impl Workspace {
             let closable = tab.closable() && !tab.pinned;
             let pinned = tab.pinned;
             let menu = TabMenu {
-                duplicate: self.duplicable(&tab),
+                duplicate: self.duplicable(tab),
                 pinned,
                 left: strip.can_shift(i, false),
                 right: strip.can_shift(i, true),
