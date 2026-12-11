@@ -1894,7 +1894,13 @@ impl Workspace {
                     kind: Kind::Table,
                     ref target,
                 } if self.tables.contains_key(target) => {
-                    self.tables[target].clone().into_any_element()
+                    // Redrawn only when the table itself changes, not at
+                    // the live data's rate: a 32x32 grid is a thousand
+                    // cells.
+                    self.tables[target]
+                        .clone()
+                        .cached(StyleRefinement::default().size_full())
+                        .into_any_element()
                 }
                 Content::Ini { kind, target } => {
                     placeholder(&tab.title, kind, &target, lt).into_any_element()
