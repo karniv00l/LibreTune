@@ -63,54 +63,37 @@ actions!(
     ]
 );
 
-/// `primary!("q", Quit)`: ⌘Q on macOS, Ctrl+Q elsewhere.
-macro_rules! primary {
-    ($keys:literal, $action:expr) => {
-        if cfg!(target_os = "macos") {
-            KeyBinding::new(concat!("cmd-", $keys), $action, None)
-        } else {
-            KeyBinding::new(concat!("ctrl-", $keys), $action, None)
-        }
-    };
-}
-
-pub fn key_bindings() -> Vec<KeyBinding> {
-    let mut bindings = vec![
-        primary!("q", Quit),
-        primary!(",", OpenSettings),
-        primary!("n", NewProject),
-        primary!("o", OpenProject),
-        primary!("s", AddCheckpoint),
-        primary!("shift-s", ExportTune),
-        primary!("b", BurnTune),
-        // ⌘W closes a tab, never the window (#425); ⇧⌘W closes the window.
-        primary!("w", CloseTab),
-        primary!("shift-w", CloseWindow),
-        primary!("m", Minimize),
-        primary!("alt-\\", SplitRight),
-        primary!("alt--", SplitDown),
-        primary!("alt-right", FocusNextPane),
-        primary!("alt-left", FocusPreviousPane),
-        primary!("alt-shift-right", MoveTabToNextPane),
-        primary!("alt-shift-left", MoveTabToPreviousPane),
-        primary!("shift-c", Connect),
-        primary!("shift-d", Disconnect),
-        primary!("\\", ToggleSidebar),
-        primary!("k", SearchSidebar),
-        // "/" only when not typing in a text box.
-        KeyBinding::new("/", SearchSidebar, Some("Workspace && !Input")),
-        KeyBinding::new("ctrl-tab", NextTab, None),
-        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
-        primary!("=", TextLarger),
-        primary!("shift-=", TextLarger),
-        primary!("-", TextSmaller),
-        primary!("0", TextReset),
-    ];
-    // macOS's own show/hide-sidebar shortcut (Finder, Mail, Notes).
-    if cfg!(target_os = "macos") {
-        bindings.push(KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None));
-    }
-    bindings
+/// The action a shortcut runs, by its id in `libretune_core::hotkeys`.
+/// `None` for shortcuts whose actions belong to a view (tables, from M2).
+pub fn action_for(id: &str) -> Option<Box<dyn Action>> {
+    Some(match id {
+        "app.settings" => Box::new(OpenSettings),
+        "app.new_project" => Box::new(NewProject),
+        "app.load_tune" => Box::new(OpenProject),
+        "app.checkpoint" => Box::new(AddCheckpoint),
+        "app.export_tune" => Box::new(ExportTune),
+        "app.burn" => Box::new(BurnTune),
+        "app.connect" => Box::new(Connect),
+        "app.disconnect" => Box::new(Disconnect),
+        "app.quit" => Box::new(Quit),
+        "view.search_sidebar" => Box::new(SearchSidebar),
+        "view.toggle_sidebar" => Box::new(ToggleSidebar),
+        "view.text_larger" => Box::new(TextLarger),
+        "view.text_smaller" => Box::new(TextSmaller),
+        "view.text_reset" => Box::new(TextReset),
+        "tabs.close" => Box::new(CloseTab),
+        "tabs.next" => Box::new(NextTab),
+        "tabs.previous" => Box::new(PreviousTab),
+        "panes.split_right" => Box::new(SplitRight),
+        "panes.split_down" => Box::new(SplitDown),
+        "panes.focus_next" => Box::new(FocusNextPane),
+        "panes.focus_previous" => Box::new(FocusPreviousPane),
+        "panes.move_tab_next" => Box::new(MoveTabToNextPane),
+        "panes.move_tab_previous" => Box::new(MoveTabToPreviousPane),
+        "window.close" => Box::new(CloseWindow),
+        "window.minimize" => Box::new(Minimize),
+        _ => return None,
+    })
 }
 
 pub fn menus() -> Vec<Menu> {
@@ -196,12 +179,27 @@ pub fn menus() -> Vec<Menu> {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_bindings, menus};
+    use super::{action_for, menus};
+    use gpui_kit::{Keystroke, OperatingSystem};
+    use libretune_core::hotkeys::{Scope, SHORTCUTS};
 
     #[test]
-    fn every_shortcut_parses_and_every_menu_has_items() {
-        // KeyBinding::new panics on a keystroke gpui can't read.
-        assert!(key_bindings().len() > 10);
+    fn every_app_shortcut_has_an_action_and_keys_gpui_reads() {
+        for s in SHORTCUTS {
+            assert_eq!(
+                action_for(s.id).is_some(),
+                s.scope == Scope::App,
+                "{} has an action exactly when it works app-wide",
+                s.id
+            );
+            for keys in s.defaults {
+                for os in [OperatingSystem::Mac, OperatingSystem::Linux] {
+                    for stroke in keys.split_whitespace() {
+                        assert!(Keystroke::parse_with_os(stroke, os).is_ok(), "{keys:?}");
+                    }
+                }
+            }
+        }
         assert!(menus().iter().all(|m| !m.items.is_empty()));
     }
 }

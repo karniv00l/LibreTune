@@ -3,6 +3,7 @@
 mod app_menus;
 mod assets;
 mod bridge;
+mod keys;
 mod layout;
 mod leaving;
 mod look;
@@ -42,6 +43,11 @@ fn main() {
     let (host, events) = GpuiHost::new(paths);
     let backend = BackendHandle::new(Arc::new(Backend::new(host)), runtime.handle().clone());
 
+    // The user's own shortcuts (Settings › Keyboard), before the app runs.
+    let custom_keys =
+        futures::executor::block_on(backend.run(|b| async move { b.hotkey_bindings() }))
+            .unwrap_or_default();
+
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx| {
@@ -60,11 +66,8 @@ fn main() {
             look::apply(look, cx.window_appearance(), cx);
 
             app_actions(cx);
-            cx.bind_keys(key_bindings());
-            cx.set_menus(menus());
-            #[cfg(not(target_os = "macos"))]
-            gpui_kit::component::GlobalState::global_mut(cx)
-                .set_app_menus(menus().into_iter().map(|m| m.owned()).collect());
+            // Binds the shortcuts and sets the menus, which show them.
+            keys::install(custom_keys.clone(), backend.clone(), cx);
             // One main window: closing it quits, as the Tauri app does.
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

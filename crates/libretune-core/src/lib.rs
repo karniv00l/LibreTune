@@ -50,6 +50,7 @@ pub mod demo;
 pub mod display_units;
 pub mod dynamic_table;
 pub mod ecu;
+pub mod hotkeys;
 pub mod ini;
 pub mod llm;
 pub mod load_audit;

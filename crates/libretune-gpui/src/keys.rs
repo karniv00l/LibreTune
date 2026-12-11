@@ -1,0 +1,205 @@
+//! The app's keyboard shortcuts as the user set them (Settings › Keyboard),
+//! bound into GPUI's keymap. The catalogue, defaults and clash rules are in
+//! core (`libretune_core::hotkeys`); the user's keys are the backend's
+//! `hotkey_bindings` setting.
+//!
+//! GPUI's keymap can't drop single bindings, and clearing it would drop
+//! gpui-kit's own (text boxes, lists). So a change appends: an `Unbind` for
+//! each key a shortcut no longer has, then its current keys. Later bindings
+//! win, so the keymap always says what the settings say.
+
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+
+use gpui_kit::{
+    App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, OperatingSystem, Unbind,
+};
+use libretune_core::hotkeys::{self, Scope, Shortcut, SHORTCUTS};
+
+use crate::app_menus::{action_for, menus};
+use crate::bridge::BackendHandle;
+
+pub struct Keys {
+    custom: HashMap<String, String>,
+    /// Every key ever bound to each shortcut this run, to unbind the ones
+    /// it no longer has.
+    bound: HashMap<&'static str, BTreeSet<String>>,
+    backend: BackendHandle,
+}
+
+impl Global for Keys {}
+
+/// Bind the shortcuts with the user's `custom` keys. Called once at start.
+pub fn install(custom: HashMap<String, String>, backend: BackendHandle, cx: &mut App) {
+    cx.set_global(Keys {
+        custom,
+        bound: HashMap::new(),
+        backend,
+    });
+    apply(cx);
+}
+
+/// The user's keys, `id → keys` ("" for none).
+pub fn custom(cx: &App) -> HashMap<String, String> {
+    cx.try_global::<Keys>()
+        .map(|k| k.custom.clone())
+        .unwrap_or_default()
+}
+
+/// Give `id` the keys `keys` (`Some("")` for none), or its defaults again
+/// (`None`). Applies at once and saves.
+pub fn set(id: &str, keys: Option<String>, cx: &mut App) {
+    edit(cx, |custom| match keys {
+        Some(k) => {
+            custom.insert(id.to_string(), k);
+        }
+        None => {
+            custom.remove(id);
+        }
+    });
+}
+
+/// Give `id` the keys `keys`, taking them from the shortcuts that had them:
+/// each keeps its other keys, or is left without.
+pub fn take(id: &str, keys: String, cx: &mut App) {
+    edit(cx, |custom| {
+        for other in hotkeys::taken_by(id, &keys, custom) {
+            let wanted = hotkeys::normalize(&keys);
+            let rest: Vec<String> = hotkeys::keys(other, custom)
+                .into_iter()
+                .filter(|k| hotkeys::normalize(k) != wanted)
+                .collect();
+            // A shortcut holds one custom key; keep the first left.
+            custom.insert(
+                other.id.to_string(),
+                rest.into_iter().next().unwrap_or_default(),
+            );
+        }
+        custom.insert(id.to_string(), keys);
+    });
+}
+
+/// Every shortcut back to its defaults.
+pub fn reset_all(cx: &mut App) {
+    edit(cx, HashMap::clear);
+}
+
+fn edit(cx: &mut App, change: impl FnOnce(&mut HashMap<String, String>)) {
+    let Some(keys) = cx.try_global::<Keys>() else {
+        return;
+    };
+    let mut custom = keys.custom.clone();
+    change(&mut custom);
+    // Keep only real changes, so a shortcut set back by hand is default
+    // again (and follows a changed default later).
+    let custom: HashMap<String, String> = hotkeys::changes(&custom).into_iter().collect();
+    let backend = keys.backend.clone();
+    cx.global_mut::<Keys>().custom = custom.clone();
+    apply(cx);
+    let saving = backend.run(move |b| async move { b.save_hotkey_bindings(custom) });
+    cx.spawn(async move |_| {
+        if let Err(e) = saving.await {
+            eprintln!("could not save the shortcuts: {e}");
+        }
+    })
+    .detach();
+}
+
+fn apply(cx: &mut App) {
+    let Some(keys) = cx.try_global::<Keys>() else {
+        return;
+    };
+    let custom = keys.custom.clone();
+    let mut bound = keys.bound.clone();
+    // A key with no modifier ("/") would fire while typing: only outside
+    // text boxes.
+    let not_typing = KeyBindingContextPredicate::parse("Workspace && !Input")
+        .ok()
+        .map(Rc::new);
+    let mut out = Vec::new();
+    for shortcut in SHORTCUTS.iter().filter(|s| s.scope == Scope::App) {
+        let Some(name) = action_for(shortcut.id).map(|a| a.name()) else {
+            continue;
+        };
+        let now = hotkeys::keys(shortcut, &custom);
+        let ever = bound.entry(shortcut.id).or_default();
+        let context = |k: &str| {
+            (!hotkeys::has_modifier(k))
+                .then(|| not_typing.clone())
+                .flatten()
+        };
+        for old in ever.iter().filter(|k| !now.contains(k)) {
+            let unbind = Box::new(Unbind(name.into()));
+            match KeyBinding::load(old, unbind, context(old), false, None, cx) {
+                Ok(b) => out.push(b),
+                Err(e) => eprintln!("can't unbind {old:?}: {e}"),
+            }
+        }
+        for k in &now {
+            let Some(action) = action_for(shortcut.id) else {
+                continue;
+            };
+            match KeyBinding::load(k, action, context(k), false, None, cx) {
+                Ok(b) => {
+                    out.push(b);
+                    ever.insert(k.clone());
+                }
+                Err(e) => eprintln!("can't bind {k:?} for {}: {e}", shortcut.id),
+            }
+        }
+    }
+    cx.global_mut::<Keys>().bound = bound;
+    cx.bind_keys(out);
+    // The menus show each command's shortcut: rebuild them.
+    cx.set_menus(menus());
+    #[cfg(not(target_os = "macos"))]
+    gpui_kit::component::GlobalState::global_mut(cx)
+        .set_app_menus(menus().into_iter().map(|m| m.owned()).collect());
+}
+
+/// Keys as this platform shows them: "⌘⇧S" on macOS, "Ctrl+Shift+S"
+/// elsewhere.
+pub fn display(keys: &str, os: OperatingSystem) -> String {
+    keys.split_whitespace()
+        .map(|stroke| {
+            Keystroke::parse_with_os(stroke, os)
+                .map(|k| k.display(os).to_string())
+                .unwrap_or_else(|_| stroke.to_string())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A pressed key, written the platform-neutral way the settings keep:
+/// ⌘ on macOS (Ctrl elsewhere) becomes `secondary`.
+pub fn recorded(keystroke: &Keystroke, os: OperatingSystem) -> String {
+    let written = keystroke.unparse(os);
+    let primary = if os == OperatingSystem::Mac {
+        "cmd-"
+    } else {
+        "ctrl-"
+    };
+    written.replacen(primary, "secondary-", 1)
+}
+
+/// The shortcuts the Keyboard page lists under a heading, in order.
+pub fn in_group(group: hotkeys::Group) -> impl Iterator<Item = &'static Shortcut> {
+    SHORTCUTS.iter().filter(move |s| s.group == group)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pressed_keys_are_kept_platform_neutral_and_shown_natively() {
+        let mac = OperatingSystem::Mac;
+        let stroke = Keystroke::parse_with_os("cmd-shift-s", mac).unwrap();
+        assert_eq!(recorded(&stroke, mac), "secondary-shift-s");
+        let linux = OperatingSystem::Linux;
+        let stroke = Keystroke::parse_with_os("ctrl-tab", linux).unwrap();
+        assert_eq!(recorded(&stroke, linux), "secondary-tab");
+        assert_eq!(display("secondary-shift-s", mac), "⌘⇧S");
+        assert_eq!(display("secondary-b", linux), "ctrl-B");
+    }
+}

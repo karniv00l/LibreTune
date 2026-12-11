@@ -65,8 +65,7 @@ impl Section {
     /// come.
     pub fn arrives(self) -> Option<&'static str> {
         match self {
-            Section::Appearance | Section::Units => None,
-            Section::Keyboard => Some("later in M1"),
+            Section::Appearance | Section::Units | Section::Keyboard => None,
             Section::General | Section::Connection | Section::Definitions => Some("in M5"),
             Section::DataLogging => Some("in M6"),
             Section::AutoTune => Some("in M7"),
@@ -86,6 +85,7 @@ pub enum Setting {
     TextSize,
     Sidebar,
     StatusBar,
+    Shortcuts,
     UnitPreset,
     Temperature,
     Pressure,
@@ -295,7 +295,13 @@ pub const TOPICS: &[Topic] = &[
         None,
     ),
     topic(S::Assistant, "Local MCP server", "", "ai mcp agent", None),
-    topic(S::Keyboard, "Shortcuts", "", "hotkeys keys bindings", None),
+    topic(
+        S::Keyboard,
+        "Shortcuts",
+        "Click a shortcut's keys, then press new ones.",
+        "hotkeys keys bindings keyboard shortcuts rebind",
+        Some(Setting::Shortcuts),
+    ),
     topic(
         S::Definitions,
         "Imported INI files",

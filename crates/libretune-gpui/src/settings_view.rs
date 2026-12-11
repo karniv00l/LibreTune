@@ -6,6 +6,8 @@
 //! What sections and settings exist, and searching them, is
 //! [`crate::settings_model`]; this file draws them.
 
+use std::collections::HashMap;
+
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
@@ -14,8 +16,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::assets::icon;
+use crate::keys;
 use crate::layout::Side;
 use crate::look::{self, Density, Look, Lt, Mode, TextSize, Variant};
+use crate::notify::{self, Kind as Toast};
 use crate::settings_model::{self, Section, Setting, Topic};
 use crate::status_channels;
 use crate::theme::{text, Colors};
@@ -23,6 +27,7 @@ use crate::ui::{note, page_heading, segmented};
 use crate::units::{self, Units};
 use crate::workspace::Workspace;
 use libretune_core::display_units::{Fuel, Mixture, Preset, Pressure, Speed, Temperature};
+use libretune_core::hotkeys::{self, Group};
 
 /// Accent choices: (name, seed). `None` is the theme's own.
 pub const ACCENTS: [(&str, Option<&str>); 7] = [
@@ -41,6 +46,15 @@ pub struct SettingsView {
     search: Entity<InputState>,
     /// The filter over channels that can be added to the status bar.
     channel_search: Entity<InputState>,
+    /// The filter over keyboard shortcuts.
+    key_filter: Entity<InputState>,
+    /// The shortcut whose new keys are being pressed.
+    recording: Option<&'static str>,
+    /// Keys just pressed for a shortcut that other shortcuts already use:
+    /// (shortcut, keys, the ones that have them).
+    clash: Option<(&'static str, String, Vec<&'static str>)>,
+    /// Takes key presses while recording, before any shortcut sees them.
+    _keys: Subscription,
     /// For the window-layout settings (the sidebar's side).
     workspace: WeakEntity<Workspace>,
 }
@@ -74,6 +88,22 @@ impl SettingsView {
             }
         })
         .detach();
+        let key_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Find a shortcut"));
+        cx.subscribe(&key_filter, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        let me = cx.entity().downgrade();
+        let keys_sub = cx.intercept_keystrokes(move |event, _, cx| {
+            let taken = me
+                .update(cx, |view, cx| view.key_pressed(&event.keystroke, cx))
+                .unwrap_or(false);
+            if taken {
+                cx.stop_propagation();
+            }
+        });
         // The sidebar's side can also change from the View menu.
         if let Some(workspace) = workspace.upgrade() {
             cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
@@ -83,6 +113,10 @@ impl SettingsView {
             section,
             search,
             channel_search,
+            key_filter,
+            recording: None,
+            clash: None,
+            _keys: keys_sub,
             workspace,
         }
     }
@@ -280,6 +314,39 @@ impl SettingsView {
                     Some(self.status_channels_editor(lt, cx).into_any_element()),
                 )
             }
+            Setting::Shortcuts => {
+                let changed = !hotkeys::changes(&keys::custom(cx)).is_empty();
+                (
+                    h_flex()
+                        .gap(px(8.))
+                        .child(
+                            Button::new("keys-export")
+                                .outline()
+                                .small()
+                                .label("Export…")
+                                .tooltip("Save your changed shortcuts as JSON")
+                                .disabled(!changed)
+                                .on_click(|_, window, cx| {
+                                    export_shortcuts(window.window_handle(), cx)
+                                }),
+                        )
+                        .child(
+                            Button::new("keys-reset-all")
+                                .outline()
+                                .small()
+                                .label("Reset all")
+                                .disabled(!changed)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.recording = None;
+                                    this.clash = None;
+                                    keys::reset_all(cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                    Some(self.shortcuts_editor(lt, cx).into_any_element()),
+                )
+            }
             Setting::UnitPreset => (
                 segmented(
                     "unit-preset",
@@ -458,6 +525,254 @@ impl SettingsView {
 }
 
 impl SettingsView {
+    /// While recording, a key press becomes the shortcut's keys: Esc
+    /// cancels, Backspace leaves it without keys. Returns whether the press
+    /// was taken (so nothing else acts on it).
+    fn key_pressed(&mut self, stroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.recording else {
+            return false;
+        };
+        if stroke.is_modifier_key() {
+            return true;
+        }
+        let bare = !stroke.modifiers.modified();
+        self.recording = None;
+        cx.notify();
+        match stroke.key.as_str() {
+            "escape" if bare => {}
+            "backspace" | "delete" if bare => keys::set(id, Some(String::new()), cx),
+            _ => {
+                let pressed = keys::recorded(stroke, cx.platform_info().os);
+                let others = hotkeys::taken_by(id, &pressed, &keys::custom(cx));
+                if others.is_empty() {
+                    keys::set(id, Some(pressed), cx);
+                } else {
+                    self.clash = Some((id, pressed, others.iter().map(|s| s.id).collect()));
+                }
+            }
+        }
+        true
+    }
+
+    /// Every shortcut by group: its keys (click to record new ones), a mark
+    /// and a reset button when changed.
+    fn shortcuts_editor(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = lt.colors;
+        let os = cx.platform_info().os;
+        let custom = keys::custom(cx);
+        let query = self.key_filter.read(cx).value().to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        fn label_of(id: &str) -> &str {
+            hotkeys::find(id).map_or(id, |s| s.label)
+        }
+
+        let clash = self.clash.clone().map(|(id, pressed, others)| {
+            let names = others
+                .iter()
+                .map(|o| format!("“{}”", label_of(o)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            h_flex()
+                .flex_wrap()
+                .gap(px(10.))
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .bg(colors.warn_tint)
+                .child(div().flex_1().min_w(px(240.)).child(format!(
+                    "{} is already used by {names}. Use it for “{}” instead?",
+                    keys::display(&pressed, os),
+                    label_of(id)
+                )))
+                .child(
+                    Button::new("clash-take")
+                        .small()
+                        .label("Use it here")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            keys::take(id, pressed.clone(), cx);
+                            this.clash = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("clash-cancel")
+                        .ghost()
+                        .small()
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.clash = None;
+                            cx.notify();
+                        })),
+                )
+        });
+        // Clashes can only come from a settings file edited by hand.
+        let clashes = hotkeys::conflicts(&custom);
+        let clashes_note = (!clashes.is_empty()).then(|| {
+            div()
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(px(8.))
+                .bg(colors.warn_tint)
+                .child(
+                    clashes
+                        .iter()
+                        .map(|c| {
+                            let names: Vec<_> = c.ids.iter().map(|id| label_of(id)).collect();
+                            format!(
+                                "{} is used by both {}: only one of them works.",
+                                keys::display(&c.keys, os),
+                                names.join(" and ")
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
+        });
+
+        let groups = Group::ALL.into_iter().filter_map(|group| {
+            let rows: Vec<AnyElement> = keys::in_group(group)
+                .filter(|s| {
+                    let shown = hotkeys::keys(s, &custom)
+                        .iter()
+                        .map(|k| keys::display(k, os).to_lowercase())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let text = format!("{} {} {shown}", s.label.to_lowercase(), s.id);
+                    words.iter().all(|w| text.contains(w))
+                })
+                .map(|s| self.shortcut_row(s, &custom, os, lt, cx))
+                .collect();
+            (!rows.is_empty()).then(|| {
+                v_flex()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .pt(px(10.))
+                            .pb(px(4.))
+                            .text_size(lt.text(text::SMALL))
+                            .text_color(colors.muted)
+                            .child(group.label()),
+                    )
+                    .children(rows)
+            })
+        });
+        v_flex()
+            .w_full()
+            .gap(px(8.))
+            .children(clash)
+            .children(clashes_note)
+            .child(Input::new(&self.key_filter).small().cleanable(true))
+            .children(groups)
+    }
+
+    fn shortcut_row(
+        &self,
+        shortcut: &'static hotkeys::Shortcut,
+        custom: &HashMap<String, String>,
+        os: OperatingSystem,
+        lt: &Lt,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = lt.colors;
+        let id = shortcut.id;
+        let recording = self.recording == Some(id);
+        let changed = hotkeys::is_changed(shortcut, custom);
+        let keys_now = hotkeys::keys(shortcut, custom);
+        let shown = if recording {
+            "Press keys… (Esc cancels, ⌫ none)".to_string()
+        } else if keys_now.is_empty() {
+            "None".to_string()
+        } else {
+            keys_now
+                .iter()
+                .map(|k| keys::display(k, os))
+                .collect::<Vec<_>>()
+                .join("  or  ")
+        };
+        h_flex()
+            .h(px(34.))
+            .px(px(8.))
+            .gap(px(10.))
+            .rounded(px(6.))
+            .hover(|s| s.bg(colors.raised))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(8.))
+                    .child(div().truncate().child(shortcut.label))
+                    .when(changed, |r| {
+                        r.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(lt.text(text::SMALL))
+                                .text_color(colors.accent)
+                                .child("changed"),
+                        )
+                    })
+                    .children(shortcut.arrives.map(|m| {
+                        div()
+                            .flex_shrink_0()
+                            .text_size(lt.text(text::SMALL))
+                            .text_color(colors.faint)
+                            .child(format!("works {m}"))
+                    })),
+            )
+            .child(
+                div()
+                    .id(("keys", id_hash(id)))
+                    .flex_shrink_0()
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(if recording {
+                        colors.accent
+                    } else {
+                        colors.border
+                    })
+                    .bg(if recording {
+                        colors.accent_tint
+                    } else {
+                        colors.panel
+                    })
+                    .text_size(lt.text(text::CONTROL))
+                    .text_color(if keys_now.is_empty() && !recording {
+                        colors.faint
+                    } else {
+                        colors.text
+                    })
+                    .cursor_pointer()
+                    .child(shown)
+                    .tooltip(|window, cx| {
+                        Tooltip::new("Click, then press the new keys").build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.clash = None;
+                        this.recording = if this.recording == Some(id) {
+                            None
+                        } else {
+                            Some(id)
+                        };
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new(("key-reset", id_hash(id)))
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(IconName::Undo2))
+                    .tooltip("Back to the default")
+                    .disabled(!changed)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.recording = None;
+                        keys::set(id, None, cx);
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
     /// The chosen channels (move up, down, remove) beside the ones that can
     /// be added (search, add).
     fn status_channels_editor(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
@@ -974,6 +1289,34 @@ fn hex(color: Hsla) -> String {
     let c: Rgba = color.into();
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     format!("#{:02X}{:02X}{:02X}", byte(c.r), byte(c.g), byte(c.b))
+}
+
+/// A number for a shortcut id, for element ids.
+fn id_hash(id: &str) -> usize {
+    id.bytes()
+        .fold(5381usize, |h, b| h.wrapping_mul(33) ^ b as usize)
+}
+
+/// Save the changed shortcuts as JSON (`id → keys`), where the user picks.
+fn export_shortcuts(window: AnyWindowHandle, cx: &mut App) {
+    let changes = hotkeys::changes(&keys::custom(cx));
+    let json = serde_json::to_string_pretty(&changes).expect("a map of strings serializes");
+    let folder = dirs::document_dir().unwrap_or_else(std::env::temp_dir);
+    let picked = cx.prompt_for_new_path(&folder, Some("libretune-shortcuts.json"));
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(path))) = picked.await else {
+            return;
+        };
+        let (kind, message) = match std::fs::write(&path, json) {
+            Ok(()) => (
+                Toast::Success,
+                format!("Exported {} changed shortcuts", changes.len()),
+            ),
+            Err(e) => (Toast::Error, format!("Couldn't export the shortcuts: {e}")),
+        };
+        cx.update(|cx| notify::toast(window, kind, message, cx));
+    })
+    .detach();
 }
 
 #[cfg(test)]

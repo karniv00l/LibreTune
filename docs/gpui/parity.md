@@ -159,13 +159,13 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Ctrl/⌘+B Burn (only when connected and modified) — `hooks/useGlobalShortcuts.ts`
 - [ ] Ctrl/⌘+K and "/" focus the sidebar search — `components/tuner-ui/Sidebar.tsx` *(until M9: then ⌘K opens the command palette)*
 - [ ] Alt+letter opens a menu (title-bar menus) — `components/tuner-ui/MenuBar.tsx`
-- [ ] Settings → Keyboard Shortcuts tab: rebindable actions — `components/dialogs/HotkeyEditor.tsx`, `components/HotkeyManager.ts`
+- [ ] Settings → Keyboard Shortcuts tab: rebindable actions — `components/dialogs/HotkeyEditor.tsx`, `components/HotkeyManager.ts` *(GPUI: Settings › Keyboard; the catalogue is core `hotkeys`, every app shortcut plus the table ones; built, waiting for the hand test)*
   - [ ] Actions (22): table navigate ↑↓←→, Set Equal `=`, Increase `>`, Decrease `<`, Scale `*`, Interpolate `/`, Interpolate H `h`, Interpolate V `v`, Smooth `s`, Toggle Follow `f`, Copy Ctrl+C, Paste Ctrl+V; dialog Save Ctrl+S, Undo Ctrl+Z, Redo Ctrl+Y, Cancel Esc; navigation Next Tab Ctrl+Tab, Prev Tab Ctrl+Shift+Tab, Jump to Active `g`
-  - [ ] Category filter (All / Table Editing / Dialogs / Navigation)
-  - [ ] Click a binding to edit it, with real key capture *(React: plain text field)*; per-row reset; "modified" style
-  - [ ] Conflict banner; saving is blocked while there are conflicts
-  - [ ] Reset to Defaults (all); Export Scheme (JSON of changed bindings)
-  - [ ] Saved with `save_hotkey_bindings` on Apply/OK; custom bindings replace the defaults *(React: the default keys keep working too)*
+  - [ ] Category filter (All / Table Editing / Dialogs / Navigation) *(GPUI: grouped General / View / Tabs and panes / Table editing, with a search box instead of a filter)*
+  - [ ] Click a binding to edit it, with real key capture *(React: plain text field)*; per-row reset; "modified" style *(GPUI: built; keys are caught before any shortcut fires; Esc cancels, Backspace leaves it without keys)*
+  - [ ] Conflict banner; saving is blocked while there are conflicts *(GPUI: keys another shortcut has ask first, "Use it here" moves them; clashes only within a scope, so a table's "/" and the app's "/" don't clash; a hand-edited file's clashes show as a warning)*
+  - [ ] Reset to Defaults (all); Export Scheme (JSON of changed bindings) *(GPUI: built)*
+  - [ ] Saved with `save_hotkey_bindings` on Apply/OK; custom bindings replace the defaults *(React: the default keys keep working too)* *(GPUI: saved and applied at once, the menus show the new keys; stored platform-neutral, `secondary` = ⌘ or Ctrl)*
 - [ ] Ctrl+Tab / Ctrl+Shift+Tab next/previous tab (default bindings in the editor, never wired in React)
 
 ### Notifications and shared UI
