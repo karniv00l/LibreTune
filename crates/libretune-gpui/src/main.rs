@@ -3,6 +3,7 @@
 mod app_menus;
 mod assets;
 mod bridge;
+mod crash;
 mod keys;
 mod layout;
 mod leaving;
@@ -40,6 +41,9 @@ fn main() {
         .expect("start the backend's tokio runtime");
     let paths = Paths::for_this_app();
     let app_data = paths.app_data.clone();
+    // A crash is reported at the next start.
+    crash::install(app_data.clone());
+    let last_crash = crash::take(&app_data);
     let (host, events) = GpuiHost::new(paths);
     let backend = BackendHandle::new(Arc::new(Backend::new(host)), runtime.handle().clone());
 
@@ -96,6 +100,15 @@ fn main() {
                 if screenshot_run() {
                     pass_clicks_through(window);
                 }
+                if let Some(details) = last_crash {
+                    notify::error_dialog(
+                        window.window_handle(),
+                        "LibreTune closed unexpectedly",
+                        "The last time it ran, LibreTune stopped because of a bug.",
+                        Some(details),
+                        cx,
+                    );
+                }
                 let workspace = cx.new(|cx| Workspace::new(backend, events, layout, window, cx));
                 workspace::install_actions(workspace.downgrade(), cx);
                 workspace
@@ -107,6 +120,18 @@ fn main() {
             let activate = true;
             if activate {
                 cx.activate(true);
+            }
+            // Debug: LIBRETUNE_DEBUG_PANIC=1 crashes once the window is up,
+            // to see the report at the next start.
+            #[cfg(debug_assertions)]
+            if std::env::var_os("LIBRETUNE_DEBUG_PANIC").is_some() {
+                cx.spawn(async |cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(2))
+                        .await;
+                    panic!("a test crash (LIBRETUNE_DEBUG_PANIC)");
+                })
+                .detach();
             }
         });
     drop(runtime);

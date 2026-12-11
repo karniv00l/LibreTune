@@ -122,7 +122,7 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Overflow "▾" list of all tabs, each with a close button *(GPUI: built per pane, shown only when the tabs overflow; waiting for the hand test)*
 - [ ] Dirty dot (●) on tabs with unsaved edits *(React: exists but is never set)*
 - [ ] Last active tab restored on launch (tool tabs by id; content tabs tried as table → curve → dialog → port editor) — `App.tsx` *(React also writes `open_tabs` but never reads it)*
-- [ ] Each tab's content is wrapped in an error boundary: "Something went wrong", expandable details, Try Again — `components/common/ErrorBoundary.tsx`
+- [ ] Each tab's content is wrapped in an error boundary: "Something went wrong", expandable details, Try Again — `components/common/ErrorBoundary.tsx` *(changed: Rust has no render-time catch that GPUI survives, so a crash is reported at the next start instead: `crash.rs` keeps the panic, its place and backtrace, and the error dialog shows them with Copy for Bug Report. A tab whose data fails to load shows an error with Try again: built with the first view that loads data, M2)*
 
 ### Status bar — `components/tuner-ui/StatusBar.tsx`
 - [ ] Connection item, click opens ECU Connection. Colour: green connected, amber pulsing busy, amber signature warning, grey disconnected. Labels: ECU name, Connecting/Syncing (port)…, Waiting for <port>…, Auto-connecting (port)…, Connected — INI mismatch, Disconnected — `utils/connectionWorkflow.ts`

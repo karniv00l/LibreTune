@@ -43,7 +43,8 @@ takes input meant for the user's own LibreTune window.
 or screenshot it mid-way; `LIBRETUNE_DEBUG_OPEN=…,Sidebar` toggles the
 sidebar two seconds after start, and `…,Folders` opens or closes every
 sidebar folder, and `…,Tool:<id>` opens a Tools menu tool (ids in
-`libretune_core::tools_menu`). The appearance is saved in `appearance.json` in the
+`libretune_core::tools_menu`). `LIBRETUNE_DEBUG_PANIC=1` crashes two
+seconds after start, to see the crash report at the next start. The appearance is saved in `appearance.json` in the
 app data folder.
 
 Until M5 adds the project picker it starts the built-in demo ECU. It keeps
