@@ -63,6 +63,10 @@ pub struct Workspace {
     /// Folders open (the default) or closed, for the expand/collapse-all button.
     expand_all: bool,
     tabs: Tabs,
+    /// The tab strip's sideways scroll, and the (active tab, tab count) it
+    /// last scrolled into view for.
+    tab_scroll: ScrollHandle,
+    tab_scrolled_to: Option<(usize, usize)>,
     layout: Layout,
     /// The sidebar's edge is being dragged.
     resizing: bool,
@@ -120,6 +124,8 @@ impl Workspace {
             filter,
             expand_all: true,
             tabs: Tabs::default(),
+            tab_scroll: ScrollHandle::new(),
+            tab_scrolled_to: None,
             layout,
             resizing: false,
             #[cfg(not(target_os = "macos"))]
@@ -599,76 +605,130 @@ impl Workspace {
 
     // ---- tabs and content ------------------------------------------------
 
-    fn tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tab_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
         let colors = lt.colors;
         let active = self.tabs.active_index();
+        // Bring the active tab into view when it changes (opened, cycled to,
+        // or moved); the strip scrolls sideways when the tabs overflow.
+        let key = (active, self.tabs.all().len());
+        if self.tab_scrolled_to != Some(key) {
+            self.tab_scroll.scroll_to_item(active);
+            self.tab_scrolled_to = Some(key);
+        }
+        let count = self.tabs.all().len();
+        let tabs = self.tabs.all().iter().enumerate().map(|(i, tab)| {
+            let is_active = i == active;
+            let closable = tab.closable();
+            let dragged = DraggedTab {
+                index: i,
+                title: tab.title.clone().into(),
+                icon: content_icon(&tab.content),
+                lt: lt.clone(),
+            };
+            h_flex()
+                .id(("tab", i))
+                .relative()
+                .flex_shrink_0()
+                .h_full()
+                .gap(px(8.))
+                .px(px(12.))
+                .border_r_1()
+                .border_color(colors.border)
+                .text_size(lt.text(text::CONTROL))
+                .whitespace_nowrap()
+                .when(is_active, |t| {
+                    t.bg(colors.panel).text_color(colors.text).child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .h(px(2.))
+                            .bg(colors.accent),
+                    )
+                })
+                .when(!is_active, |t| {
+                    t.text_color(colors.muted)
+                        .hover(|s| s.text_color(colors.text))
+                })
+                .child(
+                    Icon::empty()
+                        .path(content_icon(&tab.content))
+                        .size(px(14.))
+                        .text_color(if is_active {
+                            colors.accent
+                        } else {
+                            colors.faint
+                        }),
+                )
+                .child(tab.title.clone())
+                .when(closable, |t| {
+                    t.child(
+                        div()
+                            .id(("close-tab", i))
+                            .flex()
+                            .rounded(px(4.))
+                            .text_color(colors.faint)
+                            .hover(|s| s.bg(colors.raised).text_color(colors.text))
+                            .child(Icon::empty().path(icon::CLOSE).size(px(13.)))
+                            .tooltip(|window, cx| Tooltip::new("Close (⌘W)").build(window, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.tabs.close(i);
+                                cx.notify();
+                            })),
+                    )
+                })
+                // Middle-click closes, as in browsers.
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, _, cx| {
+                        if this.tabs.close(i) {
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tabs.activate(i);
+                    cx.notify();
+                }))
+                .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(colors.accent_tint))
+                .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                    this.tabs.move_tab(dragged.index, i);
+                    cx.notify();
+                }))
+        });
         h_flex()
             .h(px(lt.metrics.tab))
             .flex_shrink_0()
             .bg(colors.chrome)
             .border_b_1()
             .border_color(colors.border)
-            .children(self.tabs.all().iter().enumerate().map(|(i, tab)| {
-                let is_active = i == active;
-                let closable = tab.closable();
+            .child(
                 h_flex()
-                    .id(("tab", i))
-                    .relative()
-                    .h_full()
-                    .gap(px(8.))
-                    .px(px(12.))
-                    .border_r_1()
-                    .border_color(colors.border)
-                    .text_size(lt.text(text::CONTROL))
-                    .when(is_active, |t| {
-                        t.bg(colors.panel).text_color(colors.text).child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom_0()
-                                .h(px(2.))
-                                .bg(colors.accent),
-                        )
-                    })
-                    .when(!is_active, |t| {
-                        t.text_color(colors.muted)
-                            .hover(|s| s.text_color(colors.text))
-                    })
+                    .id("tab-strip")
+                    .size_full()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.tab_scroll)
+                    .children(tabs)
+                    // The empty space after the last tab: dropping here moves a tab last.
                     .child(
-                        Icon::empty()
-                            .path(content_icon(&tab.content))
-                            .size(px(14.))
-                            .text_color(if is_active {
-                                colors.accent
-                            } else {
-                                colors.faint
-                            }),
-                    )
-                    .child(tab.title.clone())
-                    .when(closable, |t| {
-                        t.child(
-                            div()
-                                .id(("close-tab", i))
-                                .flex()
-                                .rounded(px(4.))
-                                .text_color(colors.faint)
-                                .hover(|s| s.bg(colors.raised).text_color(colors.text))
-                                .child(Icon::empty().path(icon::CLOSE).size(px(13.)))
-                                .tooltip(|window, cx| Tooltip::new("Close (⌘W)").build(window, cx))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.tabs.close(i);
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tabs.activate(i);
-                        cx.notify();
-                    }))
-            }))
+                        div()
+                            .id("tab-strip-end")
+                            .flex_1()
+                            .min_w(px(32.))
+                            .h_full()
+                            .drag_over::<DraggedTab>(move |style, _, _, _| {
+                                style.bg(colors.accent_tint)
+                            })
+                            .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                                this.tabs.move_tab(dragged.index, count);
+                                cx.notify();
+                            })),
+                    ),
+            )
     }
 
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -849,6 +909,41 @@ impl Workspace {
     #[allow(dead_code)]
     pub fn backend(&self) -> &BackendHandle {
         &self.backend
+    }
+}
+
+/// A tab being dragged to a new place; also draws itself under the pointer.
+#[derive(Clone)]
+struct DraggedTab {
+    index: usize,
+    title: SharedString,
+    icon: &'static str,
+    lt: Lt,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let colors = self.lt.colors;
+        h_flex()
+            .h(px(self.lt.metrics.tab))
+            .px(px(12.))
+            .gap(px(8.))
+            .rounded(px(6.))
+            .bg(colors.panel)
+            .border_1()
+            .border_color(colors.border_strong)
+            .shadow_md()
+            .font_family(text::UI_FONT)
+            .text_size(self.lt.text(text::CONTROL))
+            .text_color(colors.text)
+            .opacity(0.9)
+            .child(
+                Icon::empty()
+                    .path(self.icon)
+                    .size(px(14.))
+                    .text_color(colors.accent),
+            )
+            .child(self.title.clone())
     }
 }
 

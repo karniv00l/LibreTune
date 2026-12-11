@@ -111,6 +111,26 @@ impl Tabs {
         };
     }
 
+    /// Move tab `from` into slot `to` (as dragging it onto the tab at `to`
+    /// does; `to` past the end moves it last). The active tab stays active.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() {
+            return;
+        }
+        let to = to.min(self.tabs.len() - 1);
+        if from == to {
+            return;
+        }
+        let active = self.active().content.clone();
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = self
+            .tabs
+            .iter()
+            .position(|t| t.content == active)
+            .unwrap_or(0);
+    }
+
     /// Drop every INI tab (a new INI was loaded); keeps the others.
     pub fn close_ini_tabs(&mut self) {
         let active = self.active().content.clone();
@@ -197,6 +217,43 @@ mod tests {
         assert_eq!(tabs.active_index(), 1);
         tabs.activate(99);
         assert_eq!(tabs.active_index(), 1, "out of range is ignored");
+    }
+
+    #[test]
+    fn dragging_a_tab_takes_the_target_slot_and_keeps_the_active_tab() {
+        let mut tabs = Tabs::default();
+        for t in ["a", "b", "c"] {
+            tabs.open(ini(t), t.to_uppercase());
+        }
+        tabs.activate(1);
+        tabs.move_tab(1, 3);
+        assert_eq!(
+            titles(&tabs),
+            ["Dashboard", "B", "C", "A"],
+            "rightwards: after the target"
+        );
+        assert_eq!(tabs.active().title, "A");
+        tabs.move_tab(3, 0);
+        assert_eq!(
+            titles(&tabs),
+            ["A", "Dashboard", "B", "C"],
+            "leftwards: before the target"
+        );
+        assert_eq!(tabs.active_index(), 0);
+        tabs.move_tab(0, 99);
+        assert_eq!(
+            titles(&tabs),
+            ["Dashboard", "B", "C", "A"],
+            "past the end: last"
+        );
+        tabs.move_tab(9, 0);
+        tabs.move_tab(2, 2);
+        assert_eq!(
+            titles(&tabs),
+            ["Dashboard", "B", "C", "A"],
+            "out of range or in place: nothing"
+        );
+        assert_eq!(tabs.active().title, "A");
     }
 
     #[test]
