@@ -18,7 +18,8 @@ use libretune_backend::types::ConnectionStatus;
 use crate::app_menus::{CloseTab, NextTab, OpenSettings, PreviousTab, ToggleSidebar};
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
-use crate::look::Lt;
+use crate::layout::{clamp_sidebar, title_fit, Layout, SIDEBAR_DEFAULT};
+use crate::look::{AppData, Lt};
 use crate::menu_tree::{self, Kind, Node};
 use crate::readouts::{
     channel_label, channel_readout, format_auto, gauge_readout, Level, RateMeter, Readout,
@@ -30,9 +31,14 @@ use crate::ui::{bar_button, bar_separator, dot, note, page_heading};
 
 /// Realtime stream interval asked of the backend, in milliseconds.
 const STREAM_INTERVAL_MS: u64 = 50;
-const SIDEBAR_WIDTH: f32 = 240.0;
 const TITLE_BAR_HEIGHT: f32 = 52.0;
 const TREE_INDENT: f32 = 20.0;
+
+const SIDEBAR_TOOLTIP: &str = if cfg!(target_os = "macos") {
+    "Show or hide the sidebar (⌘\\ or ⌃⌘S)"
+} else {
+    "Show or hide the sidebar (Ctrl+\\)"
+};
 
 /// Where macOS draws the traffic lights in the 52 px title bar.
 pub fn traffic_lights() -> Point<Pixels> {
@@ -57,7 +63,9 @@ pub struct Workspace {
     /// Folders open (the default) or closed, for the expand/collapse-all button.
     expand_all: bool,
     tabs: Tabs,
-    sidebar: bool,
+    layout: Layout,
+    /// The sidebar's edge is being dragged.
+    resizing: bool,
     #[cfg(not(target_os = "macos"))]
     menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>,
 }
@@ -76,6 +84,7 @@ impl Workspace {
     pub fn new(
         backend: BackendHandle,
         events: UiEvents,
+        layout: Layout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -111,7 +120,8 @@ impl Workspace {
             filter,
             expand_all: true,
             tabs: Tabs::default(),
-            sidebar: true,
+            layout,
+            resizing: false,
             #[cfg(not(target_os = "macos"))]
             menu_bar: gpui_kit::component::menu::AppMenuBar::new(cx),
         }
@@ -244,30 +254,42 @@ impl Workspace {
         cx.notify();
     }
 
-    fn open_settings(&mut self, _: &OpenSettings, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.tabs.open(Content::Settings, "Settings");
         cx.notify();
     }
 
-    fn close_tab(&mut self, _: &CloseTab, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn close_tab(&mut self, cx: &mut Context<Self>) {
         if self.tabs.close_active() {
             cx.notify();
         }
     }
 
-    fn next_tab(&mut self, _: &NextTab, _: &mut Window, cx: &mut Context<Self>) {
-        self.tabs.cycle(true);
+    pub fn cycle_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.tabs.cycle(forward);
         cx.notify();
     }
 
-    fn previous_tab(&mut self, _: &PreviousTab, _: &mut Window, cx: &mut Context<Self>) {
-        self.tabs.cycle(false);
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.layout.sidebar_visible = !self.layout.sidebar_visible;
+        self.save_layout(cx);
         cx.notify();
     }
 
-    fn toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
-        self.sidebar = !self.sidebar;
-        cx.notify();
+    fn set_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let width = clamp_sidebar(width);
+        if width != self.layout.sidebar_width {
+            self.layout.sidebar_width = width;
+            cx.notify();
+        }
+    }
+
+    fn save_layout(&self, cx: &App) {
+        if let Some(AppData(dir)) = cx.try_global::<AppData>() {
+            if let Err(e) = self.layout.save(dir) {
+                eprintln!("could not save the window layout: {e}");
+            }
+        }
     }
 
     fn readouts(&self) -> Vec<Readout> {
@@ -286,9 +308,13 @@ impl Workspace {
 
     // ---- title bar -------------------------------------------------------
 
-    fn title_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn title_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
         let colors = lt.colors;
+        let fit = title_fit(
+            f32::from(window.viewport_size().width),
+            lt.look.text_size.scale(),
+        );
         let demo = self.status.as_ref().is_some_and(|s| s.demo_mode);
         let live = self.rate.per_second(Instant::now()) > 0;
         let name = if demo { "Demo ECU" } else { "No project" };
@@ -297,6 +323,7 @@ impl Workspace {
             .as_ref()
             .and_then(|s| s.signature.clone().or_else(|| s.ini_name.clone()))
             .unwrap_or_else(|| "Starting…".into());
+        let label = |on: bool, text: &'static str| on.then_some(text);
         let bar = TitleBar::new()
             .h(px(TITLE_BAR_HEIGHT))
             .bg(colors.chrome)
@@ -306,6 +333,7 @@ impl Workspace {
         bar.child(
             h_flex()
                 .flex_1()
+                .min_w_0()
                 .h_full()
                 .gap(px(4.))
                 .pr(px(10.))
@@ -314,17 +342,15 @@ impl Workspace {
                         "toggle-sidebar",
                         icon::SIDEBAR,
                         None,
-                        "Toggle sidebar (⌘\\)",
+                        SIDEBAR_TOOLTIP,
                         true,
                         &lt,
                     )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_sidebar(&ToggleSidebar, window, cx)
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
                 )
                 .child(
                     v_flex()
-                        .w(px(140.))
+                        .w(px(if fit.signature { 140. } else { 90. }))
                         .flex_shrink_0()
                         .px(px(6.))
                         .line_height(relative(1.2))
@@ -332,48 +358,53 @@ impl Workspace {
                             div()
                                 .text_size(lt.text(text::ROW))
                                 .font_weight(FontWeight::SEMIBOLD)
+                                .truncate()
                                 .child(name),
                         )
-                        .child(
-                            div()
-                                .text_size(lt.text(text::TINY))
-                                .text_color(colors.muted)
-                                .truncate()
-                                .child(signature),
-                        ),
+                        .when(fit.signature, |col| {
+                            col.child(
+                                div()
+                                    .text_size(lt.text(text::TINY))
+                                    .text_color(colors.muted)
+                                    .truncate()
+                                    .child(signature),
+                            )
+                        }),
                 )
                 .child(bar_button(
                     "save",
                     icon::SAVE,
-                    Some("Save"),
+                    label(fit.file_labels, "Save"),
                     "Save tune (M5)",
                     false,
                     &lt,
                 ))
-                .child(burn_button(&lt))
-                .child(bar_separator(&lt))
-                .child(bar_button(
-                    "undo",
-                    icon::UNDO,
-                    None,
-                    "Undo (M2)",
-                    false,
-                    &lt,
-                ))
-                .child(bar_button(
-                    "redo",
-                    icon::REDO,
-                    None,
-                    "Redo (M2)",
-                    false,
-                    &lt,
-                ))
+                .child(burn_button(fit.file_labels, &lt))
+                .when(fit.history, |row| {
+                    row.child(bar_separator(&lt))
+                        .child(bar_button(
+                            "undo",
+                            icon::UNDO,
+                            None,
+                            "Undo (M2)",
+                            false,
+                            &lt,
+                        ))
+                        .child(bar_button(
+                            "redo",
+                            icon::REDO,
+                            None,
+                            "Redo (M2)",
+                            false,
+                            &lt,
+                        ))
+                })
                 .child(bar_separator(&lt))
                 .child(
                     bar_button(
                         "dashboard",
                         icon::DASHBOARD,
-                        Some("Dashboard"),
+                        label(fit.view_labels, "Dashboard"),
                         "Show the dashboard",
                         true,
                         &lt,
@@ -386,7 +417,7 @@ impl Workspace {
                 .child(bar_button(
                     "autotune",
                     icon::AUTOTUNE,
-                    Some("AutoTune"),
+                    label(fit.view_labels, "AutoTune"),
                     "AutoTune (M7)",
                     false,
                     &lt,
@@ -394,14 +425,14 @@ impl Workspace {
                 .child(bar_button(
                     "log",
                     icon::LOG,
-                    Some("Log"),
+                    label(fit.view_labels, "Log"),
                     "Data logging (M6)",
                     false,
                     &lt,
                 ))
-                .child(div().flex_1())
-                .child(connection_pill(demo, live, &lt))
-                .child(search_button(&lt)),
+                .child(div().flex_1().min_w_0())
+                .child(connection_pill(demo, live, fit.pill_text, &lt))
+                .child(search_button(fit.search_prompt, &lt)),
         )
     }
 
@@ -419,8 +450,10 @@ impl Workspace {
         let row_size = lt.text(text::ROW);
         let row_height = lt.metrics.tree;
         let expand_all = self.expand_all;
+        let resize_handle = self.resize_handle(&lt, cx);
         v_flex()
-            .w(px(SIDEBAR_WIDTH))
+            .relative()
+            .w(px(self.layout.sidebar_width))
             .h_full()
             .flex_shrink_0()
             .bg(colors.panel)
@@ -523,6 +556,45 @@ impl Workspace {
                         })
                 },
             )))
+            .child(resize_handle)
+    }
+
+    /// The sidebar's right edge: drag to resize, double-click for the
+    /// default width.
+    fn resize_handle(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let grip = lt.colors.accent.opacity(0.5);
+        div()
+            .id("sidebar-resize")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(5.))
+            .cursor(CursorStyle::ResizeLeftRight)
+            .hover(move |s| s.bg(grip))
+            .when(self.resizing, move |d| d.bg(grip))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.resizing = true;
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if event.click_count() >= 2 {
+                    this.set_sidebar_width(SIDEBAR_DEFAULT, cx);
+                    this.save_layout(cx);
+                }
+            }))
+    }
+
+    fn finish_resize(&mut self, cx: &mut Context<Self>) {
+        if self.resizing {
+            self.resizing = false;
+            self.save_layout(cx);
+            cx.notify();
+        }
     }
 
     // ---- tabs and content ------------------------------------------------
@@ -723,8 +795,8 @@ impl Render for Workspace {
         // Keep the rate display honest when updates stop arriving.
         cx.on_next_frame(window, |_, _, cx| cx.notify());
         let lt = Lt::get(cx).clone();
-        let title_bar = self.title_bar(cx);
-        let sidebar = self.sidebar.then(|| self.sidebar(cx));
+        let title_bar = self.title_bar(window, cx);
+        let sidebar = self.layout.sidebar_visible.then(|| self.sidebar(cx));
         let tab_bar = self.tab_bar(cx);
         let content = self.content(cx);
         let status_bar = self.status_bar(cx);
@@ -732,11 +804,24 @@ impl Render for Workspace {
             .size_full()
             .track_focus(&self.focus)
             .key_context("Workspace")
-            .on_action(cx.listener(Self::open_settings))
-            .on_action(cx.listener(Self::close_tab))
-            .on_action(cx.listener(Self::next_tab))
-            .on_action(cx.listener(Self::previous_tab))
-            .on_action(cx.listener(Self::toggle_sidebar))
+            // Dragging the sidebar's edge: the pointer may be anywhere.
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if !this.resizing {
+                    return;
+                }
+                if event.pressed_button == Some(MouseButton::Left) {
+                    this.set_sidebar_width(f32::from(event.position.x), cx);
+                } else {
+                    this.finish_resize(cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.finish_resize(cx)),
+            )
+            .when(self.resizing, |root| {
+                root.cursor(CursorStyle::ResizeLeftRight)
+            })
             .font_family(text::UI_FONT)
             .text_size(lt.body())
             .line_height(relative(1.4))
@@ -767,6 +852,26 @@ impl Workspace {
     }
 }
 
+/// The window's commands, handled at the app level so they work wherever the
+/// focus is (or when nothing has it).
+pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
+    fn on<A: Action>(
+        workspace: &WeakEntity<Workspace>,
+        cx: &mut App,
+        run: impl Fn(&mut Workspace, &mut Context<Workspace>) + 'static,
+    ) {
+        let workspace = workspace.clone();
+        cx.on_action(move |_: &A, cx| {
+            let _ = workspace.update(cx, |w, cx| run(w, cx));
+        });
+    }
+    on::<OpenSettings>(&workspace, cx, |w, cx| w.open_settings(cx));
+    on::<CloseTab>(&workspace, cx, |w, cx| w.close_tab(cx));
+    on::<NextTab>(&workspace, cx, |w, cx| w.cycle_tab(true, cx));
+    on::<PreviousTab>(&workspace, cx, |w, cx| w.cycle_tab(false, cx));
+    on::<ToggleSidebar>(&workspace, cx, |w, cx| w.toggle_sidebar(cx));
+}
+
 fn tree_item(node: &Node, expanded: bool) -> TreeItem {
     TreeItem::new(node.id.clone(), node.label.clone())
         .disabled(!node.enabled)
@@ -774,13 +879,13 @@ fn tree_item(node: &Node, expanded: bool) -> TreeItem {
         .children(node.children.iter().map(|n| tree_item(n, expanded)))
 }
 
-fn burn_button(lt: &Lt) -> impl IntoElement {
+fn burn_button(with_label: bool, lt: &Lt) -> impl IntoElement {
     let colors = lt.colors;
     h_flex()
         .id("burn")
         .flex_shrink_0()
         .h(px(28.))
-        .px(px(10.))
+        .px(px(if with_label { 10. } else { 7. }))
         .gap(px(6.))
         .rounded(px(6.))
         .bg(colors.accent)
@@ -789,11 +894,11 @@ fn burn_button(lt: &Lt) -> impl IntoElement {
         .text_size(lt.text(text::CONTROL))
         .opacity(0.45)
         .child(Icon::empty().path(icon::BURN).size(px(15.)))
-        .child("Burn")
+        .when(with_label, |b| b.child("Burn"))
         .tooltip(|window, cx| Tooltip::new("Burn to ECU (M5)").build(window, cx))
 }
 
-fn connection_pill(demo: bool, live: bool, lt: &Lt) -> impl IntoElement {
+fn connection_pill(demo: bool, live: bool, with_text: bool, lt: &Lt) -> impl IntoElement {
     let colors = lt.colors;
     let (color, label) = match (live, demo) {
         (true, true) => (colors.ok, "Demo ECU · simulated"),
@@ -801,6 +906,7 @@ fn connection_pill(demo: bool, live: bool, lt: &Lt) -> impl IntoElement {
         (false, _) => (colors.faint, "Offline"),
     };
     h_flex()
+        .id("connection")
         .flex_shrink_0()
         .gap(px(8.))
         .h(px(26.))
@@ -812,11 +918,14 @@ fn connection_pill(demo: bool, live: bool, lt: &Lt) -> impl IntoElement {
         .text_size(lt.text(text::SMALL))
         .whitespace_nowrap()
         .child(dot(color))
-        .child(label)
+        .when(with_text, |pill| pill.child(label))
+        .when(!with_text, |pill| {
+            pill.tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        })
 }
 
 /// The command search (arrives later in M1); shown as the design draws it.
-fn search_button(lt: &Lt) -> impl IntoElement {
+fn search_button(with_prompt: bool, lt: &Lt) -> impl IntoElement {
     let colors = lt.colors;
     h_flex()
         .id("command-search")
@@ -831,7 +940,7 @@ fn search_button(lt: &Lt) -> impl IntoElement {
         .text_color(colors.faint)
         .text_size(lt.text(text::SMALL))
         .child(Icon::empty().path(icon::SEARCH).size(px(14.)))
-        .child("Search or run a command")
+        .when(with_prompt, |b| b.child("Search or run a command"))
         .child(
             div()
                 .font_family(text::NUM_FONT)

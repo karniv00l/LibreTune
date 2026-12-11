@@ -56,7 +56,7 @@ macro_rules! primary {
 }
 
 pub fn key_bindings() -> Vec<KeyBinding> {
-    vec![
+    let mut bindings = vec![
         primary!("q", Quit),
         primary!(",", OpenSettings),
         primary!("n", NewProject),
@@ -74,7 +74,12 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         primary!("shift-=", TextLarger),
         primary!("-", TextSmaller),
         primary!("0", TextReset),
-    ]
+    ];
+    // macOS's own show/hide-sidebar shortcut (Finder, Mail, Notes).
+    if cfg!(target_os = "macos") {
+        bindings.push(KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None));
+    }
+    bindings
 }
 
 pub fn menus() -> Vec<Menu> {
@@ -111,7 +116,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
         ]),
         Menu::new("View").items([
-            MenuItem::action("Toggle Sidebar", ToggleSidebar),
+            MenuItem::action("Show/Hide Sidebar", ToggleSidebar),
             MenuItem::separator(),
             MenuItem::action("Next Tab", NextTab),
             MenuItem::action("Previous Tab", PreviousTab),

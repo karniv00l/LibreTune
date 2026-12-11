@@ -3,6 +3,7 @@
 mod app_menus;
 mod assets;
 mod bridge;
+mod layout;
 mod look;
 mod menu_tree;
 mod readouts;
@@ -39,6 +40,7 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             assets::load_fonts(cx);
+            let layout = layout::Layout::load(&app_data);
             let mut look = Look::load(&app_data);
             // LIBRETUNE_APPEARANCE=night|day overrides the saved mode for this run.
             match std::env::var("LIBRETUNE_APPEARANCE").as_deref() {
@@ -64,7 +66,7 @@ fn main() {
             .detach();
 
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(800.)), cx)),
+                window_bounds: Some(WindowBounds::centered(None, window_size(), cx)),
                 window_min_size: Some(size(px(720.), px(480.))),
                 // The design's title bar is 52 px; centre the traffic lights in it.
                 titlebar: Some(TitlebarOptions {
@@ -74,12 +76,27 @@ fn main() {
                 ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| Workspace::new(backend, events, window, cx))
+                let workspace = cx.new(|cx| Workspace::new(backend, events, layout, window, cx));
+                workspace::install_actions(workspace.downgrade(), cx);
+                workspace
             })
             .detach();
             cx.activate(true);
         });
     drop(runtime);
+}
+
+/// The first window's size. Debug builds take `LIBRETUNE_DEBUG_SIZE=900x700`,
+/// for checking narrow layouts.
+fn window_size() -> Size<Pixels> {
+    #[cfg(debug_assertions)]
+    if let Some((w, h)) = std::env::var("LIBRETUNE_DEBUG_SIZE").ok().and_then(|v| {
+        v.split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
+    }) {
+        return size(px(w), px(h));
+    }
+    size(px(1280.), px(800.))
 }
 
 /// App-wide actions: the ones that don't need the window.

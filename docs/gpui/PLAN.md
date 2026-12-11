@@ -29,7 +29,8 @@ LIBRETUNE_DEBUG_OPEN="Settings,Trigger" cargo run -p libretune-gpui
 ```
 
 `LIBRETUNE_DEBUG_OPEN` (debug builds only) opens tabs at start by sidebar
-label, for screenshots. The appearance is saved in `appearance.json` in the
+label, and `LIBRETUNE_DEBUG_SIZE=900x700` sets the first window's size, for
+screenshots. The appearance is saved in `appearance.json` in the
 app data folder.
 
 Until M5 adds the project picker it starts the built-in demo ECU. It keeps
@@ -63,6 +64,12 @@ data folder, `LibreTuneProjects-gpui` in Documents), never the Tauri app's.
   240 px sidebar with a filter and expand/collapse all (folders open by
   default). `docs/gpui/lt.css` is the canvas copy again: M0's "one step
   larger" edit is undone, and the Text size setting replaces it.
+  Then: the title bar fits narrow windows (text goes step by step: search
+  prompt, view labels, pill text, Save/Burn labels, signature and undo/redo;
+  steps measured, and wider with larger text), the sidebar resizes by
+  dragging its edge (180–420 px, double-click resets to 240), width and
+  visibility are kept in `layout.json`, and the window's commands are
+  app-level so ⌘\ / ⌃⌘S, ⌘W, ⌘, and Ctrl+Tab work wherever focus is.
 
 ## Look
 
