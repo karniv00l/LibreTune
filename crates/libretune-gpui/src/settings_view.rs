@@ -359,7 +359,17 @@ impl Render for SettingsView {
                     .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
-                    .child(div().px(px(32.)).py(px(22.)).max_w(px(820.)).child(page)),
+                    // The page column, centred in the space beside the list.
+                    .child(
+                        div().w_full().flex().justify_center().child(
+                            div()
+                                .w_full()
+                                .max_w(px(820.))
+                                .px(px(32.))
+                                .py(px(22.))
+                                .child(page),
+                        ),
+                    ),
             )
     }
 }
