@@ -56,6 +56,7 @@ set `LIBRETUNE_DEBUG_TABLE_EDIT=` empty to run the hooks without typing). `LIBRE
 seconds after start, to see the crash report at the next start. The appearance is saved in `appearance.json` in the
 app data folder.
 `LIBRETUNE_DEBUG_TABLE_MODE=3d[:yaw,pitch]` opens tables as surfaces.
+`LIBRETUNE_DEBUG_OPEN=…,Tab:<duplicate|pin|unpin|left|right|pane|close|others>@<index>` runs a tab menu command on the focused pane's tab.
 
 Until M5 adds the project picker it starts the built-in demo ECU. It keeps
 its settings and projects in folders of its own (`LibreTune-gpui` in the app

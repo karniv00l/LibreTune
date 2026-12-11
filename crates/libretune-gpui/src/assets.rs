@@ -7,6 +7,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 
 /// Icons LibreTune adds to gpui-kit's set, by asset path.
 const EXTRA: &[(&str, &[u8])] = &[
+    ("icons/pin.svg", include_bytes!("../assets/icons/pin.svg")),
     (
         "icons/chevron-down.svg",
         include_bytes!("../assets/icons/chevron-down.svg"),
@@ -113,6 +114,7 @@ pub mod icon {
     pub const SIDEBAR: &str = "icons/panel-left.svg";
     pub const CLOSE: &str = "icons/close.svg";
     // LibreTune's own (`EXTRA`).
+    pub const PIN: &str = "icons/pin.svg";
     pub const TOOL: &str = "icons/wrench.svg";
 }
 

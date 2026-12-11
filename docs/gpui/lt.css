@@ -160,6 +160,8 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .tab{display:inline-flex;align-items:center;gap:8px;height:var(--h-tab);padding:0 12px;font-size:12.5px;color:var(--muted);border-right:1px solid var(--border);white-space:nowrap;box-sizing:border-box}
 .tab.on{background:var(--panel);color:var(--text);box-shadow:inset 0 -2px 0 var(--accent)}
 .tab.dirty::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted)}
+/* A pinned tab: a 13px pin (--faint, --text on hover) where the × would be; pinned tabs come first. A copy's title ends " (2)". Right-click: the kit's popup menu (Duplicate, Pin, Move Left/Right, Move to New Pane, Close, Close Other Tabs) */
+.tab .pin{width:13px;height:13px;color:var(--faint)}
 .ti{display:flex;align-items:center;gap:8px;height:var(--h-tree);padding:0 8px;border-radius:var(--r-md);font-size:13px;white-space:nowrap;color:var(--text)}
 .ti > svg{color:var(--faint);flex-shrink:0}
 .ti.on{background:var(--accent-tint);font-weight:600} .ti.on > svg{color:var(--accent)}

@@ -267,14 +267,72 @@ impl Panes {
     }
 
     /// ⌘W: close the focused pane's active tab, or the pane itself when it
-    /// is empty. Never closes the last pane or the dashboard.
+    /// is empty. Never closes the last pane, the dashboard or a pinned tab.
     pub fn close_active(&mut self) -> bool {
         let pane = self.focused;
-        if self.focused_tabs().is_empty() {
+        let tabs = self.focused_tabs();
+        if tabs.is_empty() {
             return self.close_if_empty(pane);
         }
-        let index = self.focused_tabs().active_index();
+        if tabs.active().is_some_and(|t| t.pinned) {
+            return false;
+        }
+        let index = tabs.active_index();
         self.close(pane, index)
+    }
+
+    /// Close Other Tabs: every tab of `pane` but `keep` that can close and
+    /// isn't pinned.
+    pub fn close_others(&mut self, pane: PaneId, keep: usize) -> bool {
+        let closed = self
+            .panes
+            .get_mut(&pane)
+            .is_some_and(|tabs| tabs.close_others(keep));
+        if closed {
+            self.focused = pane;
+        }
+        closed
+    }
+
+    pub fn set_pinned(&mut self, pane: PaneId, index: usize, pinned: bool) {
+        if let Some(tabs) = self.panes.get_mut(&pane) {
+            tabs.set_pinned(index, pinned);
+        }
+    }
+
+    /// Move a tab one place left or right in its strip.
+    pub fn shift(&mut self, pane: PaneId, index: usize, forward: bool) -> bool {
+        self.panes
+            .get_mut(&pane)
+            .is_some_and(|tabs| tabs.shift(index, forward))
+    }
+
+    /// Open a second copy of a tab right after it (tables only: see
+    /// [`Tab::duplicable`]); the copy is active and its pane focused.
+    pub fn duplicate(&mut self, pane: PaneId, index: usize) -> bool {
+        let Some(tab) = self
+            .panes
+            .get(&pane)
+            .and_then(|tabs| tabs.all().get(index))
+            .filter(|t| t.duplicable())
+        else {
+            return false;
+        };
+        let copy = self
+            .panes
+            .values()
+            .flat_map(|tabs| tabs.all())
+            .filter(|t| t.content == tab.content)
+            .map(|t| t.copy)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        self.panes
+            .get_mut(&pane)
+            .expect("checked")
+            .duplicate(index, copy);
+        self.focused = pane;
+        true
     }
 
     pub fn cycle(&mut self, forward: bool) {
@@ -290,9 +348,11 @@ impl Panes {
         }
         if from.0 == to_pane {
             let tabs = self.panes.get_mut(&to_pane).expect("checked");
-            if from.1 < tabs.len() {
+            if let Some(moved) = tabs.all().get(from.1).map(|t| (t.content.clone(), t.copy)) {
                 tabs.move_tab(from.1, to);
-                tabs.activate(to.min(tabs.len() - 1));
+                if let Some(i) = tabs.index_of((&moved.0, moved.1)) {
+                    tabs.activate(i);
+                }
                 self.focused = to_pane;
             }
             return;
@@ -364,7 +424,10 @@ impl Panes {
     /// Back to one pane: every tab, in pane order, with the focused pane's
     /// active tab still active.
     pub fn merge_all(&mut self) {
-        let active = self.active_content().cloned();
+        let active = self
+            .focused_tabs()
+            .active()
+            .map(|t| (t.content.clone(), t.copy));
         let mut merged = Tabs::empty();
         for pane in self.order() {
             let tabs = self.panes.get_mut(&pane).expect("in the tree");
@@ -372,7 +435,8 @@ impl Panes {
                 merged.insert(usize::MAX, tab);
             }
         }
-        if let Some(i) = active.and_then(|a| merged.position(&a)) {
+        merged.repair();
+        if let Some(i) = active.and_then(|(c, n)| merged.index_of((&c, n))) {
             merged.activate(i);
         }
         let id = self.next_id;
@@ -814,5 +878,53 @@ mod tests {
             _ => None,
         });
         assert_eq!(shape(&panes), ["*Dashboard,VE Table"]);
+    }
+
+    #[test]
+    fn duplicates_are_numbered_across_panes_and_only_for_tables() {
+        let mut panes = with_tabs(&["VE"]);
+        assert!(panes.duplicate(0, 1));
+        assert!(panes.split((0, 2), 0, Edge::Right));
+        let right = panes.focused();
+        assert!(panes.duplicate(right, 0));
+        let copies: Vec<u32> = panes
+            .order()
+            .into_iter()
+            .flat_map(|p| panes.tabs(p).unwrap().all().to_vec())
+            .filter(|t| t.title == "VE")
+            .map(|t| t.copy)
+            .collect();
+        assert_eq!(copies, [0, 1, 2]);
+        assert!(!panes.duplicate(0, 0), "the dashboard has one view");
+        // Opening from the sidebar goes to the first copy.
+        panes.open(ini("VE"), "VE");
+        assert_eq!(panes.focused_tabs().active().unwrap().copy, 0);
+    }
+
+    #[test]
+    fn command_w_leaves_a_pinned_tab_and_close_others_focuses_its_pane() {
+        let mut panes = with_tabs(&["A", "B"]);
+        panes.set_pinned(0, 2, true);
+        panes.activate(0, 0);
+        assert_eq!(panes.focused_tabs().active().unwrap().title, "B");
+        assert!(!panes.close_active(), "pinned");
+        assert!(panes.close(0, 0), "its menu still closes it");
+        assert_eq!(shape(&panes), ["*Dashboard,A"]);
+
+        let mut panes = with_tabs(&["A", "B", "C"]);
+        assert!(panes.split((0, 3), 0, Edge::Right));
+        assert!(panes.close_others(0, 1));
+        assert_eq!(shape(&panes), ["*Dashboard,A", "C"]);
+    }
+
+    #[test]
+    fn dragging_within_a_strip_keeps_the_dragged_tab_active_even_when_clamped() {
+        let mut panes = with_tabs(&["A", "B"]);
+        panes.set_pinned(0, 1, true);
+        // A (pinned), Dashboard, B: dropping B on A stops after A.
+        panes.move_tab((0, 2), 0, 0);
+        let tabs = panes.focused_tabs();
+        assert_eq!(tabs.active().unwrap().title, "B");
+        assert_eq!(tabs.active_index(), 1);
     }
 }

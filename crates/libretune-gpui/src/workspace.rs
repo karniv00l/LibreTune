@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
@@ -44,7 +45,7 @@ use crate::readouts::{
 use crate::settings_model::Section;
 use crate::settings_view::SettingsView;
 use crate::table_view::{TableEvent, TableView};
-use crate::tabs::Content;
+use crate::tabs::{Content, Tabs};
 use crate::theme::text;
 use crate::ui::motion::{self, appear, fade_in, sliding, Axis as MotionAxis};
 use crate::ui::{bar_button, bar_separator, dot, note, page_heading};
@@ -91,9 +92,10 @@ pub struct Workspace {
     search_index: HashMap<String, Vec<String>>,
     /// The open table tabs' views, by table name: kept while a tab shows
     /// the table (in any pane), so its selection and scroll survive.
-    tables: HashMap<String, Entity<TableView>>,
+    /// One view per table tab, by table and copy ([`Tab::copy`]).
+    tables: HashMap<(String, u32), Entity<TableView>>,
     /// Each table view's events: its undo/redo changed (the title bar).
-    table_events: HashMap<String, Subscription>,
+    table_events: HashMap<(String, u32), Subscription>,
     /// For each open dialog tab, the table it is built around, once the
     /// backend has said (`None`: none). Until M3 draws dialogs, such a
     /// dialog shows its table.
@@ -680,6 +682,26 @@ impl Workspace {
                     name,
                 );
                 self.panes_changed(cx);
+            } else if let Some(op) = label.strip_prefix("Tab:") {
+                // A tab menu's command on the focused pane's tab:
+                // "Tab:duplicate@2", pin, unpin, left, right, pane, close,
+                // others.
+                let (name, index) = op.split_once('@').unwrap_or((op, "0"));
+                let command = match name {
+                    "duplicate" => Some(TabCommand::Duplicate),
+                    "pin" => Some(TabCommand::Pin(true)),
+                    "unpin" => Some(TabCommand::Pin(false)),
+                    "left" => Some(TabCommand::Shift(false)),
+                    "right" => Some(TabCommand::Shift(true)),
+                    "pane" => Some(TabCommand::NewPane),
+                    "close" => Some(TabCommand::Close),
+                    "others" => Some(TabCommand::CloseOthers),
+                    _ => None,
+                };
+                if let (Some(command), Ok(index)) = (command, index.parse()) {
+                    let pane = self.panes.focused();
+                    self.tab_command(pane, index, command, cx);
+                }
             } else if let Some(id) = label.strip_prefix("Tool:") {
                 let tool = libretune_core::tools_menu::all()
                     .into_iter()
@@ -923,7 +945,7 @@ impl Workspace {
                     kind: Kind::Table,
                     target,
                 } => {
-                    tables.insert(target.clone());
+                    tables.insert((target.clone(), tab.copy));
                 }
                 Content::Ini {
                     kind: Kind::Dialog,
@@ -939,24 +961,35 @@ impl Workspace {
         for dialog in dialogs {
             match self.dialog_tables.get(&dialog) {
                 Some(Some(table)) => {
-                    tables.insert(table.clone());
+                    tables.insert((table.clone(), 0));
                 }
                 Some(None) => {}
                 None => self.ask_dialog_table(dialog, cx),
             }
         }
-        self.tables.retain(|target, _| tables.contains(target));
-        self.table_events
-            .retain(|target, _| tables.contains(target));
-        for target in tables {
-            if !self.tables.contains_key(&target) {
+        self.tables.retain(|key, _| tables.contains(key));
+        self.table_events.retain(|key, _| tables.contains(key));
+        for key in tables {
+            if !self.tables.contains_key(&key) {
                 let backend = self.backend.clone();
-                let view = cx.new(|cx| TableView::new(backend, target.clone(), cx));
-                let events = cx.subscribe(&view, |_, _, event: &TableEvent, cx| match event {
-                    TableEvent::History => cx.notify(),
-                });
-                self.table_events.insert(target.clone(), events);
-                self.tables.insert(target, view);
+                let view = cx.new(|cx| TableView::new(backend, key.0.clone(), cx));
+                let from = key.clone();
+                let events =
+                    cx.subscribe(&view, move |this, _, event: &TableEvent, cx| match event {
+                        TableEvent::History => cx.notify(),
+                        TableEvent::Written => this.table_written(&from, cx),
+                    });
+                self.table_events.insert(key.clone(), events);
+                self.tables.insert(key, view);
+            }
+        }
+    }
+
+    /// A copy of a table wrote new values: the other copies read them.
+    fn table_written(&mut self, from: &(String, u32), cx: &mut Context<Self>) {
+        for (key, view) in &self.tables {
+            if key.0 == from.0 && key != from {
+                view.update(cx, |view, cx| view.load(cx));
             }
         }
     }
@@ -982,7 +1015,7 @@ impl Workspace {
             Content::Ini {
                 kind: Kind::Table,
                 target,
-            } => self.tables.get(target).cloned(),
+            } => self.tables.get(&(target.clone(), tab.copy)).cloned(),
             Content::Ini {
                 kind: Kind::Dialog,
                 target,
@@ -994,7 +1027,7 @@ impl Workspace {
     /// The table view a dialog tab shows until M3, if it has one.
     fn dialog_table_view(&self, dialog: &str) -> Option<Entity<TableView>> {
         let table = self.dialog_tables.get(dialog)?.as_ref()?;
-        self.tables.get(table).cloned()
+        self.tables.get(&(table.clone(), 0)).cloned()
     }
 
     /// Ask which table `dialog` is built around, then show it.
@@ -1736,7 +1769,7 @@ impl Workspace {
         let shown = self
             .panes
             .tabs(id)
-            .and_then(|t| t.all().get(t.active_index()).map(|tab| tab.title.clone()))
+            .and_then(|t| t.all().get(t.active_index()).map(|tab| tab.label()))
             .unwrap_or_default();
         let content_key = format!("pane-{id}-{shown}");
         let zone = self
@@ -1823,11 +1856,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = lt.colors;
-        let (tabs, active) = self
-            .panes
-            .tabs(pane)
-            .map(|t| (t.all().to_vec(), t.active_index()))
-            .unwrap_or_default();
+        let strip = self.panes.tabs(pane).cloned().unwrap_or_else(Tabs::empty);
+        let (tabs, active) = (strip.all().to_vec(), strip.active_index());
         // The focused pane's active tab has the accent underline; with
         // several panes, the others' is quieter.
         let underline = if self.panes.focused() == pane {
@@ -1859,13 +1889,25 @@ impl Workspace {
         let measured = slide.measured();
         let measure = slide.measure();
         let underline_piece = slide.piece(div().bottom_0().h(px(2.)).bg(underline), 0.);
+        let workspace = cx.entity().downgrade();
         let items = tabs.iter().enumerate().map(|(i, tab)| {
             let is_active = i == active;
-            let closable = tab.closable();
+            let closable = tab.closable() && !tab.pinned;
+            let pinned = tab.pinned;
+            let menu = TabMenu {
+                duplicate: tab.duplicable(),
+                pinned,
+                left: strip.can_shift(i, false),
+                right: strip.can_shift(i, true),
+                new_pane: tabs.len() >= 2,
+                close: tab.closable(),
+                close_others: strip.can_close_others(i),
+            };
+            let workspace = workspace.clone();
             let dragged = DraggedTab {
                 pane,
                 index: i,
-                title: tab.title.clone().into(),
+                title: tab.label().into(),
                 icon: content_icon(&tab.content),
                 lt: lt.clone(),
             };
@@ -1906,7 +1948,24 @@ impl Workspace {
                             colors.faint
                         }),
                 )
-                .child(tab.title.clone())
+                .child(tab.label())
+                // A pinned tab shows a pin where the × would be; it unpins.
+                .when(pinned, |t| {
+                    t.child(
+                        div()
+                            .id(("unpin-tab", i))
+                            .flex()
+                            .rounded(px(4.))
+                            .text_color(colors.faint)
+                            .hover(|s| s.bg(colors.raised).text_color(colors.text))
+                            .child(Icon::empty().path(icon::PIN).size(px(13.)))
+                            .tooltip(|window, cx| Tooltip::new("Unpin").build(window, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.tab_command(pane, i, TabCommand::Pin(false), cx);
+                            })),
+                    )
+                })
                 .when(closable, |t| {
                     t.child(
                         div()
@@ -1925,11 +1984,11 @@ impl Workspace {
                             })),
                     )
                 })
-                // Middle-click closes, as in browsers.
+                // Middle-click closes, as in browsers (not a pinned tab).
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |this, _, _, cx| {
-                        if this.panes.close(pane, i) {
+                        if closable && this.panes.close(pane, i) {
                             this.panes_changed(cx);
                         }
                     }),
@@ -1945,6 +2004,7 @@ impl Workspace {
                     this.panes.move_tab((dragged.pane, dragged.index), pane, i);
                     this.panes_changed(cx);
                 }))
+                .context_menu(move |popup, _, _| menu.build(popup, &workspace, pane, i))
         });
         h_flex()
             .h(px(lt.metrics.tab))
@@ -1988,6 +2048,30 @@ impl Workspace {
             .children(tab_list)
     }
 
+    /// Do what a tab's menu (or its pin) asks.
+    fn tab_command(
+        &mut self,
+        pane: PaneId,
+        index: usize,
+        command: TabCommand,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = match command {
+            TabCommand::Duplicate => self.panes.duplicate(pane, index),
+            TabCommand::Pin(pinned) => {
+                self.panes.set_pinned(pane, index, pinned);
+                true
+            }
+            TabCommand::Shift(forward) => self.panes.shift(pane, index, forward),
+            TabCommand::NewPane => self.panes.split((pane, index), pane, Edge::Right),
+            TabCommand::Close => self.panes.close(pane, index),
+            TabCommand::CloseOthers => self.panes.close_others(pane, index),
+        };
+        if changed {
+            self.panes_changed(cx);
+        }
+    }
+
     /// The ▾ at the end of an overflowing tab strip: every tab of the pane,
     /// to pick one or close it.
     fn tab_list(&self, pane: PaneId, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2029,11 +2113,11 @@ impl Workspace {
                 Content::Ini {
                     kind: Kind::Table,
                     ref target,
-                } if self.tables.contains_key(target) => {
+                } if self.tables.contains_key(&(target.clone(), tab.copy)) => {
                     // Redrawn only when the table itself changes, not at
                     // the live data's rate: a 32x32 grid is a thousand
                     // cells.
-                    self.tables[target]
+                    self.tables[&(target.clone(), tab.copy)]
                         .clone()
                         .cached(StyleRefinement::default().size_full())
                         .into_any_element()
@@ -2654,7 +2738,7 @@ fn tab_list_rows(
                             colors.faint
                         }),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(tab.title.clone()))
+                .child(div().flex_1().min_w_0().truncate().child(tab.label()))
                 .when(tab.closable(), |r| {
                     r.child(
                         div()
@@ -2683,6 +2767,67 @@ fn tab_list_rows(
                 })
         }))
         .into_any_element()
+}
+
+/// What a tab's right-click menu can do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TabCommand {
+    Duplicate,
+    Pin(bool),
+    /// One place right (`true`) or left.
+    Shift(bool),
+    NewPane,
+    Close,
+    CloseOthers,
+}
+
+/// A tab's right-click menu, worked out when the strip is drawn.
+#[derive(Clone, Copy)]
+struct TabMenu {
+    duplicate: bool,
+    pinned: bool,
+    left: bool,
+    right: bool,
+    new_pane: bool,
+    close: bool,
+    close_others: bool,
+}
+
+impl TabMenu {
+    fn build(
+        &self,
+        popup: PopupMenu,
+        workspace: &WeakEntity<Workspace>,
+        pane: PaneId,
+        index: usize,
+    ) -> PopupMenu {
+        let item = |label: &'static str, enabled: bool, command: TabCommand| {
+            let workspace = workspace.clone();
+            PopupMenuItem::new(label)
+                .disabled(!enabled)
+                .on_click(move |_, _, cx| {
+                    let _ = workspace.update(cx, |w, cx| w.tab_command(pane, index, command, cx));
+                })
+        };
+        popup
+            .item(item("Duplicate", self.duplicate, TabCommand::Duplicate))
+            .item(if self.pinned {
+                item("Unpin", true, TabCommand::Pin(false))
+            } else {
+                item("Pin", true, TabCommand::Pin(true))
+            })
+            .separator()
+            .item(item("Move Left", self.left, TabCommand::Shift(false)))
+            .item(item("Move Right", self.right, TabCommand::Shift(true)))
+            .item(item("Move to New Pane", self.new_pane, TabCommand::NewPane))
+            .separator()
+            .item(item("Close", self.close, TabCommand::Close))
+            .item(item(
+                "Close Other Tabs",
+                self.close_others,
+                TabCommand::CloseOthers,
+            ))
+    }
 }
 
 fn content_icon(content: &Content) -> &'static str {

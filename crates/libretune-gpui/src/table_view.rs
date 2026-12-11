@@ -139,6 +139,8 @@ const TURN_SPAN: f32 = 500.0;
 pub enum TableEvent {
     /// What undo and redo can do changed (the title bar's buttons).
     History,
+    /// New values reached the tune: other copies of the table read again.
+    Written,
 }
 
 impl EventEmitter<TableEvent> for TableView {}
@@ -721,6 +723,7 @@ impl TableView {
                     Ok(()) => {
                         this.confirmed = Some((values, history));
                         this.load(cx);
+                        cx.emit(TableEvent::Written);
                     }
                     Err(e) => {
                         if let (Some(data), Some((values, history))) =
