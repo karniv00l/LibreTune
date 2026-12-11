@@ -62,6 +62,11 @@ pub struct TableView {
     /// bottom").
     zero_at_bottom: bool,
     selection: Selection,
+    /// Whether the selection shows: Escape or the focus leaving the table
+    /// hides it (nothing is selected), a click or an arrow key brings it
+    /// back. The keys that change values need it.
+    selected: bool,
+    _focus_out: Option<Subscription>,
     /// The values before each change, for undo and redo.
     history: History,
     /// Shown as numbers or as a surface.
@@ -113,12 +118,14 @@ pub struct TableView {
 #[derive(PartialEq)]
 struct PlotKey {
     camera: Camera,
-    selection: Selection,
+    selection: Option<Selection>,
     x_bins: Vec<f64>,
     y_bins: Vec<f64>,
     z: Vec<Vec<f64>>,
     /// Stands for the theme.
     ground: gpui_kit::Hsla,
+    /// The grid's first row is at the bottom: on the surface, nearest.
+    first_row_near: bool,
 }
 
 /// How a table is shown.
@@ -162,6 +169,8 @@ impl TableView {
             error: None,
             zero_at_bottom: false,
             selection: Selection::cell((0, 0)),
+            selected: true,
+            _focus_out: None,
             history: History::default(),
             mode: Mode::Grid,
             camera: Camera::default(),
@@ -320,11 +329,12 @@ impl TableView {
     ) -> impl IntoElement {
         let key = PlotKey {
             camera: self.camera,
-            selection: self.selection.clone(),
+            selection: self.selected.then(|| self.selection.clone()),
             x_bins: data.x_bins.clone(),
             y_bins: data.y_bins.clone(),
             z: data.z_values.clone(),
             ground: lt.colors.bg,
+            first_row_near: self.zero_at_bottom,
         };
         let (surface, look) = match &self.plot_drawn {
             Some((drawn, surface, look)) if *drawn == key => (surface.clone(), look.clone()),
@@ -334,12 +344,13 @@ impl TableView {
                     &data.y_bins,
                     &data.z_values,
                     self.camera,
+                    self.zero_at_bottom,
                 ));
                 let (lo, hi) = table_grid::value_range(&data.z_values);
-                let selected = self
+                let selected = key
                     .selection
-                    .cells()
-                    .into_iter()
+                    .iter()
+                    .flat_map(Selection::cells)
                     .filter_map(|(c, r)| surface.points.get(r).and_then(|row| row.get(c)).copied())
                     .collect();
                 let look = SurfaceLook { lo, hi, selected };
@@ -359,7 +370,12 @@ impl TableView {
             Shown::new(&data.z_format, prefs),
         );
         let (col, row) = self.selection.focus;
-        let value = data.z_values.get(row).and_then(|r| r.get(col)).copied();
+        let value = data
+            .z_values
+            .get(row)
+            .and_then(|r| r.get(col))
+            .copied()
+            .filter(|_| self.selected);
         let shown = |s: &Shown, v: f64| {
             let n = table_grid::format_value(s.value(v), s.digits);
             if s.units.is_empty() {
@@ -377,10 +393,10 @@ impl TableView {
             }
         });
         let mut info: Vec<(SharedString, SharedString)> = Vec::new();
-        if let Some(b) = data.x_bins.get(col) {
+        if let Some(b) = data.x_bins.get(col).filter(|_| self.selected) {
             info.push((data.x_axis_name.clone().into(), shown(&x, *b).into()));
         }
-        if let Some(b) = data.y_bins.get(row) {
+        if let Some(b) = data.y_bins.get(row).filter(|_| self.selected) {
             info.push((data.y_axis_name.clone().into(), shown(&y, *b).into()));
         }
         if let Some(v) = value {
@@ -390,6 +406,7 @@ impl TableView {
             .opened
             .as_ref()
             .and_then(|o| o.get(row).and_then(|r| r.get(col)))
+            .filter(|_| self.selected)
         {
             info.push(("When opened".into(), shown(&z, *v).into()));
         }
@@ -483,11 +500,14 @@ impl TableView {
         }
         if clicks == 2 && !shift {
             self.selection = Selection::cell(cell);
+            self.selected = true;
             self.start_edit(None, window, cx);
             return;
         }
         window.focus(&self.focus, cx);
         // Shift adds a block to what is selected; a drag stretches it.
+        let shift = shift && self.selected;
+        self.selected = true;
         self.selection = if shift {
             self.selection.clone().add_block(Selection::cell(cell))
         } else {
@@ -500,7 +520,7 @@ impl TableView {
     /// Start typing a value: `first` is the key that started it, or `None`
     /// to begin from the cell's value, selected.
     fn start_edit(&mut self, first: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(data) = &self.data else {
+        let Some(data) = self.data.as_ref().filter(|_| self.selected) else {
             return;
         };
         let z = Shown::new(&data.z_format, &Units::get(cx));
@@ -529,7 +549,13 @@ impl TableView {
             match event {
                 InputEvent::PressEnter { .. } => this.commit(true, window, cx),
                 // Clicking away keeps what was typed, as a spreadsheet does.
-                InputEvent::Blur => this.commit(false, window, cx),
+                InputEvent::Blur => {
+                    this.commit(false, window, cx);
+                    // Clicked outside the table: nothing selected after.
+                    if !this.focus.contains_focused(window, cx) {
+                        this.selected = false;
+                    }
+                }
                 // Every selected cell shows what is being typed.
                 InputEvent::Change => cx.notify(),
                 _ => {}
@@ -599,7 +625,7 @@ impl TableView {
     /// of the last digit shown, ten with Shift, within the table's limits.
     /// A held key's repeats are one change to undo.
     fn step(&mut self, sign: f64, shift: bool, cx: &mut Context<Self>) {
-        let Some(data) = &self.data else {
+        let Some(data) = self.data.as_ref().filter(|_| self.selected) else {
             return;
         };
         let z = Shown::new(&data.z_format, &Units::get(cx));
@@ -768,11 +794,12 @@ impl TableView {
             self.commit(false, window, cx);
         }
         window.focus(&self.focus, cx);
-        self.selection = if e.modifiers.shift {
+        self.selection = if e.modifiers.shift && self.selected {
             self.selection.clone().add_block(pick)
         } else {
             pick
         };
+        self.selected = true;
         cx.notify();
     }
 
@@ -805,13 +832,13 @@ impl TableView {
             }
         }
         for (id, sign) in [("table.increase", 1.0), ("table.decrease", -1.0)] {
-            if bound(id) {
+            if bound(id) && self.selected {
                 cx.stop_propagation();
                 self.step(sign, keys.modifiers.shift, cx);
                 return;
             }
         }
-        let plain = !keys.modifiers.secondary(cx) && !keys.modifiers.alt;
+        let plain = !keys.modifiers.secondary(cx) && !keys.modifiers.alt && self.selected;
         if plain && matches!(keys.key.as_str(), "enter" | "f2") {
             cx.stop_propagation();
             self.start_edit(None, window, cx);
@@ -832,18 +859,35 @@ impl TableView {
         let extend = keys.modifiers.shift;
         // "Up" is towards the top of the screen, whichever way Y runs.
         let up = if self.zero_at_bottom { 1 } else { -1 };
+        let arrow = matches!(keys.key.as_str(), "left" | "right" | "up" | "down");
+        if keys.key == "escape" {
+            // Nothing selected; the next arrow brings the selection back.
+            if self.selected {
+                cx.stop_propagation();
+                self.selected = false;
+                cx.notify();
+            }
+            return;
+        }
+        if arrow && !self.selected {
+            // Back where it was, before moving on.
+            cx.stop_propagation();
+            self.selected = true;
+            cx.notify();
+            return;
+        }
         let next = match keys.key.as_str() {
             "left" => self.selection.clone().moved(-1, 0, cols, rows, extend),
             "right" => self.selection.clone().moved(1, 0, cols, rows, extend),
             "up" => self.selection.clone().moved(0, up, cols, rows, extend),
             "down" => self.selection.clone().moved(0, -up, cols, rows, extend),
             "a" if keys.modifiers.secondary(cx) => Selection::all(cols, rows),
-            "escape" => Selection::cell(self.selection.focus),
             _ => return,
         };
         cx.stop_propagation();
-        if next != self.selection {
+        if next != self.selection || !self.selected {
             self.selection = next;
+            self.selected = true;
             cx.notify();
         }
     }
@@ -962,7 +1006,7 @@ impl TableView {
                         .flex_shrink_0()
                         .into_any_element();
                 }
-                let selected = self.selection.contains((col, row));
+                let selected = self.selected && self.selection.contains((col, row));
                 let pending = typed.as_ref().filter(|_| {
                     self.edit
                         .as_ref()
@@ -1038,7 +1082,9 @@ impl TableView {
         let z = Shown::new(&data.z_format, prefs);
         let count = self.selection.count();
         let ((x0, y0), _) = self.selection.bounds();
-        let selected = if count == 1 {
+        let selected = if !self.selected {
+            "Nothing selected".to_string()
+        } else if count == 1 {
             let value = data.z_values[y0][x0];
             format!(
                 "[{x0}, {y0}] {}",
@@ -1081,6 +1127,16 @@ impl Focusable for TableView {
 
 impl Render for TableView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Clicking elsewhere (the focus leaving the table and its editor)
+        // leaves nothing selected; typing commits on its own blur.
+        if self._focus_out.is_none() {
+            self._focus_out = Some(cx.on_focus_out(&self.focus, window, |this, _, _, cx| {
+                if this.edit.is_none() && this.selected {
+                    this.selected = false;
+                    cx.notify();
+                }
+            }));
+        }
         #[cfg(debug_assertions)]
         if self.data.is_some() {
             if let Some(text) = self.debug_edit.take() {

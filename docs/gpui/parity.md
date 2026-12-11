@@ -195,7 +195,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 ### Selection and editing
 - [ ] Click; drag a rectangle; Shift+click extends from the anchor — `tables/TableGrid.tsx` *(GPUI: built, waiting for the hand test)*
 - [ ] Click a row/column header selects the row/column; drag across headers; Shift+click extends — `tables/TableGrid.tsx` *(GPUI: Shift+click or Shift+drag adds a cell, block, row or column to the selection instead of stretching it (the user's choice; Shift+arrows still stretch); dragging across headers not yet; waiting for the hand test)*
-- [ ] Arrow keys move; Shift+arrow extends ("up" follows the Y orientation); Ctrl/⌘+A selects all; Esc clears — `tuner-ui/TableEditor.tsx` *(GPUI: built, waiting for the hand test)*
+- [ ] Arrow keys move; Shift+arrow extends ("up" follows the Y orientation); Ctrl/⌘+A selects all; Esc clears — `tuner-ui/TableEditor.tsx` *(GPUI: Esc, or clicking outside the table, leaves nothing selected; a click, ⌘A or an arrow brings it back; built, waiting for the hand test)*
 - [ ] Type or Enter / double-click edits a cell in place; Enter/blur commits, Esc cancels — `tuner-ui/TableEditor.tsx` *(GPUI: also F2, and Backspace starts blank; only digits, minus and one decimal mark go in; every selected cell shows the value as it is typed and gets it; typed in the preferred units; a refused value stays open on Enter with the reason under the grid; built, waiting for the hand test)*
 - [ ] Cell edit dialog: [col,row], X/Y bin values, −1 / −.1 / +.1 / +1, validation against INI min/max — `components/dialogs/CellEditDialog.tsx`
 - [ ] Axis bin editing: double-click a header, Enter/blur commits, Esc cancels, saved to the ECU *(React: local only, never saved)* — `tables/TableGrid.tsx`
@@ -616,7 +616,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 ### 3D table view — `components/tables/TableEditor3D.tsx`, `components/tables/3d/SceneComponents.tsx`
 - [ ] Toggle from the table editor; Back to 2D *(GPUI: Grid | 3D switch in the table's heading; built, waiting for the hand test)*
 - [ ] Surface with heatmap colours, normalized axes; Wireframe and Show Cells toggles; fullscreen *(GPUI: drawn in 2D (core `table_surface` projects, farthest first, shaded by the light), heat hues of the theme; bins spaced by value; no wireframe/cells toggles or fullscreen yet)*
-- [ ] Rotate, zoom, pan (damped); click a face selects the cell (also in 2D) *(GPUI: drag turns and tilts, scroll zooms, double-click resets; no pan or picking yet)*
+- [ ] Rotate, zoom, pan (damped); click a face selects the cell (also in 2D) *(GPUI: drag turns and tilts, scroll zooms, double-click resets; it starts facing as the grid reads (the grid's top row at the back, or at the front with "zero at the bottom"); no pan or picking yet)*
 - [ ] Selected-cell outline, live-cell marker, 3D trail *(GPUI: selected values as dots; the value being edited marked like TS's, with a value tag and a drop line, and its bins, value and value when opened in the corner; arrows move it, `<` `>` step it, typing sets it; live point with a drop line to the floor (moves at most 10×/s); no trail yet)*
 - [ ] Axis box, floor grid, X/Y/Z labels with units, corner bin values; Y-axis-bottom mirroring
 - [ ] Info bar (range, size, hint); hover tooltip (X, Y, value) *(React: dead)*

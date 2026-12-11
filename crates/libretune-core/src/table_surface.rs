@@ -24,7 +24,7 @@ impl Default for Camera {
     /// From the front left and above, as tuning tools usually show a map.
     fn default() -> Self {
         Self {
-            yaw: -0.55,
+            yaw: -0.3,
             pitch: 0.6,
             zoom: 1.0,
         }
@@ -154,13 +154,28 @@ fn spread(bins: &[f64], count: usize) -> Vec<f64> {
 
 /// The surface of `z` (`z[row][col]`) over `x_bins` (columns) and
 /// `y_bins` (rows), seen from `camera`.
-pub fn surface(x_bins: &[f64], y_bins: &[f64], z: &[Vec<f64>], camera: Camera) -> Surface {
+///
+/// `first_row_near` puts the first row nearest the viewer, as a grid with
+/// its first row at the bottom reads; else it is farthest away, as a grid
+/// with it at the top does (seen from the default side).
+pub fn surface(
+    x_bins: &[f64],
+    y_bins: &[f64],
+    z: &[Vec<f64>],
+    camera: Camera,
+    first_row_near: bool,
+) -> Surface {
     let rows = z.len();
     let cols = z.first().map_or(0, Vec::len);
     let (lo, hi) = crate::table_grid::value_range(z);
     let projector = Projector { camera, lo, hi };
     let xs = spread(x_bins, cols);
-    let ys = spread(y_bins, rows);
+    let mut ys = spread(y_bins, rows);
+    if !first_row_near {
+        for y in &mut ys {
+            *y = -*y;
+        }
+    }
 
     let mut world = vec![vec![(0.0, 0.0, 0.0); cols]; rows];
     let mut points = vec![vec![(0.0, 0.0); cols]; rows];
@@ -383,6 +398,7 @@ mod tests {
             &[1.0, 2.0, 3.0],
             &z,
             Camera::default(),
+            true,
         );
         assert_eq!(s.quads.len(), 3 * 2);
         assert!(s.quads.windows(2).all(|w| w[0].depth >= w[1].depth));
@@ -400,7 +416,7 @@ mod tests {
         let bins: Vec<f64> = (0..8).map(|i| i as f64).collect();
         for step in 0..16 {
             let camera = Camera::default().turned(step as f64 * 0.13, step as f64 * 0.05);
-            let s = surface(&bins, &bins, &z, camera);
+            let s = surface(&bins, &bins, &z, camera, true);
             for &(x, y) in s.points.iter().flatten().chain(&s.floor) {
                 assert!(x.abs() <= 1.0 && y.abs() <= 1.0, "{step}: {x}, {y}");
             }
@@ -414,7 +430,7 @@ mod tests {
             yaw: 0.0,
             ..Camera::default()
         };
-        let s = surface(&[0.0, 1.0], &[0.0, 1.0], &z, camera);
+        let s = surface(&[0.0, 1.0], &[0.0, 1.0], &z, camera, true);
         // Screen y grows downwards.
         assert!(s.points[0][1].1 < s.points[0][0].1);
         let (top, floor) = s.point(1.0, 0.0, 100.0);
@@ -425,7 +441,7 @@ mod tests {
     #[test]
     fn a_flat_table_faces_up_and_tilting_stays_in_range() {
         let z = vec![vec![5.0; 3]; 3];
-        let s = surface(&[0.0, 1.0, 2.0], &[0.0, 1.0, 2.0], &z, Camera::default());
+        let s = surface(&[0.0, 1.0, 2.0], &[0.0, 1.0, 2.0], &z, Camera::default(), true);
         let light = s.quads[0].light;
         assert!(s.quads.iter().all(|q| (q.light - light).abs() < 1e-9));
         assert!(light > 0.5);
@@ -443,5 +459,31 @@ mod tests {
             "not rising: even"
         );
         assert_eq!(spread(&[], 2), vec![-1.0, 1.0]);
+    }
+
+    /// Seen from the default side, the surface reads like the grid: the
+    /// first column on the left, and the first row near the viewer or
+    /// away from them as the grid puts it at the bottom or the top.
+    #[test]
+    fn the_default_view_reads_like_the_grid() {
+        let z = vec![vec![0.0; 3]; 3];
+        let bins = [0.0, 1.0, 2.0];
+        let depth = |s: &Surface, row: usize| {
+            s.quads
+                .iter()
+                .find(|q| q.cells[0] == (0, row))
+                .map(|q| q.depth)
+                .unwrap()
+        };
+        let x_of = |s: &Surface, col: usize| s.points[1][col].0;
+        for near in [true, false] {
+            let s = surface(&bins, &bins, &z, Camera::default(), near);
+            assert!(x_of(&s, 0) < x_of(&s, 2), "first column on the left");
+            let first_nearer = depth(&s, 0) < depth(&s, 1);
+            assert_eq!(first_nearer, near, "first row near: {near}");
+            // And a value placed on a cell lands on that cell.
+            let (top, _) = s.point(0.0, 0.0, 0.0);
+            assert_eq!(top, s.points[0][0]);
+        }
     }
 }
