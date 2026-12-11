@@ -309,11 +309,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     s(
         "table.set_equal",
-        "Set selected cells to a value",
+        "Set Equal",
         G::TableEditing,
         S::Table,
         &["="],
-        M2,
+        None,
     ),
     s(
         "table.increase",
@@ -333,11 +333,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     s(
         "table.scale",
-        "Scale selected cells",
+        "Multiply selected cells",
         G::TableEditing,
         S::Table,
         &["*"],
-        M2,
+        None,
     ),
     s(
         "table.interpolate",
@@ -345,7 +345,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         G::TableEditing,
         S::Table,
         &["/"],
-        M2,
+        None,
     ),
     s(
         "table.interpolate_h",
@@ -353,7 +353,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         G::TableEditing,
         S::Table,
         &["h"],
-        M2,
+        None,
     ),
     s(
         "table.interpolate_v",
@@ -361,7 +361,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         G::TableEditing,
         S::Table,
         &["v"],
-        M2,
+        None,
     ),
     s(
         "table.smooth",
@@ -369,7 +369,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         G::TableEditing,
         S::Table,
         &["s"],
-        M2,
+        None,
     ),
     s(
         "table.follow",

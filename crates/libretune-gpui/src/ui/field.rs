@@ -1,4 +1,4 @@
-//! Inputs: the search field and segmented choices.
+//! Inputs: the search field, the number field and segmented choices.
 
 use std::rc::Rc;
 
@@ -42,6 +42,60 @@ pub fn search_field(state: &Entity<InputState>, lt: &Lt) -> impl IntoElement {
                 .h(px(34.))
                 .flex_1(),
         )
+}
+
+/// A number field on a page (`.field`, 32 px to sit with page buttons):
+/// the value in the number font, its `units` after it, an accent ring while
+/// `focused`. Hand it the input's state; subscribe to it where it is made.
+pub fn number_field(
+    state: &Entity<InputState>,
+    units: impl Into<SharedString>,
+    focused: bool,
+    lt: &Lt,
+) -> Div {
+    let colors = lt.colors;
+    let units: SharedString = units.into();
+    h_flex()
+        .h(px(32.))
+        .pl(px(10.))
+        .pr(px(10.))
+        .gap(px(8.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(if focused {
+            colors.accent
+        } else {
+            colors.border_strong
+        })
+        .when(focused, |field| {
+            field.shadow(vec![BoxShadow {
+                color: colors.accent_tint,
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(3.),
+                inset: false,
+            }])
+        })
+        .bg(colors.bg)
+        .child(
+            Input::new(state)
+                .appearance(false)
+                .h_full()
+                .px_0()
+                .flex_1()
+                .font_family(text::NUM_FONT)
+                .text_size(lt.text(text::CONTROL))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.text),
+        )
+        .when(!units.is_empty(), |field| {
+            field.child(
+                div()
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.muted)
+                    .child(units),
+            )
+        })
 }
 
 /// A segmented choice (`.seg`): the current option sits raised on the

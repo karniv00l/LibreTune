@@ -9,8 +9,8 @@
 //!
 //! | File | Components | `lt.css` |
 //! |---|---|---|
-//! | `button.rs` | [`button()`], [`icon_button`] | `.btn.page`, `.btn.ghost.icon.page` |
-//! | `field.rs` | [`search_field`], [`segmented`] | `.search`, `.seg` |
+//! | `button.rs` | [`button()`], [`primary_button`], [`icon_button`] | `.btn.page`, `.btn.primary.page`, `.btn.ghost.icon.page` |
+//! | `field.rs` | [`search_field`], [`number_field`], [`segmented`] | `.search`, `.field`, `.seg` |
 //! | `layout.rs` | [`page_heading`], [`group_heading`], [`section_box`], [`divided`], [`setting_row`] | `h1`, `.group-h`, `.sec`, `.sec > .row` |
 //! | `feedback.rs` | [`note`], [`tag`] ([`Tone`]), [`dot`] | `.note`, `.tag.lg` |
 //! | `keycap.rs` | [`keycaps`] | `.kbd-key.lg` |

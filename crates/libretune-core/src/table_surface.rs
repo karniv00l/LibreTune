@@ -441,7 +441,13 @@ mod tests {
     #[test]
     fn a_flat_table_faces_up_and_tilting_stays_in_range() {
         let z = vec![vec![5.0; 3]; 3];
-        let s = surface(&[0.0, 1.0, 2.0], &[0.0, 1.0, 2.0], &z, Camera::default(), true);
+        let s = surface(
+            &[0.0, 1.0, 2.0],
+            &[0.0, 1.0, 2.0],
+            &z,
+            Camera::default(),
+            true,
+        );
         let light = s.quads[0].light;
         assert!(s.quads.iter().all(|q| (q.light - light).abs() < 1e-9));
         assert!(light > 0.5);

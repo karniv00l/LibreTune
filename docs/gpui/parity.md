@@ -201,19 +201,19 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Axis bin editing: double-click a header, Enter/blur commits, Esc cancels, saved to the ECU *(React: local only, never saved)* — `tables/TableGrid.tsx`
 - [ ] Esc on a selection resets those cells to their values when the editor opened ("Reset to Original") — `tuner-ui/TableEditor.tsx`
 - [ ] Every edit is written to ECU RAM at once (`update_table_data`); failures show a toast — `tables/TableEditor2D.tsx` *(GPUI: the cells change at once, a refused write puts them back and says why under the grid; then the table is read back; built, waiting for the hand test)*
-- [ ] Results checked against the INI min/max — `utils/tableAdjustInput.ts` *(GPUI: typed values so far, core `table_grid::check_range`; operations come with the toolbar)*
+- [ ] Results checked against the INI min/max — `utils/tableAdjustInput.ts` *(GPUI: typed values are refused outside them (core `table_grid::check_range`); steps and operations stop at them and say how many cells did; built, waiting for the hand test)*
 - [ ] Large-change warning toast (thresholds from settings) — `tables/TableEditor2D.tsx`
 
 ### Operations (toolbar, keys, context menu) — `tables/TableToolbar.tsx`, `tuner-ui/table-editor/TableToolbar.tsx`, `tables/TableEditor2D.tsx`
-- [ ] Set Equal (=): average of the selection (`set_cells_equal`); also "Set Value…" to type a value
+- [ ] Set Equal (=): average of the selection (`set_cells_equal`); also "Set Value…" to type a value *(GPUI: `=` or the toolbar's Set Equal opens the cell editor on the selection's average, Enter sets every selected cell to it or to what is typed over it; built, waiting for the hand test)*
 - [ ] Increase / Decrease (> . q / < , - _): step by a percentage (1%, Ctrl 5%) or an absolute step (0.1, Shift 1) — React's two editors differ; pick one and make it configurable
 - [ ] "+" bigger step (10%, Ctrl 50%)
 - [ ] PageUp/PageDown ±0.1 (Shift ±1, Ctrl ±0.05)
-- [ ] Add Amount / Subtract Amount / Multiply (×, `*`) dialog: rejects ≤0, VE 0–255, λ 0.55–1.55, shows the cell count, Enter applies — `components/tables/TableAdjustDialog.tsx`
-- [ ] Scale / Offset with an inline value (context menu) (`scale_cells`, `add_offset`)
-- [ ] Interpolate between corners (/) (`interpolate_cells`)
-- [ ] Interpolate along rows (H) and along columns (V) (`interpolate_linear`)
-- [ ] Smooth (S) (`smooth_table`)
+- [ ] Add Amount / Subtract Amount / Multiply (×, `*`) dialog: rejects ≤0, VE 0–255, λ 0.55–1.55, shows the cell count, Enter applies — `components/tables/TableAdjustDialog.tsx` *(GPUI: in the toolbar rather than a dialog: Multiply… (`*`) or Add… shows Multiply | Add, the amount (in the preferred units, the last one offered again), the cell count, Apply and Cancel; Multiply refuses 0 and below, a minus subtracts; Enter applies, Esc closes; built, waiting for the hand test)*
+- [ ] Scale / Offset with an inline value (context menu) (`scale_cells`, `add_offset`) *(GPUI: the toolbar's Multiply / Add, above; built, waiting for the hand test)*
+- [ ] Interpolate between corners (/) (`interpolate_cells`) *(GPUI: per block of the selection; a single row or column from its ends (core `table_grid::apply`); built, waiting for the hand test)*
+- [ ] Interpolate along rows (H) and along columns (V) (`interpolate_linear`) *(GPUI: toolbar Across / Down; built, waiting for the hand test)*
+- [ ] Smooth (S) (`smooth_table`) *(GPUI: toolbar Smooth; built, waiting for the hand test)*
 - [ ] Fill Row Right / Fill Col Down (`fill_region`); Flood Fill
 - [ ] Set step amount, step multiplier (Ctrl), step percent (Shift) *(React: saved but never used)* — `tuner-ui/table-editor/TableContextMenu.tsx`
 - [ ] Lock / Unlock cells (grey with a lock mark); locked cells are skipped by every operation *(React: locks only the right-clicked cell, stops only paste, and is not saved)*

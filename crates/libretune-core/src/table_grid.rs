@@ -308,18 +308,101 @@ pub fn step(digits: u8) -> f64 {
 }
 
 /// Change every selected cell of `z` by `f`, kept within `lo..=hi`.
+/// Returns how many stopped at a limit.
 pub fn adjust_cells(
     z: &mut [Vec<f64>],
     selection: &Selection,
     lo: f64,
     hi: f64,
     f: impl Fn(f64) -> f64,
-) {
+) -> usize {
+    let mut stopped = 0;
     for (col, row) in selection.cells() {
         if let Some(cell) = z.get_mut(row).and_then(|r| r.get_mut(col)) {
-            *cell = f(*cell).clamp(lo.min(hi), hi.max(lo));
+            let wanted = f(*cell);
+            *cell = wanted.clamp(lo.min(hi), hi.max(lo));
+            if *cell != wanted {
+                stopped += 1;
+            }
         }
     }
+    stopped
+}
+
+/// The average of the selected cells (`None` when none are in `z`).
+pub fn mean(z: &[Vec<f64>], selection: &Selection) -> Option<f64> {
+    let values: Vec<f64> = selection
+        .cells()
+        .into_iter()
+        .filter_map(|(col, row)| z.get(row).and_then(|r| r.get(col)).copied())
+        .collect();
+    (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+}
+
+/// A table operation that works the selected cells out from others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    /// Each block from its four corners; a single row or column from its
+    /// ends.
+    Interpolate,
+    /// Each row of each block from its first and last cell.
+    InterpolateAcross,
+    /// Each column of each block from its first and last cell.
+    InterpolateDown,
+    /// Each cell towards its neighbours.
+    Smooth,
+}
+
+/// Apply `op` to the selected cells of `z`, kept within `lo..=hi`; cells
+/// outside the selection never change. Returns how many stopped at a
+/// limit.
+pub fn apply(z: &mut [Vec<f64>], selection: &Selection, op: Operation, lo: f64, hi: f64) -> usize {
+    use crate::table_ops::{self, InterpolationAxis};
+    // table_ops takes cells as (row, col).
+    let block_cells = |((x0, y0), (x1, y1)): Block| -> Vec<(usize, usize)> {
+        (y0..=y1)
+            .flat_map(|y| (x0..=x1).map(move |x| (y, x)))
+            .collect()
+    };
+    let mut worked = z.to_vec();
+    if op == Operation::Smooth {
+        let all = selection.cells().into_iter().map(|(x, y)| (y, x)).collect();
+        worked = table_ops::smooth_table(&worked, all, 1.0);
+    } else {
+        for block in selection.blocks() {
+            let ((x0, y0), (x1, y1)) = block;
+            let axis = match op {
+                Operation::InterpolateAcross => Some(InterpolationAxis::Row),
+                Operation::InterpolateDown => Some(InterpolationAxis::Col),
+                // A line of cells is interpolated along it.
+                _ if y0 == y1 => Some(InterpolationAxis::Row),
+                _ if x0 == x1 => Some(InterpolationAxis::Col),
+                _ => None,
+            };
+            let cells = block_cells(block);
+            worked = match axis {
+                Some(axis) => table_ops::interpolate_linear(&worked, cells, axis),
+                None => table_ops::interpolate_cells(&worked, cells),
+            };
+        }
+    }
+    let mut stopped = 0;
+    for (col, row) in selection.cells() {
+        let (Some(cell), Some(wanted)) = (
+            z.get_mut(row).and_then(|r| r.get_mut(col)),
+            worked.get(row).and_then(|r| r.get(col)).copied(),
+        ) else {
+            continue;
+        };
+        if !wanted.is_finite() {
+            continue;
+        }
+        *cell = wanted.clamp(lo.min(hi), hi.max(lo));
+        if *cell != wanted {
+            stopped += 1;
+        }
+    }
+    stopped
 }
 
 #[cfg(test)]
@@ -478,5 +561,70 @@ mod tests {
             history.record(a.clone());
         }
         assert_eq!(history.undo.len(), HISTORY_LIMIT);
+    }
+
+    #[test]
+    fn interpolate_fills_a_block_from_its_corners_and_a_line_from_its_ends() {
+        let mut z = vec![
+            vec![0.0, 9.0, 9.0, 30.0],
+            vec![9.0, 9.0, 9.0, 9.0],
+            vec![60.0, 9.0, 9.0, 90.0],
+        ];
+        let all = Selection::all(4, 3);
+        assert_eq!(apply(&mut z, &all, Operation::Interpolate, 0.0, 255.0), 0);
+        assert_eq!(z[0], vec![0.0, 10.0, 20.0, 30.0]);
+        assert_eq!(z[1], vec![30.0, 40.0, 50.0, 60.0]);
+        // Three cells in a row: the middle one from its ends.
+        let mut line = vec![vec![10.0, 0.0, 30.0]];
+        let row = Selection::cell((0, 0)).extend_to((2, 0));
+        apply(&mut line, &row, Operation::Interpolate, 0.0, 255.0);
+        assert_eq!(line[0], vec![10.0, 20.0, 30.0]);
+    }
+
+    #[test]
+    fn across_and_down_work_each_line_on_its_own() {
+        let base = vec![
+            vec![0.0, 5.0, 10.0],
+            vec![5.0, 0.0, 0.0],
+            vec![10.0, 5.0, 30.0],
+        ];
+        let all = Selection::all(3, 3);
+        let mut across = base.clone();
+        apply(&mut across, &all, Operation::InterpolateAcross, 0.0, 255.0);
+        assert_eq!(across[1], vec![5.0, 2.5, 0.0]);
+        let mut down = base.clone();
+        apply(&mut down, &all, Operation::InterpolateDown, 0.0, 255.0);
+        assert_eq!(
+            down.iter().map(|r| r[1]).collect::<Vec<_>>(),
+            vec![5.0, 5.0, 5.0]
+        );
+        assert_eq!(down[1][2], 20.0);
+    }
+
+    #[test]
+    fn operations_leave_the_rest_alone_and_stop_at_the_limits() {
+        let mut z = vec![
+            vec![0.0, 0.0, 0.0],
+            vec![0.0, 100.0, 0.0],
+            vec![0.0, 0.0, 0.0],
+        ];
+        let centre = Selection::cell((1, 1));
+        apply(&mut z, &centre, Operation::Smooth, 0.0, 255.0);
+        assert!(z[1][1] < 100.0 && z[1][1] > 0.0);
+        assert_eq!(z[0], vec![0.0, 0.0, 0.0]);
+        // Two blocks: each interpolated from its own corners.
+        let mut z = vec![vec![0.0, 7.0, 100.0, 0.0, 7.0, 300.0]];
+        let two = Selection::cell((0, 0))
+            .extend_to((2, 0))
+            .add_block(Selection::cell((3, 0)).extend_to((5, 0)));
+        apply(&mut z, &two, Operation::Interpolate, 0.0, 255.0);
+        assert_eq!(z[0][1], 50.0);
+        assert_eq!(z[0][4], 150.0);
+        // Scaling past the top stops there and says how many did.
+        let mut z = vec![vec![100.0, 200.0]];
+        let both = Selection::all(2, 1);
+        assert_eq!(adjust_cells(&mut z, &both, 0.0, 255.0, |v| v * 1.5), 1);
+        assert_eq!(z[0], vec![150.0, 255.0]);
+        assert_eq!(mean(&z, &both), Some(202.5));
     }
 }

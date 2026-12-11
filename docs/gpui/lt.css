@@ -210,6 +210,8 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
    In the app: crates/libretune-gpui/src/ui/ (index in mod.rs). */
 .btn.page{height:32px;padding:0 12px;font-size:13px}
 .btn.ghost.icon.page{width:32px;height:32px}
+/* A number field on a page (ui/field.rs number_field), 32px to sit with .btn.page, e.g. the table toolbar's Multiply / Add amount */
+.field.page{height:32px;font-size:12.5px}
 .search{display:flex;align-items:center;gap:var(--sp-4);height:36px;padding:0 4px 0 12px;border:1px solid var(--border-strong);border-radius:var(--r-lg);background:var(--bg);font-size:13px;box-sizing:border-box}
 .group-h{display:flex;align-items:baseline;gap:var(--sp-4);font-size:15px;font-weight:600;color:var(--text)}
 .group-h small{font-size:13px;font-weight:400;color:var(--faint)}

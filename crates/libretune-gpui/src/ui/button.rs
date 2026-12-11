@@ -10,6 +10,12 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
     Button::new(id).outline().label(label)
 }
 
+/// The page's main action (`.btn.primary.page`, 32 px): filled with the
+/// accent. One per place at most.
+pub fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id).primary().label(label)
+}
+
 /// An icon-only page button (`.btn.ghost.icon.page`, 32 px square), with a
 /// tooltip.
 pub fn icon_button(id: impl Into<ElementId>, icon: IconName, tooltip: &'static str) -> Button {

@@ -9,6 +9,11 @@
 //! a block to the selection. ⌘Z / ⇧⌘Z (or the title bar's buttons) undo
 //! and redo, per table.
 //!
+//! The toolbar above the grid: Set Equal (`=`, the editor on the
+//! selection's average), Multiply… (`*`) and Add… (an amount in its place),
+//! Interpolate (`/`), Across (`h`), Down (`v`) and Smooth (`s`). Every
+//! change stops at the table's limits and says how many cells did.
+//!
 //! The view only draws and routes input; what the grid shows (heat steps,
 //! labels, which way Y runs), how the selection moves and what a typed value
 //! means are `libretune_core::table_grid`'s.
@@ -26,18 +31,19 @@ use gpui_kit::{
 use libretune_backend::table_internals::{TableData, ValueFormat};
 use libretune_core::display_units::{Conversion, UnitPrefs};
 use libretune_core::hotkeys::{self, SHORTCUTS};
-use libretune_core::table_grid::{self, Cell, EntryError, History, Selection};
+use libretune_core::table_grid::{self, Cell, EntryError, History, Operation, Selection};
 
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::theme::text;
 use crate::ui::{
     button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, note,
-    page_heading, segmented, surface_info, surface_marks, table_surface, CellLook, Picked,
-    SurfaceLook, CELL_MAX_W, CELL_MIN_W, HEAD_W,
+    number_field, page_heading, primary_button, segmented, surface_info, surface_marks,
+    table_surface, CellLook, Picked, SurfaceLook, CELL_MAX_W, CELL_MIN_W, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::Disableable as _;
 use libretune_core::table_surface::{self, Camera, Surface};
 
 /// Increase/Decrease repeats closer together than this are one change to
@@ -106,6 +112,10 @@ pub struct TableView {
     focus: FocusHandle,
     /// The value being typed, in the selection's focus cell.
     edit: Option<Edit>,
+    /// Multiply or Add open in the toolbar, with the amount being typed.
+    adjust: Option<Adjust>,
+    /// The amounts last used to Multiply and Add by, offered again.
+    last_amounts: (String, String),
     /// Why the last value typed was not taken, or a write failed.
     problem: Option<String>,
     /// Debug: LIBRETUNE_DEBUG_TABLE_EDIT=<text> types <text> into the
@@ -127,6 +137,14 @@ struct PlotKey {
     /// The grid's first row is at the bottom: on the surface, nearest.
     first_row_near: bool,
 }
+
+/// The operations that work cells out from others, by their shortcuts.
+const OPERATIONS: [(&str, Operation); 4] = [
+    ("table.interpolate", Operation::Interpolate),
+    ("table.interpolate_h", Operation::InterpolateAcross),
+    ("table.interpolate_v", Operation::InterpolateDown),
+    ("table.smooth", Operation::Smooth),
+];
 
 /// How a table is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,6 +169,19 @@ pub enum TableEvent {
 }
 
 impl EventEmitter<TableEvent> for TableView {}
+
+/// What the toolbar's amount does to the selected cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AdjustKind {
+    Multiply,
+    Add,
+}
+
+struct Adjust {
+    kind: AdjustKind,
+    input: Entity<InputState>,
+    _events: Subscription,
+}
 
 struct Edit {
     input: Entity<InputState>,
@@ -188,6 +219,8 @@ impl TableView {
             page_w: 0.0,
             focus: cx.focus_handle(),
             edit: None,
+            adjust: None,
+            last_amounts: ("1".into(), "0".into()),
             problem: None,
             #[cfg(debug_assertions)]
             debug_edit: std::env::var("LIBRETUNE_DEBUG_TABLE_EDIT").ok(),
@@ -530,6 +563,33 @@ impl TableView {
         };
         let replace = first.is_none();
         let text = first.unwrap_or_else(|| table_grid::format_value(z.value(*value), z.digits));
+        self.open_editor(text, replace, window, cx);
+    }
+
+    /// Set Equal: type a value for the selected cells, starting from their
+    /// average (Enter takes it as it is).
+    fn set_equal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(data) = self.data.as_ref().filter(|_| self.selected) else {
+            return;
+        };
+        let Some(mean) = table_grid::mean(&data.z_values, &self.selection) else {
+            return;
+        };
+        let z = Shown::new(&data.z_format, &Units::get(cx));
+        let text = table_grid::format_value(z.value(mean), z.digits);
+        self.open_editor(text, true, window, cx);
+    }
+
+    /// Open the editor in the focus cell with `text`, all of it selected
+    /// (`replace`, so typing replaces it) or the cursor after it.
+    fn open_editor(
+        &mut self,
+        text: String,
+        replace: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.adjust = None;
         let end = text.chars().count() as u32;
         let input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -617,7 +677,8 @@ impl TableView {
         self.problem = None;
         window.focus(&self.focus, cx);
         self.change(cells, true, cx, |z, selection, _| {
-            table_grid::set_cells(z, selection, value)
+            table_grid::set_cells(z, selection, value);
+            0
         });
     }
 
@@ -650,22 +711,146 @@ impl TableView {
         self.last_step = Some((sign, Instant::now()));
     }
 
+    /// Interpolate or smooth the selected cells.
+    fn operate(&mut self, op: Operation, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.selected || self.data.is_none() {
+            return;
+        }
+        if self.edit.is_some() {
+            self.commit(false, window, cx);
+        }
+        self.adjust = None;
+        self.problem = None;
+        window.focus(&self.focus, cx);
+        self.change(
+            self.selection.clone(),
+            true,
+            cx,
+            move |values, selection, (lo, hi)| table_grid::apply(values, selection, op, lo, hi),
+        );
+    }
+
+    /// Open Multiply or Add in the toolbar, its amount ready to type over;
+    /// already open, switch to `kind`.
+    fn open_adjust(&mut self, kind: AdjustKind, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.selected || self.data.is_none() {
+            return;
+        }
+        if self.edit.is_some() {
+            self.commit(false, window, cx);
+        }
+        let amount = match kind {
+            AdjustKind::Multiply => self.last_amounts.0.clone(),
+            AdjustKind::Add => self.last_amounts.1.clone(),
+        };
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(amount)
+                .validate(|text, _| table_grid::is_entry_prefix(text))
+        });
+        input.update(cx, |input, cx| {
+            input.select_all(window, cx);
+            input.focus(window, cx);
+        });
+        let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.apply_adjust(window, cx);
+            }
+        });
+        self.problem = None;
+        self.adjust = Some(Adjust {
+            kind,
+            input,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    fn close_adjust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.adjust.take().is_some() {
+            self.problem = None;
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// Multiply the selected cells by the amount typed, or add it, as the
+    /// values are shown (in the preferred units), within the table's limits.
+    fn apply_adjust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(adjust), Some(data)) = (&self.adjust, &self.data) else {
+            return;
+        };
+        if !self.selected {
+            return;
+        }
+        let kind = adjust.kind;
+        let typed = adjust.input.read(cx).value().trim().to_string();
+        let amount = match table_grid::parse_entry(&typed) {
+            Ok(amount) if kind == AdjustKind::Multiply && amount <= 0.0 => {
+                self.problem = Some("Multiply by a number above 0".into());
+                cx.notify();
+                return;
+            }
+            Ok(amount) => amount,
+            Err(_) => {
+                self.problem = Some(format!("“{typed}” is not a number"));
+                cx.notify();
+                return;
+            }
+        };
+        match kind {
+            AdjustKind::Multiply => self.last_amounts.0 = typed,
+            AdjustKind::Add => self.last_amounts.1 = typed,
+        }
+        let z = Shown::new(&data.z_format, &Units::get(cx));
+        self.adjust = None;
+        self.problem = None;
+        window.focus(&self.focus, cx);
+        self.change(
+            self.selection.clone(),
+            true,
+            cx,
+            move |values, selection, (lo, hi)| {
+                table_grid::adjust_cells(values, selection, lo, hi, |v| match kind {
+                    AdjustKind::Multiply => z.unvalue(z.value(v) * amount),
+                    AdjustKind::Add => z.unvalue(z.value(v) + amount),
+                })
+            },
+        );
+    }
+
     /// Change the `selection`'s cells with `edit` (given the values, the
-    /// selection and the table's limits) and show it at once; `record`
-    /// makes it a step of its own to undo. Then write the table.
+    /// selection and the table's limits; it returns how many cells stopped
+    /// at a limit) and show it at once; `record` makes it a step of its own
+    /// to undo. Then write the table.
     fn change(
         &mut self,
         selection: Selection,
         record: bool,
         cx: &mut Context<Self>,
-        edit: impl FnOnce(&mut [Vec<f64>], &Selection, (f64, f64)),
+        edit: impl FnOnce(&mut [Vec<f64>], &Selection, (f64, f64)) -> usize,
     ) {
+        let prefs = Units::get(cx);
         let Some(data) = &mut self.data else {
             return;
         };
         let before = data.z_values.clone();
         let limits = (data.z_format.min, data.z_format.max);
-        edit(&mut data.z_values, &selection, limits);
+        let stopped = edit(&mut data.z_values, &selection, limits);
+        if stopped > 0 {
+            let z = Shown::new(&data.z_format, &prefs);
+            self.problem = Some(format!(
+                "{stopped} {} stopped at the table's limit ({} to {}{})",
+                if stopped == 1 { "cell" } else { "cells" },
+                table_grid::bin_label(z.value(limits.0), z.digits),
+                table_grid::bin_label(z.value(limits.1), z.digits),
+                if z.units.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", z.units)
+                },
+            ));
+        }
         if data.z_values == before {
             cx.notify();
             return;
@@ -817,6 +1002,21 @@ impl TableView {
             }
             return;
         }
+        // Typing an amount: the input has the keys; Escape closes it.
+        if let Some(adjust) = &self.adjust {
+            if adjust.input.read(cx).focus_handle(cx).is_focused(window) {
+                if keys.key == "escape" {
+                    cx.stop_propagation();
+                    self.close_adjust(window, cx);
+                }
+                return;
+            }
+            if keys.key == "escape" {
+                cx.stop_propagation();
+                self.close_adjust(window, cx);
+                return;
+            }
+        }
         let custom = crate::keys::custom(cx);
         let bound = |id: &str| {
             SHORTCUTS
@@ -824,6 +1024,25 @@ impl TableView {
                 .find(|s| s.id == id)
                 .is_some_and(|s| hotkeys::keys(s, &custom).iter().any(|k| pressed(k, keys)))
         };
+        if self.selected {
+            if bound("table.set_equal") {
+                cx.stop_propagation();
+                self.set_equal(window, cx);
+                return;
+            }
+            if bound("table.scale") {
+                cx.stop_propagation();
+                self.open_adjust(AdjustKind::Multiply, window, cx);
+                return;
+            }
+            for (id, op) in OPERATIONS {
+                if bound(id) {
+                    cx.stop_propagation();
+                    self.operate(op, window, cx);
+                    return;
+                }
+            }
+        }
         for (id, back) in [("table.undo", true), ("table.redo", false)] {
             if bound(id) {
                 cx.stop_propagation();
@@ -1077,6 +1296,152 @@ impl TableView {
     }
 
     /// Under the grid: the selection and the values' units and range.
+    /// The operations over the table: Set Equal, Multiply, Add,
+    /// Interpolate (from the corners, across, down) and Smooth, each with
+    /// its key in the tooltip. Multiply and Add open their amount here in
+    /// place of the buttons.
+    fn toolbar(
+        &self,
+        data: &TableData,
+        prefs: &UnitPrefs,
+        lt: &Lt,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        // As tall with the amount open as with the buttons, so the grid
+        // stays put.
+        let row = || {
+            div()
+                .min_h(px(34.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+        };
+        if let Some(adjust) = &self.adjust {
+            let this = cx.entity().downgrade();
+            let kind = adjust.kind;
+            let units = match kind {
+                AdjustKind::Multiply => SharedString::default(),
+                AdjustKind::Add => Shown::new(&data.z_format, prefs).units,
+            };
+            let count = self.selection.count();
+            let focused = adjust.input.read(cx).focus_handle(cx).is_focused(window);
+            return row()
+                .child(segmented(
+                    "table-adjust",
+                    vec![("Multiply", AdjustKind::Multiply), ("Add", AdjustKind::Add)],
+                    kind,
+                    lt,
+                    move |kind, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(adjust) = &mut this.adjust {
+                                adjust.kind = kind;
+                                cx.notify();
+                            }
+                        });
+                    },
+                ))
+                .child(number_field(&adjust.input, units, focused, lt).w(px(140.)))
+                .child(
+                    div()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(lt.colors.muted)
+                        .child(if count == 1 {
+                            "1 cell".to_string()
+                        } else {
+                            format!("{count} cells")
+                        }),
+                )
+                .child(
+                    primary_button("table-adjust-apply", "Apply")
+                        .disabled(!self.selected)
+                        .on_click(cx.listener(|this, _, window, cx| this.apply_adjust(window, cx))),
+                )
+                .child(
+                    button("table-adjust-cancel", "Cancel")
+                        .on_click(cx.listener(|this, _, window, cx| this.close_adjust(window, cx))),
+                )
+                .into_any_element();
+        }
+        let custom = crate::keys::custom(cx);
+        let os = cx.platform_info().os;
+        let tip = |label: &str, id: &str| -> SharedString {
+            let key = hotkeys::find(id)
+                .and_then(|s| hotkeys::keys(s, &custom).into_iter().next())
+                .map(|k| crate::keys::display(&k, os));
+            match key {
+                Some(key) => format!("{label}   {key}").into(),
+                None => label.to_string().into(),
+            }
+        };
+        let off = !self.selected;
+        let op = |id: &'static str, label: &'static str, help: &str, op: Operation| {
+            button(id, label)
+                .disabled(off)
+                .tooltip(tip(
+                    help,
+                    OPERATIONS
+                        .iter()
+                        .find(|(_, o)| *o == op)
+                        .map_or("", |(k, _)| k),
+                ))
+                .on_click(cx.listener(move |this, _, window, cx| this.operate(op, window, cx)))
+        };
+        row()
+            .child(
+                button("table-set-equal", "Set Equal")
+                    .disabled(off)
+                    .tooltip(tip(
+                        "Set the selected cells to one value",
+                        "table.set_equal",
+                    ))
+                    .on_click(cx.listener(|this, _, window, cx| this.set_equal(window, cx))),
+            )
+            .child(
+                button("table-multiply", "Multiply…")
+                    .disabled(off)
+                    .tooltip(tip("Multiply the selected cells", "table.scale"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_adjust(AdjustKind::Multiply, window, cx)
+                    })),
+            )
+            .child(
+                button("table-add", "Add…")
+                    .disabled(off)
+                    .tooltip("Add to the selected cells (a minus subtracts)")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_adjust(AdjustKind::Add, window, cx)
+                    })),
+            )
+            .child(div().w(px(1.)).h(px(20.)).mx(px(4.)).bg(lt.colors.border))
+            .child(op(
+                "table-interpolate",
+                "Interpolate",
+                "Interpolate between the corners",
+                Operation::Interpolate,
+            ))
+            .child(op(
+                "table-across",
+                "Across",
+                "Interpolate across each row",
+                Operation::InterpolateAcross,
+            ))
+            .child(op(
+                "table-down",
+                "Down",
+                "Interpolate down each column",
+                Operation::InterpolateDown,
+            ))
+            .child(op(
+                "table-smooth",
+                "Smooth",
+                "Smooth towards the neighbours",
+                Operation::Smooth,
+            ))
+            .into_any_element()
+    }
+
     fn status(&self, data: &TableData, prefs: &UnitPrefs, lt: &Lt) -> impl IntoElement {
         let (cols, rows) = size(data);
         let z = Shown::new(&data.z_format, prefs);
@@ -1131,8 +1496,9 @@ impl Render for TableView {
         // leaves nothing selected; typing commits on its own blur.
         if self._focus_out.is_none() {
             self._focus_out = Some(cx.on_focus_out(&self.focus, window, |this, _, _, cx| {
-                if this.edit.is_none() && this.selected {
+                if this.edit.is_none() && (this.selected || this.adjust.is_some()) {
                     this.selected = false;
+                    this.adjust = None;
                     cx.notify();
                 }
             }));
@@ -1155,6 +1521,37 @@ impl Render for TableView {
                         } else {
                             this.selection.clone().add_block(pick)
                         };
+                    }
+                    // LIBRETUNE_DEBUG_TABLE_OP=interpolate|across|down|smooth|
+                    // equal|multiply[:n]|add[:n] then runs an operation; an
+                    // amount applies it, without one the toolbar stays open.
+                    if let Ok(op) = std::env::var("LIBRETUNE_DEBUG_TABLE_OP") {
+                        let (name, amount) = match op.split_once(':') {
+                            Some((name, amount)) => (name.to_string(), Some(amount.to_string())),
+                            None => (op.clone(), None),
+                        };
+                        match name.as_str() {
+                            "interpolate" => this.operate(Operation::Interpolate, window, cx),
+                            "across" => this.operate(Operation::InterpolateAcross, window, cx),
+                            "down" => this.operate(Operation::InterpolateDown, window, cx),
+                            "smooth" => this.operate(Operation::Smooth, window, cx),
+                            "equal" => this.set_equal(window, cx),
+                            "multiply" | "add" => {
+                                let kind = if name == "add" {
+                                    AdjustKind::Add
+                                } else {
+                                    AdjustKind::Multiply
+                                };
+                                this.open_adjust(kind, window, cx);
+                                if let (Some(amount), Some(adjust)) = (amount, &this.adjust) {
+                                    adjust.input.update(cx, |input, cx| {
+                                        input.set_value(amount, window, cx)
+                                    });
+                                    this.apply_adjust(window, cx);
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                     let enter = text.ends_with('!');
                     let typed = text.trim_end_matches('!');
@@ -1284,6 +1681,7 @@ impl Render for TableView {
                 ))
                 .child(div().flex_shrink_0().child(switch)),
         )
+        .child(self.toolbar(&data, &prefs, &lt, window, cx))
         .child(body)
         .child(self.status(&data, &prefs, &lt))
         .into_any_element()
