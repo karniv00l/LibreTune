@@ -50,7 +50,7 @@ The GPUI migration is done when every box in this file is ticked
 - File menu, no project: Connect ECU / New Project…, Import TS Project…, Search for INI Online…, Settings…, Exit — `menus/buildMenuItems.ts`
   - [ ] Settings… is in File only when no project is open (it moves to Tools)
 - Edit menu (project open only) — `menus/buildMenuItems.ts`
-  - [ ] Undo, Redo, Cut, Copy, Paste: OS edit roles on macOS, routed to the focused table/curve/text field *(React: elsewhere they only show a "use table controls" toast)*
+  - [ ] Undo, Redo, Cut, Copy, Paste: OS edit roles on macOS, routed to the focused table/curve/text field *(React: elsewhere they only show a "use table controls" toast)* *(GPUI: Undo/Redo reach a focused table)*
   - [ ] Select All (macOS role) — `menus/useNativeMacMenu.ts`
   - [ ] Reset to Defaults (`reset_tune_to_defaults`, toast with the count)
 - View menu — `menus/buildMenuItems.ts`
@@ -193,7 +193,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 
 ### Selection and editing
 - [ ] Click; drag a rectangle; Shift+click extends from the anchor — `tables/TableGrid.tsx` *(GPUI: built, waiting for the hand test)*
-- [ ] Click a row/column header selects the row/column; drag across headers; Shift+click extends — `tables/TableGrid.tsx` *(GPUI: click and Shift+click built, dragging across headers not yet; waiting for the hand test)*
+- [ ] Click a row/column header selects the row/column; drag across headers; Shift+click extends — `tables/TableGrid.tsx` *(GPUI: Shift+click or Shift+drag adds a cell, block, row or column to the selection instead of stretching it (the user's choice; Shift+arrows still stretch); dragging across headers not yet; waiting for the hand test)*
 - [ ] Arrow keys move; Shift+arrow extends ("up" follows the Y orientation); Ctrl/⌘+A selects all; Esc clears — `tuner-ui/TableEditor.tsx` *(GPUI: built, waiting for the hand test)*
 - [ ] Type or Enter / double-click edits a cell in place; Enter/blur commits, Esc cancels — `tuner-ui/TableEditor.tsx` *(GPUI: also F2, and Backspace starts blank; only digits, minus and one decimal mark go in; every selected cell shows the value as it is typed and gets it; typed in the preferred units; a refused value stays open on Enter with the reason under the grid; built, waiting for the hand test)*
 - [ ] Cell edit dialog: [col,row], X/Y bin values, −1 / −.1 / +.1 / +1, validation against INI min/max — `components/dialogs/CellEditDialog.tsx`
@@ -218,7 +218,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Lock / Unlock cells (grey with a lock mark); locked cells are skipped by every operation *(React: locks only the right-clicked cell, stops only paste, and is not saved)*
 - [ ] Copy (Ctrl/⌘+C): TSV to the OS clipboard at full precision
 - [ ] Paste (Ctrl/⌘+V): TSV or CSV from the OS clipboard, anchored at the selection, clipped at the edges, skips locked cells, selects the pasted area
-- [ ] Undo / Redo (Ctrl/⌘+Z, Ctrl/⌘+Y, Ctrl+Shift+Z); 50 steps; covers Z and axes *(React: redo is broken in the tab editor and the curve editor)*
+- [ ] Undo / Redo (Ctrl/⌘+Z, Ctrl/⌘+Y, Ctrl+Shift+Z); 50 steps; covers Z and axes *(React: redo is broken in the tab editor and the curve editor)* *(GPUI: ⌘Z / ⇧⌘Z (rebindable), Edit menu and the title bar's buttons, which follow the focused pane's table; 200 steps per table, values only until axes are editable; one history for the whole tune with M5; built, waiting for the hand test)*
 - [ ] Context menu at the cell: "Cell [x,y] Val:" header and every operation above, with key hints that match the real keys *(React: several hints are wrong)* — `tables/TableContextMenu.tsx`, `tuner-ui/table-editor/TableContextMenu.tsx`
 - [ ] Re-bin dialog: per-bin X/Y inputs, "Linear" spacing per axis, add/remove last bin, reset, "Interpolate Z values" checkbox, size preview, Apply sorts the bins (`rebin_table`) — `components/dialogs/RebinDialog.tsx` *(React: no reachable entry point)*
 - [ ] Set table size (resizable tables): columns/rows with cell-budget validation (`resize_table_size`) — `components/dialogs/SetTableSizeDialog.tsx`

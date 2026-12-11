@@ -5,22 +5,24 @@
 //! double-click edits the selected cells, the value showing in all of them
 //! as it is typed: Enter (or clicking away) sets them, Escape leaves them.
 //! Increase / Decrease (`>` `.` / `<` `,` by default, Shift for ten) step
-//! them by a unit of the last digit shown.
+//! them by a unit of the last digit shown. Shift+click or Shift+drag adds
+//! a block to the selection. ⌘Z / ⇧⌘Z (or the title bar's buttons) undo
+//! and redo, per table.
 //!
 //! The view only draws and routes input; what the grid shows (heat steps,
 //! labels, which way Y runs), how the selection moves and what a typed value
 //! means are `libretune_core::table_grid`'s.
 
-use gpui_kit::component::input::{InputEvent, InputState, Position};
+use gpui_kit::component::input::{InputEvent, InputState, Position, Redo, Undo};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    div, px, App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ScrollHandle, SharedString, Subscription, Window,
+    div, px, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Keystroke,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ScrollHandle, SharedString, Subscription, Window,
 };
 use libretune_backend::table_internals::{TableData, ValueFormat};
 use libretune_core::display_units::{Conversion, UnitPrefs};
 use libretune_core::hotkeys::{self, SHORTCUTS};
-use libretune_core::table_grid::{self, Cell, EntryError, Selection};
+use libretune_core::table_grid::{self, Cell, EntryError, History, Selection};
 
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
@@ -45,6 +47,8 @@ pub struct TableView {
     /// bottom").
     zero_at_bottom: bool,
     selection: Selection,
+    /// The values before each change, for undo and redo.
+    history: History,
     /// A drag is extending the selection.
     dragging: bool,
     /// The values' scroll position, which the headers follow.
@@ -62,6 +66,14 @@ pub struct TableView {
     debug_edit: Option<String>,
 }
 
+/// What a table tells the window around it.
+pub enum TableEvent {
+    /// What undo and redo can do changed (the title bar's buttons).
+    History,
+}
+
+impl EventEmitter<TableEvent> for TableView {}
+
 struct Edit {
     input: Entity<InputState>,
     _events: Subscription,
@@ -76,6 +88,7 @@ impl TableView {
             error: None,
             zero_at_bottom: false,
             selection: Selection::cell((0, 0)),
+            history: History::default(),
             dragging: false,
             scroll: ScrollHandle::new(),
             page_w: 0.0,
@@ -109,7 +122,7 @@ impl TableView {
                 match result {
                     Ok((data, zero_at_bottom)) => {
                         let (cols, rows) = size(&data);
-                        this.selection = this.selection.clamped(cols, rows);
+                        this.selection = this.selection.clone().clamped(cols, rows);
                         this.zero_at_bottom = zero_at_bottom;
                         this.data = Some(data);
                         this.error = None;
@@ -151,8 +164,9 @@ impl TableView {
             return;
         }
         window.focus(&self.focus, cx);
+        // Shift adds a block to what is selected; a drag stretches it.
         self.selection = if e.modifiers.shift {
-            self.selection.extend_to(cell)
+            self.selection.clone().add_block(Selection::cell(cell))
         } else {
             Selection::cell(cell)
         };
@@ -293,8 +307,48 @@ impl TableView {
             cx.notify();
             return;
         }
+        let kept = self.history.clone();
+        self.history.record(before.clone());
+        self.write(before, kept, cx);
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    /// Undo (`back`) or redo the last change to this table.
+    pub fn walk(&mut self, back: bool, cx: &mut Context<Self>) {
+        let Some(data) = &mut self.data else {
+            return;
+        };
+        let kept = self.history.clone();
+        let now = data.z_values.clone();
+        let values = if back {
+            self.history.undo(&now)
+        } else {
+            self.history.redo(&now)
+        };
+        let Some(values) = values else {
+            return;
+        };
+        data.z_values = values;
+        self.problem = None;
+        self.write(now, kept, cx);
+    }
+
+    /// Write the values shown to the ECU. If it refuses, put back `before`
+    /// and the history as it was (`kept`), and say why.
+    fn write(&mut self, before: Vec<Vec<f64>>, kept: History, cx: &mut Context<Self>) {
+        let Some(data) = &self.data else {
+            return;
+        };
         let name = data.name.clone();
         let values = data.z_values.clone();
+        cx.emit(TableEvent::History);
         cx.notify();
         let written = self.backend.run(|b| async move {
             b.update_table_data(name, values)
@@ -310,7 +364,9 @@ impl TableView {
                     if let Some(data) = &mut this.data {
                         data.z_values = before;
                     }
+                    this.history = kept;
                     this.problem = Some(format!("Couldn't change the table: {e}"));
+                    cx.emit(TableEvent::History);
                     cx.notify();
                 }
             });
@@ -323,15 +379,15 @@ impl TableView {
             self.dragging = false;
             return;
         }
-        let selection = self.selection.extend_to(cell);
+        let selection = self.selection.clone().extend_to(cell);
         if selection != self.selection {
             self.selection = selection;
             cx.notify();
         }
     }
 
-    /// A header picks its whole row or column; Shift stretches the
-    /// selection to it.
+    /// A header picks its whole row or column; Shift adds it to what is
+    /// selected.
     fn press_header(
         &mut self,
         pick: Selection,
@@ -341,10 +397,7 @@ impl TableView {
     ) {
         window.focus(&self.focus, cx);
         self.selection = if e.modifiers.shift {
-            Selection {
-                anchor: self.selection.anchor,
-                focus: pick.focus,
-            }
+            self.selection.clone().add_block(pick)
         } else {
             pick
         };
@@ -372,6 +425,13 @@ impl TableView {
                 .find(|s| s.id == id)
                 .is_some_and(|s| hotkeys::keys(s, &custom).iter().any(|k| pressed(k, keys)))
         };
+        for (id, back) in [("table.undo", true), ("table.redo", false)] {
+            if bound(id) {
+                cx.stop_propagation();
+                self.walk(back, cx);
+                return;
+            }
+        }
         for (id, sign) in [("table.increase", 1.0), ("table.decrease", -1.0)] {
             if bound(id) {
                 cx.stop_propagation();
@@ -401,10 +461,10 @@ impl TableView {
         // "Up" is towards the top of the screen, whichever way Y runs.
         let up = if self.zero_at_bottom { 1 } else { -1 };
         let next = match keys.key.as_str() {
-            "left" => self.selection.moved(-1, 0, cols, rows, extend),
-            "right" => self.selection.moved(1, 0, cols, rows, extend),
-            "up" => self.selection.moved(0, up, cols, rows, extend),
-            "down" => self.selection.moved(0, -up, cols, rows, extend),
+            "left" => self.selection.clone().moved(-1, 0, cols, rows, extend),
+            "right" => self.selection.clone().moved(1, 0, cols, rows, extend),
+            "up" => self.selection.clone().moved(0, up, cols, rows, extend),
+            "down" => self.selection.clone().moved(0, -up, cols, rows, extend),
             "a" if keys.modifiers.secondary(cx) => Selection::all(cols, rows),
             "escape" => Selection::cell(self.selection.focus),
             _ => return,
@@ -645,15 +705,21 @@ impl Render for TableView {
         if self.data.is_some() {
             if let Some(text) = self.debug_edit.take() {
                 cx.defer_in(window, move |this, window, cx| {
-                    // LIBRETUNE_DEBUG_TABLE_SELECT=c0,r0,c1,r1 selects a
-                    // block first.
+                    // LIBRETUNE_DEBUG_TABLE_SELECT=c0,r0,c1,r1[,…] selects
+                    // a block first, each further four adding one.
                     let corners: Vec<usize> = std::env::var("LIBRETUNE_DEBUG_TABLE_SELECT")
                         .unwrap_or_default()
                         .split(',')
                         .filter_map(|n| n.trim().parse().ok())
                         .collect();
-                    if let [c0, r0, c1, r1] = corners[..] {
-                        this.selection = Selection::cell((c0, r0)).extend_to((c1, r1));
+                    for (i, block) in corners.chunks_exact(4).enumerate() {
+                        let pick =
+                            Selection::cell((block[0], block[1])).extend_to((block[2], block[3]));
+                        this.selection = if i == 0 {
+                            pick
+                        } else {
+                            this.selection.clone().add_block(pick)
+                        };
                     }
                     let enter = text.ends_with('!');
                     let typed = text.trim_end_matches('!');
@@ -669,6 +735,14 @@ impl Render for TableView {
                     if enter {
                         this.commit(true, window, cx);
                     }
+                    // LIBRETUNE_DEBUG_TABLE_UNDO=n then undoes n changes.
+                    let undo: usize = std::env::var("LIBRETUNE_DEBUG_TABLE_UNDO")
+                        .ok()
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                    for _ in 0..undo {
+                        this.walk(true, cx);
+                    }
                 });
             }
         }
@@ -678,6 +752,9 @@ impl Render for TableView {
             .key_context("TableEditor")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            // Edit › Undo / Redo in the menu bar.
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.walk(true, cx)))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| this.walk(false, cx)))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.dragging = false),

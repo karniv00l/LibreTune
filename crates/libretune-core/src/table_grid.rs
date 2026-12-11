@@ -64,76 +64,107 @@ pub fn data_row(display_row: usize, rows: usize, zero_at_bottom: bool) -> usize 
     }
 }
 
-/// The selected rectangle: from where it started (`anchor`) to where it
-/// is now (`focus`), both included.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A rectangle of cells by its corners: `(first col, first row)`,
+/// `(last col, last row)`.
+pub type Block = (Cell, Cell);
+
+/// The selected cells: the rectangle being drawn, from where it started
+/// (`anchor`) to where it is now (`focus`), both included, plus any blocks
+/// added before it with Shift (`kept`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection {
     pub anchor: Cell,
     pub focus: Cell,
+    pub kept: Vec<Block>,
 }
 
 impl Selection {
     pub fn cell(cell: Cell) -> Self {
+        Self::block(cell, cell)
+    }
+
+    fn block(anchor: Cell, focus: Cell) -> Self {
         Self {
-            anchor: cell,
-            focus: cell,
+            anchor,
+            focus,
+            kept: Vec::new(),
         }
     }
 
     /// Every cell of a `cols` × `rows` table.
     pub fn all(cols: usize, rows: usize) -> Self {
-        Self {
-            anchor: (0, 0),
-            focus: (cols.saturating_sub(1), rows.saturating_sub(1)),
-        }
+        Self::block((0, 0), (cols.saturating_sub(1), rows.saturating_sub(1)))
     }
 
     /// Column `col`, all its rows.
     pub fn column(col: usize, rows: usize) -> Self {
-        Self {
-            anchor: (col, 0),
-            focus: (col, rows.saturating_sub(1)),
-        }
+        Self::block((col, 0), (col, rows.saturating_sub(1)))
     }
 
     /// Row `row`, all its columns.
     pub fn row(row: usize, cols: usize) -> Self {
-        Self {
-            anchor: (0, row),
-            focus: (cols.saturating_sub(1), row),
-        }
+        Self::block((0, row), (cols.saturating_sub(1), row))
     }
 
-    /// The rectangle's corners: `(first col, first row)`, `(last col, last row)`.
-    pub fn bounds(&self) -> (Cell, Cell) {
+    /// The rectangle being drawn, by its corners.
+    pub fn bounds(&self) -> Block {
         let (ax, ay) = self.anchor;
         let (fx, fy) = self.focus;
         ((ax.min(fx), ay.min(fy)), (ax.max(fx), ay.max(fy)))
     }
 
+    /// Every block, the one being drawn last.
+    pub fn blocks(&self) -> impl Iterator<Item = Block> + '_ {
+        self.kept.iter().copied().chain(std::iter::once(self.bounds()))
+    }
+
     pub fn contains(&self, (col, row): Cell) -> bool {
-        let ((x0, y0), (x1, y1)) = self.bounds();
-        (x0..=x1).contains(&col) && (y0..=y1).contains(&row)
+        self.blocks().any(|((x0, y0), (x1, y1))| {
+            (x0..=x1).contains(&col) && (y0..=y1).contains(&row)
+        })
     }
 
+    /// How many cells, each counted once where blocks overlap.
     pub fn count(&self) -> usize {
-        let ((x0, y0), (x1, y1)) = self.bounds();
-        (x1 - x0 + 1) * (y1 - y0 + 1)
+        if self.kept.is_empty() {
+            let ((x0, y0), (x1, y1)) = self.bounds();
+            return (x1 - x0 + 1) * (y1 - y0 + 1);
+        }
+        self.cells().len()
     }
 
-    /// Every selected cell, row by row.
+    /// Every selected cell once, row by row.
     pub fn cells(&self) -> Vec<Cell> {
-        let ((x0, y0), (x1, y1)) = self.bounds();
-        (y0..=y1)
-            .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
-            .collect()
+        let mut cells: std::collections::BTreeSet<(usize, usize)> = Default::default();
+        for ((x0, y0), (x1, y1)) in self.blocks() {
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    cells.insert((y, x));
+                }
+            }
+        }
+        cells.into_iter().map(|(y, x)| (x, y)).collect()
     }
 
-    /// Stretch to `cell`, keeping where it started (Shift+click, drag).
+    /// Stretch the rectangle being drawn to `cell`, keeping where it
+    /// started (drag, Shift+arrow).
     pub fn extend_to(self, cell: Cell) -> Self {
         Self {
-            anchor: self.anchor,
             focus: cell,
+            ..self
+        }
+    }
+
+    /// Keep what is selected and start a new block at `pick` (Shift+click,
+    /// Shift on a header); a drag then stretches the new one.
+    pub fn add_block(mut self, pick: Selection) -> Self {
+        let current = self.bounds();
+        self.kept.retain(|b| *b != current);
+        self.kept.push(current);
+        Self {
+            anchor: pick.anchor,
+            focus: pick.focus,
+            kept: self.kept,
         }
     }
 
@@ -161,7 +192,51 @@ impl Selection {
         Self {
             anchor: fit(self.anchor),
             focus: fit(self.focus),
+            kept: self.kept.into_iter().map(|(a, b)| (fit(a), fit(b))).collect(),
         }
+    }
+}
+
+/// How many changes one table can step back through.
+pub const HISTORY_LIMIT: usize = 200;
+
+/// Undo and redo for one table: its values before each change.
+#[derive(Debug, Clone, Default)]
+pub struct History {
+    undo: Vec<Vec<Vec<f64>>>,
+    redo: Vec<Vec<Vec<f64>>>,
+}
+
+impl History {
+    /// A change was made; `before` is what the table held. Ends any redo.
+    pub fn record(&mut self, before: Vec<Vec<f64>>) {
+        self.undo.push(before);
+        if self.undo.len() > HISTORY_LIMIT {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    /// The values to go back to, given what the table holds `now`.
+    pub fn undo(&mut self, now: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
+        let back = self.undo.pop()?;
+        self.redo.push(now.to_vec());
+        Some(back)
+    }
+
+    /// The values an undo left, given what the table holds `now`.
+    pub fn redo(&mut self, now: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
+        let forward = self.redo.pop()?;
+        self.undo.push(now.to_vec());
+        Some(forward)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
     }
 }
 
@@ -295,7 +370,7 @@ mod tests {
     #[test]
     fn arrows_move_or_extend_and_stop_at_the_edges() {
         let s = Selection::cell((0, 0));
-        assert_eq!(s.moved(-1, -1, 4, 3, false), Selection::cell((0, 0)));
+        assert_eq!(s.clone().moved(-1, -1, 4, 3, false), Selection::cell((0, 0)));
         let s = s.moved(1, 0, 4, 3, false);
         assert_eq!(s, Selection::cell((1, 0)));
         let s = s.moved(5, 5, 4, 3, true);
@@ -352,5 +427,47 @@ mod tests {
         assert_eq!(z, vec![vec![2.0, 100.0]]);
         adjust_cells(&mut z, &Selection::cell((0, 0)), 0.0, 100.0, |v| v - 5.0);
         assert_eq!(z[0][0], 0.0);
+    }
+
+    #[test]
+    fn shift_adds_blocks_and_a_plain_move_starts_again() {
+        let picked = Selection::cell((0, 0))
+            .extend_to((1, 1))
+            .add_block(Selection::cell((3, 3)))
+            .extend_to((4, 3));
+        assert_eq!(picked.count(), 4 + 2);
+        assert!(picked.contains((1, 1)) && picked.contains((4, 3)));
+        assert!(!picked.contains((2, 2)));
+        assert_eq!(
+            picked.cells(),
+            vec![(0, 0), (1, 0), (0, 1), (1, 1), (3, 3), (4, 3)]
+        );
+        // Overlapping blocks count each cell once.
+        let overlap = Selection::all(2, 2).add_block(Selection::row(1, 3));
+        assert_eq!(overlap.count(), 5);
+        // Shift+arrow stretches the newest block; a plain arrow drops them all.
+        assert_eq!(picked.clone().moved(0, 1, 9, 9, true).count(), 4 + 4);
+        assert_eq!(picked.moved(0, 1, 9, 9, false).count(), 1);
+    }
+
+    #[test]
+    fn undo_and_redo_walk_the_changes() {
+        let mut history = History::default();
+        let (a, b, c) = (vec![vec![1.0]], vec![vec![2.0]], vec![vec![3.0]]);
+        assert!(!history.can_undo());
+        history.record(a.clone());
+        history.record(b.clone());
+        assert_eq!(history.undo(&c), Some(b.clone()));
+        assert_eq!(history.undo(&b), Some(a.clone()));
+        assert_eq!(history.undo(&a), None);
+        assert_eq!(history.redo(&a), Some(b.clone()));
+        assert!(history.can_redo());
+        // A new change ends the redo.
+        history.record(b);
+        assert!(!history.can_redo());
+        for _ in 0..HISTORY_LIMIT + 5 {
+            history.record(a.clone());
+        }
+        assert_eq!(history.undo.len(), HISTORY_LIMIT);
     }
 }

@@ -297,7 +297,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         G::TableEditing,
         S::Table,
         &["secondary-z"],
-        M2,
+        None,
     ),
     s(
         "table.redo",
@@ -305,7 +305,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         G::TableEditing,
         S::Table,
         &["secondary-shift-z"],
-        M2,
+        None,
     ),
     s(
         "table.set_equal",
@@ -321,7 +321,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         G::TableEditing,
         S::Table,
         &[">", "."],
-        M2,
+        None,
     ),
     s(
         "table.decrease",
@@ -329,7 +329,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         G::TableEditing,
         S::Table,
         &["<", ","],
-        M2,
+        None,
     ),
     s(
         "table.scale",

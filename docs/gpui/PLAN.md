@@ -48,7 +48,8 @@ INI name (`Table:veTableTbl`), sidebar entry or not;
 `LIBRETUNE_DEBUG_TABLE_SCROLL=300,400` starts its values scrolled, to see
 the headers follow. `LIBRETUNE_DEBUG_TABLE_EDIT=55.5` types into the
 first cell once a table loads (`55.5!` also presses Enter), one key at a time;
-`LIBRETUNE_DEBUG_TABLE_SELECT=c0,r0,c1,r1` selects a block first. `LIBRETUNE_DEBUG_PANIC=1` crashes two
+`LIBRETUNE_DEBUG_TABLE_SELECT=c0,r0,c1,r1[,…]` selects a block first (each
+further four add one); `LIBRETUNE_DEBUG_TABLE_UNDO=n` then undoes n changes. `LIBRETUNE_DEBUG_PANIC=1` crashes two
 seconds after start, to see the crash report at the next start. The appearance is saved in `appearance.json` in the
 app data folder.
 
@@ -222,7 +223,9 @@ decides what the engine runs after the next key-off and flash wears.
 - Two states, shown in the title bar next to Burn and in the status bar:
   kept here (always) and in the ECU (after a burn).
 - The log, grouping and markers are built in the backend first (M5); the
-  table editor (M2) gets its undo from it. Open: the connect prompt when
+  table editor (M2) gets its undo from it. Until then each table keeps its
+  own undo (core `table_grid::History`), which the title bar's buttons and
+  ⌘Z / ⇧⌘Z use for the focused pane's table. Open: the connect prompt when
   the ECU's tune differs, and compacting old entries into daily snapshots.
 
 ### Redrawing (live data)

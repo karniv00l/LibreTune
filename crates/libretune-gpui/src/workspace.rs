@@ -43,7 +43,7 @@ use crate::readouts::{
 };
 use crate::settings_model::Section;
 use crate::settings_view::SettingsView;
-use crate::table_view::TableView;
+use crate::table_view::{TableEvent, TableView};
 use crate::tabs::Content;
 use crate::theme::text;
 use crate::ui::motion::{self, appear, fade_in, sliding, Axis as MotionAxis};
@@ -92,6 +92,8 @@ pub struct Workspace {
     /// The open table tabs' views, by table name: kept while a tab shows
     /// the table (in any pane), so its selection and scroll survive.
     tables: HashMap<String, Entity<TableView>>,
+    /// Each table view's events: its undo/redo changed (the title bar).
+    table_events: HashMap<String, Subscription>,
     /// For each open dialog tab, the table it is built around, once the
     /// backend has said (`None`: none). Until M3 draws dialogs, such a
     /// dialog shows its table.
@@ -222,6 +224,7 @@ impl Workspace {
             nodes: Vec::new(),
             search_index: HashMap::new(),
             tables: HashMap::new(),
+            table_events: HashMap::new(),
             dialog_tables: HashMap::new(),
             found: menu_tree::Found::default(),
             tree,
@@ -938,12 +941,34 @@ impl Workspace {
             }
         }
         self.tables.retain(|target, _| tables.contains(target));
+        self.table_events
+            .retain(|target, _| tables.contains(target));
         for target in tables {
             if !self.tables.contains_key(&target) {
                 let backend = self.backend.clone();
                 let view = cx.new(|cx| TableView::new(backend, target.clone(), cx));
+                let events = cx.subscribe(&view, |_, _, event: &TableEvent, cx| match event {
+                    TableEvent::History => cx.notify(),
+                });
+                self.table_events.insert(target.clone(), events);
                 self.tables.insert(target, view);
             }
+        }
+    }
+
+    /// The table the focused pane shows, directly or as its dialog's.
+    fn active_table(&self) -> Option<Entity<TableView>> {
+        let tab = self.panes.tabs(self.panes.focused())?.active()?;
+        match &tab.content {
+            Content::Ini {
+                kind: Kind::Table,
+                target,
+            } => self.tables.get(target).cloned(),
+            Content::Ini {
+                kind: Kind::Dialog,
+                target,
+            } => self.dialog_table_view(target),
+            _ => None,
         }
     }
 
@@ -1238,23 +1263,33 @@ impl Workspace {
                 // No Save button: changes are kept as they happen (M5).
                 .child(burn_button(fit.burn_label, &lt))
                 .when(fit.history, |row| {
+                    // Undo and redo follow the table in the focused pane
+                    // (one history for the whole tune comes with M5).
+                    let table = self.active_table();
+                    let (can_undo, can_redo) = table
+                        .as_ref()
+                        .map(|t| {
+                            let t = t.read(cx);
+                            (t.can_undo(), t.can_redo())
+                        })
+                        .unwrap_or((false, false));
+                    let walk = |back: bool| {
+                        let table = table.clone();
+                        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                            if let Some(table) = &table {
+                                table.update(cx, |t, cx| t.walk(back, cx));
+                            }
+                        }
+                    };
                     row.child(bar_separator(&lt))
-                        .child(bar_button(
-                            "undo",
-                            icon::UNDO,
-                            None,
-                            "Undo (M2)",
-                            false,
-                            &lt,
-                        ))
-                        .child(bar_button(
-                            "redo",
-                            icon::REDO,
-                            None,
-                            "Redo (M2)",
-                            false,
-                            &lt,
-                        ))
+                        .child(
+                            bar_button("undo", icon::UNDO, None, "Undo", can_undo, &lt)
+                                .when(can_undo, |b| b.on_click(walk(true))),
+                        )
+                        .child(
+                            bar_button("redo", icon::REDO, None, "Redo", can_redo, &lt)
+                                .when(can_redo, |b| b.on_click(walk(false))),
+                        )
                 })
                 .child(bar_separator(&lt))
                 .child(
