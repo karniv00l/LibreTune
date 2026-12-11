@@ -1,0 +1,62 @@
+# GPUI migration plan
+
+Replace the Tauri + React UI with a native Rust UI built on
+[gpui-kit](https://github.com/longbridge/gpui-kit), on top of the
+Tauri-free `libretune-backend` crate (step 1, merged as #393–#422).
+
+## How we work
+
+- All GPUI work lives on one long-lived branch, `gpui`, pushed to the
+  maintainer's fork after every working session. No pull requests until the
+  whole migration is done; then one PR (or a split) and the licence change.
+- Main is merged in about weekly. Never rebased, never force-pushed.
+- The Tauri app is left untouched on this branch until the switch-over, so
+  merges from main stay clean. The new UI is its own crate,
+  `crates/libretune-gpui`.
+- gpui-kit is pinned (`=0.13.0`, on gpui `=0.3.0`) and bumped on purpose.
+- Logic stays in `libretune-backend` / `libretune-core`; the UI crate only
+  draws and forwards.
+- Every milestone ends with a build the maintainer tests by hand.
+- `parity.md` lists every screen, dialog and command of the current app.
+  "Done" means every line is ticked.
+
+## Look
+
+The design system on the mock canvas (`lt.css`) is the source of the theme
+values: Graphite (night) with a day palette, Ink and Light variants, a
+comfortable/compact density switch, an accent seed the palette is derived
+from, and overridable meaning colours (ok/warn/danger). No duplicated menus:
+INI `[Menu]` entries live only in the sidebar tree; app menus are in the macOS
+system menu bar, or in the custom title bar on Windows and Linux.
+
+## Milestones
+
+| # | What | Done when |
+|---|---|---|
+| M0 | Skeleton: window, theme from the design tokens, backend bridge (`Host` events become UI updates, coalesced to one per frame) | A window shows the project name and live RPM from the simulator |
+| M1 | App frame: native macOS menu bar / title-bar menus elsewhere, toolbar, sidebar tree from the INI with icons, tabs, status bar, theme settings | Every sidebar item opens something, even a placeholder |
+| M2 | Table editor (VE first): heatmap, Set Equal / Scale / Interpolate / Smooth / Re-bin, copy/paste, keyboard, live cursor and trail, undo, burn, `.table` import/export, 2D curves | VE table edited against the simulator and burned |
+| M3 | INI dialogs: every field type, enable conditions, panels, indicator panels, synthesized `std_*` panels | Most of the sidebar tree works |
+| M4 | Dashboard: all 13 gauge types, `.dash` import, designer mode | The three default dashboards match today's |
+| M5 | Project and connection flows: welcome / project picker, new project, connect wizard, signature mismatch, ECU sync, restore points, tune history, TS project import | A full new-project-to-tuning loop |
+| M6 | Logging: data log + playback, log charts, tooth / composite logger | |
+| M7 | AutoTune and the AFR delay test | |
+| M8 | The rest: AI assistant, MCP settings, firmware update, console, Lua editor, WASM plugins, math channels, dyno, 3D table, manual viewer, i18n | `parity.md` complete |
+| M9 | Workspace: command palette (#423), drag/split panes and pop-outs (#424), save prompt on quit (rest of #425) | |
+| M10 | Hardware pass (FOME board, Speeduino), remove Tauri, relicense, PR | |
+
+## Early risks
+
+- **Disk**: GPUI's dependency tree is large; the worktree may share a build
+  folder.
+- **Realtime rate**: updates are coalesced per frame so the UI keeps up with
+  the ECU's full stream rate.
+- **gpui-kit's table**: if it can't do a cell-editable heatmap grid, M2 draws
+  its own grid with GPUI directly.
+
+## Testing
+
+- Logic and view state: GPUI's headless test context, against the backend's
+  ECU simulator.
+- Looks: screenshots of the app's own window (`screencapture -l`), plus a
+  manual test by the maintainer at every milestone.
