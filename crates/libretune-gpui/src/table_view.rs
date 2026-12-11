@@ -22,6 +22,7 @@ use crate::ui::{
     CELL_MAX_W, CELL_MIN_W, HEAD_W,
 };
 use crate::units::Units;
+use gpui_kit::component::tooltip::Tooltip;
 
 /// How many heat colours the design has (`.h0`–`.h7`).
 const HEAT_STEPS: usize = 8;
@@ -213,7 +214,16 @@ impl TableView {
         };
         let offset = self.scroll.offset();
 
+        // The corner has room for short names only: the whole of both
+        // on hover.
+        let axes = SharedString::from(format!(
+            "{} across · {} down",
+            axis_title(&data.x_axis_name, &x.units),
+            axis_title(&data.y_axis_name, &y.units),
+        ));
         let corner = grid_corner(&data.x_axis_name, &data.y_axis_name, lt)
+            .id("table-axes")
+            .tooltip(move |window, cx| Tooltip::new(axes.clone()).build(window, cx))
             .w(px(HEAD_W))
             .h(px(row_h))
             .flex_shrink_0();
@@ -470,5 +480,15 @@ impl Shown {
 
     fn value(&self, value: f64) -> f64 {
         self.conversion.map_or(value, |c| c.apply(value))
+    }
+}
+
+/// An axis' name with its units, unless the name already says them:
+/// "Fueling Load (kPa)", but just "RPM".
+fn axis_title(name: &str, units: &str) -> String {
+    if units.is_empty() || name.to_lowercase().contains(&units.to_lowercase()) {
+        name.to_string()
+    } else {
+        format!("{name} ({units})")
     }
 }
