@@ -1,20 +1,26 @@
 //! LibreTune's native desktop UI (work in progress; see docs/gpui/PLAN.md).
 
+mod app_menus;
+mod assets;
 mod bridge;
+mod look;
+mod menu_tree;
 mod readouts;
+mod settings_view;
+mod tabs;
 mod theme;
 mod workspace;
 
 use std::sync::Arc;
 
+use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use libretune_backend::Backend;
 
+use crate::app_menus::*;
 use crate::bridge::{BackendHandle, GpuiHost, Paths};
-use crate::theme::Appearance;
+use crate::look::{AppData, Density, Look, Mode, TextSize};
 use crate::workspace::Workspace;
-
-actions!(libretune, [Quit]);
 
 fn main() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -22,48 +28,68 @@ fn main() {
         .thread_name("libretune-backend")
         .build()
         .expect("start the backend's tokio runtime");
-    let (host, events) = GpuiHost::new(Paths::for_this_app());
+    let paths = Paths::for_this_app();
+    let app_data = paths.app_data.clone();
+    let (host, events) = GpuiHost::new(paths);
     let backend = BackendHandle::new(Arc::new(Backend::new(host)), runtime.handle().clone());
 
-    gpui_kit::application().run(move |cx| {
-        gpui_kit::init(cx);
-        // Follows the system until M1 adds the setting. LIBRETUNE_APPEARANCE
-        // (night / day) overrides it, for checking both palettes.
-        let appearance = match std::env::var("LIBRETUNE_APPEARANCE").as_deref() {
-            Ok("day") => Appearance::Day,
-            Ok("night") => Appearance::Night,
-            _ => match cx.window_appearance() {
-                WindowAppearance::Light | WindowAppearance::VibrantLight => Appearance::Day,
-                WindowAppearance::Dark | WindowAppearance::VibrantDark => Appearance::Night,
-            },
-        };
-        theme::install(appearance, cx);
+    gpui_kit::application()
+        .with_assets(assets::AppAssets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            let mut look = Look::load(&app_data);
+            // LIBRETUNE_APPEARANCE=night|day overrides the saved mode for this run.
+            match std::env::var("LIBRETUNE_APPEARANCE").as_deref() {
+                Ok("night") => look.mode = Mode::Night,
+                Ok("day") => look.mode = Mode::Day,
+                _ => {}
+            }
+            cx.set_global(AppData(app_data));
+            look::apply(look, cx.window_appearance(), cx);
 
-        // M1 replaces this with the full app menus (File, Edit, View, Tools, Help).
-        cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-        cx.set_menus(vec![Menu::new("LibreTune").items([MenuItem::action("Quit LibreTune", Quit)])]);
-        // One main window: closing it quits, as the Tauri app does.
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
+            app_actions(cx);
+            cx.bind_keys(key_bindings());
+            cx.set_menus(menus());
+            #[cfg(not(target_os = "macos"))]
+            gpui_kit::component::GlobalState::global_mut(cx)
+                .set_app_menus(menus().into_iter().map(|m| m.owned()).collect());
+            // One main window: closing it quits, as the Tauri app does.
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(800.)), cx)),
+                window_min_size: Some(size(px(720.), px(480.))),
+                ..TitleBar::window_options()
+            };
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| Workspace::new(backend, events, window, cx))
+            })
+            .detach();
+            cx.activate(true);
+        });
+    drop(runtime);
+}
+
+/// App-wide actions: the ones that don't need the window.
+fn app_actions(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &TextLarger, cx| look::change(cx, |l| l.text_size = l.text_size.step(1)));
+    cx.on_action(|_: &TextSmaller, cx| look::change(cx, |l| l.text_size = l.text_size.step(-1)));
+    cx.on_action(|_: &TextReset, cx| look::change(cx, |l| l.text_size = TextSize::Default));
+    cx.on_action(|_: &ToggleCompact, cx| {
+        look::change(cx, |l| {
+            l.density = match l.density {
+                Density::Comfortable => Density::Compact,
+                Density::Compact => Density::Comfortable,
             }
         })
-        .detach();
-
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(720.)), cx)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("LibreTune".into()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, move |_, cx| {
-            cx.new(|cx| Workspace::new(backend, events, cx))
-        })
-        .detach();
-        cx.activate(true);
     });
-    drop(runtime);
+    cx.on_action(|_: &AppearanceSystem, cx| look::change(cx, |l| l.mode = Mode::System));
+    cx.on_action(|_: &AppearanceNight, cx| look::change(cx, |l| l.mode = Mode::Night));
+    cx.on_action(|_: &AppearanceDay, cx| look::change(cx, |l| l.mode = Mode::Day));
 }

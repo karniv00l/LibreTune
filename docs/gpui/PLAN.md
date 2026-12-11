@@ -23,9 +23,14 @@ Tauri-free `libretune-backend` crate (step 1, merged as #393–#422).
 ## Running
 
 ```bash
-cargo run -p libretune-gpui          # follows the system's night/day setting
-LIBRETUNE_APPEARANCE=day cargo run -p libretune-gpui
+cargo run -p libretune-gpui          # uses the saved appearance (Settings, ⌘,)
+LIBRETUNE_APPEARANCE=day cargo run -p libretune-gpui   # night/day for this run only
+LIBRETUNE_DEBUG_OPEN="Settings,Trigger" cargo run -p libretune-gpui
 ```
+
+`LIBRETUNE_DEBUG_OPEN` (debug builds only) opens tabs at start by sidebar
+label, for screenshots. The appearance is saved in `appearance.json` in the
+app data folder.
 
 Until M5 adds the project picker it starts the built-in demo ECU. It keeps
 its settings and projects in folders of its own (`LibreTune-gpui` in the app
@@ -40,6 +45,17 @@ data folder, `LibreTuneProjects-gpui` in Documents), never the Tauri app's.
   After the first hand test: ⌘Q quits (native app menu), closing the
   window quits, and text is one step larger (body 14, labels 13). M1 adds a
   text-size setting on top.
+- **M1 built (2026-12-11), waiting for the hand test**: unified title bar
+  (sidebar toggle, ECU name, connection pill, save/burn/settings), sidebar
+  tree from the INI `[Menu]` (hidden entries left out, disabled ones greyed,
+  icons for dialog/table/curve/built-in/help), tabs (open or switch, close,
+  ⌘W, Ctrl+Tab), a placeholder for each kind naming the milestone that brings
+  it, status bar with labelled channels. App menus File/Edit/View/ECU/Help:
+  the system menu bar on macOS, gpui-kit's `AppMenuBar` in the title bar
+  elsewhere; commands of later milestones show greyed out. Settings →
+  Appearance: Graphite/Ink, follow system/night/day (follows system changes
+  live), comfortable/compact, four text sizes (also ⌘+/⌘−/⌘0), accent.
+  Not yet seen: the Windows/Linux title-bar menus (no machine here).
 
 ## Look
 

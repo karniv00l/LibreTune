@@ -1,0 +1,148 @@
+//! The app's menus (File, Edit, View, Tools, Help), actions and shortcuts.
+//!
+//! Only app commands live here; the INI's menus are in the sidebar. On macOS
+//! these are the system menu bar; on Windows and Linux the title bar shows
+//! them (gpui-kit's `AppMenuBar` reads the same list). An action with no
+//! handler yet is shown greyed out: that is how later milestones' commands
+//! appear before they exist.
+
+use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+use gpui_kit::*;
+
+actions!(
+    libretune,
+    [
+        // App
+        Quit,
+        About,
+        OpenSettings,
+        // File (M5 wires the project and tune commands)
+        NewProject,
+        OpenProject,
+        CloseProject,
+        SaveTune,
+        SaveTuneAs,
+        LoadTune,
+        BurnTune,
+        CloseTab,
+        // ECU (M5)
+        Connect,
+        Disconnect,
+        // View
+        ToggleSidebar,
+        NextTab,
+        PreviousTab,
+        TextLarger,
+        TextSmaller,
+        TextReset,
+        ToggleCompact,
+        AppearanceSystem,
+        AppearanceNight,
+        AppearanceDay,
+        // Help (M8)
+        UserManual,
+    ]
+);
+
+/// `primary!("q", Quit)`: ⌘Q on macOS, Ctrl+Q elsewhere.
+macro_rules! primary {
+    ($keys:literal, $action:expr) => {
+        if cfg!(target_os = "macos") {
+            KeyBinding::new(concat!("cmd-", $keys), $action, None)
+        } else {
+            KeyBinding::new(concat!("ctrl-", $keys), $action, None)
+        }
+    };
+}
+
+pub fn key_bindings() -> Vec<KeyBinding> {
+    vec![
+        primary!("q", Quit),
+        primary!(",", OpenSettings),
+        primary!("n", NewProject),
+        primary!("o", OpenProject),
+        primary!("s", SaveTune),
+        primary!("shift-s", SaveTuneAs),
+        primary!("b", BurnTune),
+        primary!("w", CloseTab),
+        primary!("shift-c", Connect),
+        primary!("shift-d", Disconnect),
+        primary!("\\", ToggleSidebar),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+        primary!("=", TextLarger),
+        primary!("shift-=", TextLarger),
+        primary!("-", TextSmaller),
+        primary!("0", TextReset),
+    ]
+}
+
+pub fn menus() -> Vec<Menu> {
+    vec![
+        Menu::new("LibreTune").items([
+            MenuItem::action("About LibreTune", About),
+            MenuItem::separator(),
+            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::separator(),
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action("Quit LibreTune", Quit),
+        ]),
+        Menu::new("File").items([
+            MenuItem::action("New Project…", NewProject),
+            MenuItem::action("Open Project…", OpenProject),
+            MenuItem::action("Close Project", CloseProject),
+            MenuItem::separator(),
+            MenuItem::action("Save Tune", SaveTune),
+            MenuItem::action("Save Tune As…", SaveTuneAs),
+            MenuItem::action("Load Tune…", LoadTune),
+            MenuItem::separator(),
+            MenuItem::action("Burn to ECU", BurnTune),
+            MenuItem::separator(),
+            MenuItem::action("Close Tab", CloseTab),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Toggle Sidebar", ToggleSidebar),
+            MenuItem::separator(),
+            MenuItem::action("Next Tab", NextTab),
+            MenuItem::action("Previous Tab", PreviousTab),
+            MenuItem::separator(),
+            MenuItem::action("Bigger Text", TextLarger),
+            MenuItem::action("Smaller Text", TextSmaller),
+            MenuItem::action("Default Text Size", TextReset),
+            MenuItem::action("Compact Layout", ToggleCompact),
+            MenuItem::separator(),
+            MenuItem::submenu(Menu::new("Appearance").items([
+                MenuItem::action("Follow System", AppearanceSystem),
+                MenuItem::action("Night", AppearanceNight),
+                MenuItem::action("Day", AppearanceDay),
+            ])),
+        ]),
+        Menu::new("ECU").items([
+            MenuItem::action("Connect…", Connect),
+            MenuItem::action("Disconnect", Disconnect),
+        ]),
+        Menu::new("Help").items([MenuItem::action("User Manual", UserManual)]),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{key_bindings, menus};
+
+    #[test]
+    fn every_shortcut_parses_and_every_menu_has_items() {
+        // KeyBinding::new panics on a keystroke gpui can't read.
+        assert!(key_bindings().len() > 10);
+        assert!(menus().iter().all(|m| !m.items.is_empty()));
+    }
+}

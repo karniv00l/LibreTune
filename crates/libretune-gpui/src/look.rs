@@ -1,0 +1,338 @@
+//! The user's appearance choices (theme, night/day, density, text size,
+//! accent) and applying them to the running app.
+//!
+//! Saved as `appearance.json` in the app's data folder. These are UI-only
+//! preferences, like the React app's local storage, so they live here rather
+//! than in the backend's settings.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use gpui_kit::component::theme::{Theme, ThemeMode};
+use gpui_kit::{px, App, Global, Pixels, WindowAppearance};
+use serde::{Deserialize, Serialize};
+
+use crate::theme::{
+    text, Accent, Colors, Metrics, Palette, COMFORTABLE, COMPACT, GRAPHITE_DAY, GRAPHITE_NIGHT,
+    INK_DAY, INK_NIGHT,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Variant {
+    #[default]
+    Graphite,
+    Ink,
+}
+
+/// Night, day, or whatever the system uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    System,
+    Night,
+    Day,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Density {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextSize {
+    Small,
+    #[default]
+    Default,
+    Large,
+    Larger,
+}
+
+impl TextSize {
+    pub const ALL: [TextSize; 4] = [
+        TextSize::Small,
+        TextSize::Default,
+        TextSize::Large,
+        TextSize::Larger,
+    ];
+
+    /// One size bigger (`steps` > 0) or smaller, stopping at the ends.
+    pub fn step(self, steps: i32) -> Self {
+        let at = Self::ALL.iter().position(|t| *t == self).unwrap_or(1) as i32;
+        Self::ALL[(at + steps).clamp(0, Self::ALL.len() as i32 - 1) as usize]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TextSize::Small => "Small",
+            TextSize::Default => "Default",
+            TextSize::Large => "Large",
+            TextSize::Larger => "Larger",
+        }
+    }
+
+    pub fn scale(self) -> f32 {
+        match self {
+            TextSize::Small => 0.93,
+            TextSize::Default => 1.0,
+            TextSize::Large => 1.1,
+            TextSize::Larger => 1.2,
+        }
+    }
+}
+
+/// Everything the user can choose about the look.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    pub variant: Variant,
+    pub mode: Mode,
+    pub density: Density,
+    pub text_size: TextSize,
+    /// The accent seed (`#rrggbb`); `None` keeps the theme's own.
+    pub accent: Option<String>,
+}
+
+impl Look {
+    pub fn path(app_data: &Path) -> PathBuf {
+        app_data.join("appearance.json")
+    }
+
+    /// The saved look, or the default when there is none or it can't be read.
+    pub fn load(app_data: &Path) -> Self {
+        std::fs::read_to_string(Self::path(app_data))
+            .ok()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, app_data: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(app_data)?;
+        let json = serde_json::to_string_pretty(self).expect("a Look always serializes");
+        std::fs::write(Self::path(app_data), json)
+    }
+
+    /// Whether this look is drawn dark, given the system's appearance.
+    pub fn is_night(&self, system: WindowAppearance) -> bool {
+        match self.mode {
+            Mode::Night => true,
+            Mode::Day => false,
+            Mode::System => matches!(
+                system,
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            ),
+        }
+    }
+
+    /// The (night, day) palettes of the chosen theme.
+    pub fn palettes(&self) -> (Palette, Palette) {
+        match self.variant {
+            Variant::Graphite => (GRAPHITE_NIGHT, GRAPHITE_DAY),
+            Variant::Ink => (INK_NIGHT, INK_DAY),
+        }
+    }
+
+    pub fn metrics(&self) -> Metrics {
+        match self.density {
+            Density::Comfortable => COMFORTABLE,
+            Density::Compact => COMPACT,
+        }
+    }
+
+    /// Body text size in px: compact is a step smaller (`--fs-body`), then
+    /// the user's text size scales everything.
+    pub fn body_px(&self) -> f32 {
+        let base = match self.density {
+            Density::Comfortable => text::BODY,
+            Density::Compact => text::BODY - 1.0,
+        };
+        base * self.text_size.scale()
+    }
+}
+
+/// What LibreTune's own views draw with: the resolved look. Set by [`apply`].
+#[derive(Debug, Clone)]
+pub struct Lt {
+    pub look: Look,
+    pub colors: Colors,
+    pub metrics: Metrics,
+}
+
+impl Global for Lt {}
+
+impl Lt {
+    pub fn get(cx: &App) -> &Lt {
+        cx.global::<Lt>()
+    }
+
+    /// A text size from [`text`], scaled for density and the user's choice.
+    pub fn text(&self, base: f32) -> Pixels {
+        px(base * self.look.body_px() / text::BODY)
+    }
+}
+
+/// Where the look is saved: the app's data folder. Set once at startup.
+pub struct AppData(pub PathBuf);
+
+impl Global for AppData {}
+
+/// Change the look, save it, and apply it. Saving is best-effort: a look that
+/// can't be written still applies for this session.
+pub fn change(cx: &mut App, edit: impl FnOnce(&mut Look)) {
+    let mut look = Lt::get(cx).look.clone();
+    edit(&mut look);
+    if look == Lt::get(cx).look {
+        return;
+    }
+    if let Some(AppData(dir)) = cx.try_global::<AppData>() {
+        if let Err(e) = look.save(dir) {
+            eprintln!("could not save the appearance: {e}");
+        }
+    }
+    let system = cx.window_appearance();
+    apply(look, system, cx);
+}
+
+/// Apply `look` to the whole app: gpui-kit's theme (for its components) and
+/// [`Lt`] (for ours). Every window redraws.
+pub fn apply(look: Look, system: WindowAppearance, cx: &mut App) {
+    let (night, day) = look.palettes();
+    let night_accent = look
+        .accent
+        .as_deref()
+        .and_then(|seed| Accent::derive(seed, true));
+    let day_accent = look
+        .accent
+        .as_deref()
+        .and_then(|seed| Accent::derive(seed, false));
+    let font_size = look.body_px();
+    let night_config =
+        Rc::new(night.theme_config("LibreTune Night", night_accent.as_ref(), font_size));
+    let day_config = Rc::new(day.theme_config("LibreTune Day", day_accent.as_ref(), font_size));
+    Theme::update(cx, |theme| {
+        theme.dark_theme = night_config;
+        theme.light_theme = day_config;
+    });
+    let is_night = look.is_night(system);
+    let colors = if is_night {
+        Colors::new(&night, night_accent.as_ref())
+    } else {
+        Colors::new(&day, day_accent.as_ref())
+    };
+    let metrics = look.metrics();
+    cx.set_global(Lt {
+        look,
+        colors,
+        metrics,
+    });
+    Theme::change(
+        if is_night {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
+    cx.refresh_windows();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Density, Look, Mode, TextSize, Variant};
+    use crate::theme::{text, COMPACT, INK_NIGHT};
+    use gpui_kit::WindowAppearance;
+
+    #[test]
+    fn the_default_look_is_graphite_following_the_system() {
+        let look = Look::default();
+        assert_eq!(
+            (look.variant, look.mode, look.density, look.text_size),
+            (
+                Variant::Graphite,
+                Mode::System,
+                Density::Comfortable,
+                TextSize::Default
+            )
+        );
+        assert!(look.is_night(WindowAppearance::Dark));
+        assert!(!look.is_night(WindowAppearance::Light));
+        assert_eq!(look.body_px(), text::BODY);
+    }
+
+    #[test]
+    fn text_size_steps_stop_at_the_ends() {
+        assert_eq!(TextSize::Default.step(1), TextSize::Large);
+        assert_eq!(TextSize::Default.step(-1), TextSize::Small);
+        assert_eq!(TextSize::Larger.step(1), TextSize::Larger);
+        assert_eq!(TextSize::Small.step(-5), TextSize::Small);
+        assert!(TextSize::ALL.iter().all(|t| !t.label().is_empty()));
+    }
+
+    #[test]
+    fn a_fixed_mode_ignores_the_system() {
+        let night = Look {
+            mode: Mode::Night,
+            ..Look::default()
+        };
+        let day = Look {
+            mode: Mode::Day,
+            ..Look::default()
+        };
+        assert!(night.is_night(WindowAppearance::Light));
+        assert!(!day.is_night(WindowAppearance::VibrantDark));
+    }
+
+    #[test]
+    fn density_and_text_size_set_the_body_size() {
+        let compact = Look {
+            density: Density::Compact,
+            ..Look::default()
+        };
+        assert_eq!(compact.metrics(), COMPACT);
+        assert_eq!(compact.body_px(), text::BODY - 1.0);
+        let larger = Look {
+            text_size: TextSize::Larger,
+            ..Look::default()
+        };
+        assert!((larger.body_px() - text::BODY * 1.2).abs() < 1e-4);
+        let ink = Look {
+            variant: Variant::Ink,
+            ..Look::default()
+        };
+        assert_eq!(ink.palettes().0, INK_NIGHT);
+    }
+
+    #[test]
+    fn a_look_survives_a_save_and_load() {
+        let dir = std::env::temp_dir().join(format!("lt-look-{}", std::process::id()));
+        let look = Look {
+            variant: Variant::Ink,
+            mode: Mode::Day,
+            density: Density::Compact,
+            text_size: TextSize::Large,
+            accent: Some("#e5604f".into()),
+        };
+        look.save(&dir).unwrap();
+        assert_eq!(Look::load(&dir), look);
+        std::fs::write(Look::path(&dir), "{ not json").unwrap();
+        assert_eq!(
+            Look::load(&dir),
+            Look::default(),
+            "an unreadable file falls back to the default"
+        );
+        std::fs::write(Look::path(&dir), r#"{"variant":"ink"}"#).unwrap();
+        assert_eq!(
+            Look::load(&dir).variant,
+            Variant::Ink,
+            "missing fields take their defaults"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(Look::load(&dir), Look::default());
+    }
+}

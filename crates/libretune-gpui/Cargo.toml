@@ -17,9 +17,12 @@ path = "src/main.rs"
 
 [dependencies]
 libretune-backend = { path = "../libretune-backend" }
+# For the INI menu types the backend hands back.
+libretune-core = { path = "../libretune-core" }
 gpui-kit = "=0.13.0"
 tokio = { workspace = true }
 futures = "0.3"
+serde = { workspace = true }
 serde_json = { workspace = true }
 dirs = "5"
 

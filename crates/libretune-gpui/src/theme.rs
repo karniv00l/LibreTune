@@ -6,10 +6,8 @@
 //! LibreTune's own views, which need tokens gpui-kit has no slot for
 //! (heatmap ramps, chart series, cell text).
 
-use std::rc::Rc;
-
-use gpui_kit::component::theme::{Theme, ThemeConfig, ThemeMode, ThemeSet};
-use gpui_kit::{App, Global, Hsla, Rgba};
+use gpui_kit::component::theme::{ThemeConfig, ThemeSet};
+use gpui_kit::{Hsla, Rgba};
 
 /// One palette of the design system: every colour token of an `lt.css`
 /// block, as `#rrggbb`.
@@ -67,7 +65,9 @@ pub const GRAPHITE_NIGHT: Palette = Palette {
     div: [
         "#1f3f6e", "#24456f", "#273f5c", "#1d2633", "#2a2620", "#5b4126", "#7a4c22", "#94541f",
     ],
-    series: ["#5b9cff", "#e3a64a", "#46b882", "#c38bf0", "#ef7a8e", "#5cc6d0"],
+    series: [
+        "#5b9cff", "#e3a64a", "#46b882", "#c38bf0", "#ef7a8e", "#5cc6d0",
+    ],
     cell_text: "#f2f4f6",
     live_ring: "#ffffff",
     tint_alpha: 0.16,
@@ -98,12 +98,94 @@ pub const GRAPHITE_DAY: Palette = Palette {
     div: [
         "#cfe0f7", "#dbe7f6", "#e7eef6", "#f1f2f4", "#f6efe4", "#f4dfc2", "#f0cc9f", "#eab67c",
     ],
-    series: ["#2f6fe4", "#b4740f", "#1f9a63", "#8d4fd1", "#cc3f5c", "#178f9a"],
+    series: [
+        "#2f6fe4", "#b4740f", "#1f9a63", "#8d4fd1", "#cc3f5c", "#178f9a",
+    ],
     cell_text: "#1b1f24",
     live_ring: "#15181c",
     tint_alpha: 0.12,
     dark: false,
 };
+
+/// Ink, night (`.lt.ink`): Graphite night with a cooler ground and a teal accent.
+pub const INK_NIGHT: Palette = Palette {
+    bg: "#0a0d12",
+    chrome: "#0e1218",
+    panel: "#11161d",
+    raised: "#171d27",
+    overlay: "#1b2230",
+    border: "#212a37",
+    border_strong: "#313c4c",
+    text: "#e2e7ee",
+    muted: "#93a0b2",
+    faint: "#6d7a8e",
+    on_accent: "#04201c",
+    accent: "#3cc5b4",
+    accent_hover: "#5dd3c4",
+    ok: "#3cc58a",
+    warn: "#eea43b",
+    series: [
+        "#3cc5b4", "#e3a64a", "#46b882", "#c38bf0", "#ef7a8e", "#5b9cff",
+    ],
+    tint_alpha: 0.15,
+    ..GRAPHITE_NIGHT
+};
+
+/// Ink, day (`.lt.ink.day`).
+pub const INK_DAY: Palette = Palette {
+    bg: "#edf1f4",
+    chrome: "#f5f8fa",
+    panel: "#ffffff",
+    raised: "#eef3f6",
+    overlay: "#ffffff",
+    border: "#d6dee5",
+    border_strong: "#bfcad4",
+    text: "#111820",
+    muted: "#4f5d6c",
+    faint: "#6a7888",
+    on_accent: "#ffffff",
+    accent: "#138a7d",
+    accent_hover: "#0f766b",
+    ok: "#1f9a63",
+    warn: "#a86f16",
+    series: [
+        "#138a7d", "#b4740f", "#1f9a63", "#8d4fd1", "#cc3f5c", "#2f6fe4",
+    ],
+    ..GRAPHITE_DAY
+};
+
+/// An accent chosen by the user (the "seed"), with the colours derived from it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Accent {
+    pub accent: String,
+    pub hover: String,
+    pub on_accent: String,
+}
+
+impl Accent {
+    /// The accent for `seed` (`#rrggbb`) in a night or day palette: hover is a
+    /// step lighter at night and darker by day; text on it is dark or white,
+    /// whichever reads better.
+    pub fn derive(seed: &str, dark: bool) -> Option<Self> {
+        let seed = normalize_hex(seed)?;
+        let c = rgba_from_hex(&seed);
+        let hover = if dark {
+            mix(c, 1.0, 0.2)
+        } else {
+            mix(c, 0.0, 0.14)
+        };
+        let luminance = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        Some(Self {
+            on_accent: if luminance > 0.45 {
+                "#0a1424".into()
+            } else {
+                "#ffffff".into()
+            },
+            hover: to_hex(hover),
+            accent: seed,
+        })
+    }
+}
 
 impl Palette {
     /// Every colour token with its `lt.css` name (without the leading `--`).
@@ -132,9 +214,24 @@ impl Palette {
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();
-        out.extend(self.heat.iter().enumerate().map(|(i, v)| (format!("heat-{i}"), *v)));
-        out.extend(self.div.iter().enumerate().map(|(i, v)| (format!("div-{i}"), *v)));
-        out.extend(self.series.iter().enumerate().map(|(i, v)| (format!("series-{}", i + 1), *v)));
+        out.extend(
+            self.heat
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (format!("heat-{i}"), *v)),
+        );
+        out.extend(
+            self.div
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (format!("div-{i}"), *v)),
+        );
+        out.extend(
+            self.series
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (format!("series-{}", i + 1), *v)),
+        );
         out
     }
 
@@ -159,14 +256,17 @@ impl Palette {
 
     /// This palette as a gpui-kit theme, so gpui-kit's own components
     /// (buttons, inputs, lists, tabs, menus...) draw with it.
-    pub fn theme_config(&self, name: &str) -> ThemeConfig {
+    pub fn theme_config(&self, name: &str, accent: Option<&Accent>, font_size: f32) -> ThemeConfig {
         let p = self;
         let pairs: Vec<(&str, String)> = vec![
             ("background", p.bg.to_string()),
             ("foreground", p.text.to_string()),
             ("border", p.border.to_string()),
             ("window.border", p.border.to_string()),
-            ("overlay", (if p.dark { "#0000008c" } else { "#0f172a4d"}).to_string()),
+            (
+                "overlay",
+                (if p.dark { "#0000008c" } else { "#0f172a4d" }).to_string(),
+            ),
             ("caret", p.text.to_string()),
             ("ring", p.accent.to_string()),
             ("selection.background", with_alpha(p.accent, 0.32)),
@@ -247,14 +347,47 @@ impl Palette {
             ("chart.bullish", p.ok.to_string()),
             ("chart.bearish", p.danger.to_string()),
         ];
-        let colors: serde_json::Map<String, serde_json::Value> =
-            pairs.into_iter().map(|(k, v)| (k.to_string(), v.into())).collect();
+        let mut colors: serde_json::Map<String, serde_json::Value> = pairs
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.into()))
+            .collect();
+        if let Some(a) = accent {
+            let tint = with_alpha(&a.accent, p.tint_alpha);
+            for (key, value) in [
+                ("ring", &a.accent),
+                ("primary.background", &a.accent),
+                ("primary.hover.background", &a.hover),
+                ("primary.active.background", &a.hover),
+                ("primary.foreground", &a.on_accent),
+                ("info.background", &a.accent),
+                ("info.foreground", &a.on_accent),
+                ("sidebar.primary.background", &a.accent),
+                ("sidebar.primary.foreground", &a.on_accent),
+                ("list.active.border", &a.accent),
+                ("list.highlight.foreground", &a.accent),
+                ("link", &a.accent),
+                ("link.hover", &a.hover),
+                ("link.active", &a.accent),
+                ("drag_border", &a.accent),
+                ("progress_bar.background", &a.accent),
+                ("slider.bar.background", &a.accent),
+                ("chart.1", &a.accent),
+                ("list.active.background", &tint),
+                ("drop_target.background", &tint),
+            ] {
+                colors.insert(key.into(), value.clone().into());
+            }
+            colors.insert(
+                "selection.background".into(),
+                with_alpha(&a.accent, 0.32).into(),
+            );
+        }
         let set = serde_json::json!({
             "name": "LibreTune",
             "themes": [{
                 "name": name,
                 "mode": if p.dark { "dark" } else { "light" },
-                "font.size": text::BODY,
+                "font.size": font_size,
                 "mono_font.size": 13,
                 "radius": 6,
                 "radius.lg": 8,
@@ -280,42 +413,131 @@ pub mod text {
     pub const TITLE: f32 = 15.0;
 }
 
-/// The palette LibreTune's own views draw with. Set by [`install`].
-#[derive(Debug, Clone, Copy)]
-pub struct Lt {
-    pub palette: Palette,
+/// Control and row heights, from `lt.css` (`--h-control` ...).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Metrics {
+    pub control: f32,
+    pub row: f32,
+    pub tree: f32,
+    pub tab: f32,
+    pub field_row: f32,
 }
 
-impl Global for Lt {}
+/// `.lt` (comfortable).
+pub const COMFORTABLE: Metrics = Metrics {
+    control: 28.0,
+    row: 30.0,
+    tree: 27.0,
+    tab: 34.0,
+    field_row: 40.0,
+};
+/// `.lt.compact`.
+pub const COMPACT: Metrics = Metrics {
+    control: 24.0,
+    row: 25.0,
+    tree: 24.0,
+    tab: 30.0,
+    field_row: 32.0,
+};
 
-impl Lt {
-    pub fn get(cx: &App) -> &Palette {
-        &cx.global::<Lt>().palette
+/// A palette resolved to GPUI colours, with the user's accent applied. What
+/// LibreTune's own views draw with (gpui-kit's components read [`Theme`]).
+/// The whole `lt.css` set; the table, chart and dashboard milestones use the
+/// tokens the frame doesn't.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
+pub struct Colors {
+    pub bg: Hsla,
+    pub chrome: Hsla,
+    pub panel: Hsla,
+    pub raised: Hsla,
+    pub overlay: Hsla,
+    pub border: Hsla,
+    pub border_strong: Hsla,
+    pub text: Hsla,
+    pub muted: Hsla,
+    pub faint: Hsla,
+    pub on_accent: Hsla,
+    pub accent: Hsla,
+    pub accent_hover: Hsla,
+    pub accent_tint: Hsla,
+    pub ok: Hsla,
+    pub ok_tint: Hsla,
+    pub warn: Hsla,
+    pub warn_tint: Hsla,
+    pub danger: Hsla,
+    pub danger_tint: Hsla,
+    pub heat: [Hsla; 8],
+    pub div: [Hsla; 8],
+    pub series: [Hsla; 6],
+    pub cell_text: Hsla,
+    pub live_ring: Hsla,
+    pub dark: bool,
+}
+
+impl Colors {
+    pub fn new(p: &Palette, accent: Option<&Accent>) -> Self {
+        let c = Palette::color;
+        let tint = |hex: &str| c(&with_alpha(hex, p.tint_alpha));
+        let (acc, hover, on) = match accent {
+            Some(a) => (a.accent.as_str(), a.hover.as_str(), a.on_accent.as_str()),
+            None => (p.accent, p.accent_hover, p.on_accent),
+        };
+        let mut series = p.series.map(c);
+        if accent.is_some() {
+            series[0] = c(acc);
+        }
+        Self {
+            bg: c(p.bg),
+            chrome: c(p.chrome),
+            panel: c(p.panel),
+            raised: c(p.raised),
+            overlay: c(p.overlay),
+            border: c(p.border),
+            border_strong: c(p.border_strong),
+            text: c(p.text),
+            muted: c(p.muted),
+            faint: c(p.faint),
+            on_accent: c(on),
+            accent: c(acc),
+            accent_hover: c(hover),
+            accent_tint: tint(acc),
+            ok: c(p.ok),
+            ok_tint: tint(p.ok),
+            warn: c(p.warn),
+            warn_tint: tint(p.warn),
+            danger: c(p.danger),
+            danger_tint: tint(p.danger),
+            heat: p.heat.map(c),
+            div: p.div.map(c),
+            series,
+            cell_text: c(p.cell_text),
+            live_ring: c(p.live_ring),
+            dark: p.dark,
+        }
     }
 }
 
-/// Night or day.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Appearance {
-    Night,
-    Day,
+fn normalize_hex(hex: &str) -> Option<String> {
+    let h = hex.trim().trim_start_matches('#');
+    (h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| format!("#{}", h.to_ascii_lowercase()))
 }
 
-/// Install the Graphite theme in `appearance`: gpui-kit's theme for its
-/// components, and [`Lt`] for LibreTune's own views.
-pub fn install(appearance: Appearance, cx: &mut App) {
-    let night = Rc::new(GRAPHITE_NIGHT.theme_config("Graphite Night"));
-    let day = Rc::new(GRAPHITE_DAY.theme_config("Graphite Day"));
-    Theme::update(cx, |theme| {
-        theme.dark_theme = night;
-        theme.light_theme = day;
-    });
-    let (mode, palette) = match appearance {
-        Appearance::Night => (ThemeMode::Dark, GRAPHITE_NIGHT),
-        Appearance::Day => (ThemeMode::Light, GRAPHITE_DAY),
-    };
-    cx.set_global(Lt { palette });
-    Theme::change(mode, None, cx);
+/// `c` moved `amount` of the way toward white (`to` = 1) or black (`to` = 0).
+fn mix(c: Rgba, to: f32, amount: f32) -> Rgba {
+    let m = |v: f32| v + (to - v) * amount;
+    Rgba {
+        r: m(c.r),
+        g: m(c.g),
+        b: m(c.b),
+        a: c.a,
+    }
+}
+
+fn to_hex(c: Rgba) -> String {
+    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b))
 }
 
 fn rgba_from_hex(hex: &str) -> Rgba {
@@ -330,7 +552,11 @@ fn rgba_from_hex(hex: &str) -> Rgba {
 }
 
 fn with_alpha(hex: &str, alpha: f32) -> String {
-    format!("{}{:02x}", &hex[..7], (alpha.clamp(0.0, 1.0) * 255.0).round() as u8)
+    format!(
+        "{}{:02x}",
+        &hex[..7],
+        (alpha.clamp(0.0, 1.0) * 255.0).round() as u8
+    )
 }
 
 #[cfg(test)]
@@ -354,15 +580,35 @@ mod tests {
     }
 
     fn assert_matches_css(palette: &Palette, selector: &str) {
+        assert_matches_css_over(palette, &[selector]);
+    }
+
+    /// `selectors` are applied in order, later blocks overriding earlier ones
+    /// (Ink is Graphite with some tokens replaced).
+    fn assert_matches_css_over(palette: &Palette, selectors: &[&str]) {
         let css = include_str!("../../../docs/gpui/lt.css");
-        let tokens = css_block(css, selector);
-        let ours: HashMap<String, String> =
-            palette.tokens().into_iter().map(|(k, v)| (k, v.to_string())).collect();
+        let mut tokens = HashMap::new();
+        for selector in selectors {
+            tokens.extend(css_block(css, selector));
+        }
+        let selector = selectors.join(" + ");
+        let ours: HashMap<String, String> = palette
+            .tokens()
+            .into_iter()
+            .map(|(k, v)| (k, v.to_string()))
+            .collect();
         for (name, value) in &tokens {
-            assert_eq!(ours.get(name), Some(value), "--{name} in `{selector}` differs from lt.css");
+            assert_eq!(
+                ours.get(name),
+                Some(value),
+                "--{name} in `{selector}` differs from lt.css"
+            );
         }
         for name in ours.keys() {
-            assert!(tokens.contains_key(name), "--{name} is not in `{selector}` of lt.css");
+            assert!(
+                tokens.contains_key(name),
+                "--{name} is not in `{selector}` of lt.css"
+            );
         }
     }
 
@@ -377,21 +623,87 @@ mod tests {
     }
 
     #[test]
+    fn ink_palettes_are_lt_css() {
+        assert_matches_css_over(&INK_NIGHT, &[".lt", ".lt.ink"]);
+        assert_matches_css_over(&INK_DAY, &[".lt", ".lt.day", ".lt.ink.day"]);
+    }
+
+    #[test]
     fn palettes_become_valid_gpui_kit_themes() {
-        let night = GRAPHITE_NIGHT.theme_config("n");
-        let day = GRAPHITE_DAY.theme_config("d");
+        let night = GRAPHITE_NIGHT.theme_config("n", None, 14.0);
+        let day = INK_DAY.theme_config("d", None, 15.0);
         assert!(night.mode.is_dark());
         assert!(!day.mode.is_dark());
-        assert_eq!(night.font_size, Some(text::BODY));
+        assert_eq!(night.font_size, Some(14.0));
+        assert_eq!(day.font_size, Some(15.0));
+    }
+
+    #[test]
+    fn a_chosen_accent_replaces_the_palettes_own() {
+        let accent = Accent::derive("#E5604F", true).unwrap();
+        assert_eq!(accent.accent, "#e5604f");
+        let config = GRAPHITE_NIGHT.theme_config("n", Some(&accent), 14.0);
+        let json = serde_json::to_value(&config.colors).unwrap();
+        assert_eq!(json["primary.background"], "#e5604f");
+        assert_eq!(json["list.active.background"], "#e5604f29");
+        let colors = Colors::new(&GRAPHITE_NIGHT, Some(&accent));
+        assert_eq!(colors.accent, Palette::color("#e5604f"));
+        assert_eq!(colors.series[0], colors.accent);
+        assert_eq!(colors.ok, Palette::color(GRAPHITE_NIGHT.ok));
+    }
+
+    #[test]
+    fn accent_hover_and_text_follow_the_seed() {
+        let night = Accent::derive("#5b9cff", true).unwrap();
+        let day = Accent::derive("5b9cff", false).unwrap();
+        let lum = |h: &str| {
+            let c = rgba_from_hex(h);
+            c.r + c.g + c.b
+        };
+        assert!(lum(&night.hover) > lum("#5b9cff"), "lighter at night");
+        assert!(lum(&day.hover) < lum("#5b9cff"), "darker by day");
+        assert_eq!(
+            Accent::derive("#ffe066", true).unwrap().on_accent,
+            "#0a1424"
+        );
+        assert_eq!(
+            Accent::derive("#1f3f6e", true).unwrap().on_accent,
+            "#ffffff"
+        );
+        assert_eq!(Accent::derive("blue", true), None);
+        assert_eq!(Accent::derive("#12345", true), None);
+    }
+
+    #[test]
+    fn density_heights_are_lt_css() {
+        assert_eq!(COMFORTABLE.control, css_px("--h-control:", "--h-control"));
+        assert_eq!(COMFORTABLE.tree, css_px("--h-tree:", "--h-tree"));
+        assert_eq!(COMFORTABLE.tab, css_px("--h-tab:", "--h-tab"));
+        let compact = |token: &str| css_px(&format!(".lt.compact{{ {}", "--h-control"), token);
+        assert_eq!(COMPACT.control, compact("--h-control"));
+        assert_eq!(COMPACT.row, compact("--h-row"));
+        assert_eq!(COMPACT.tree, compact("--h-tree"));
+        assert_eq!(COMPACT.tab, compact("--h-tab"));
+        assert_eq!(COMPACT.field_row, compact("--h-field-row"));
+        assert_eq!(COMFORTABLE.row, css_px("--h-row:", "--h-row"));
+        assert_eq!(
+            COMFORTABLE.field_row,
+            css_px("--h-field-row:", "--h-field-row")
+        );
     }
 
     /// `property` (e.g. `font-size`) of the rule or token `selector` in lt.css, in px.
     fn css_px(selector: &str, property: &str) -> f32 {
         let css = include_str!("../../../docs/gpui/lt.css");
-        let start = css.find(selector).unwrap_or_else(|| panic!("{selector} in lt.css"));
+        let start = css
+            .find(selector)
+            .unwrap_or_else(|| panic!("{selector} in lt.css"));
         let rest = &css[start..];
         let at = rest.find(&format!("{property}:")).unwrap() + property.len() + 1;
-        rest[at..rest[at..].find("px").unwrap() + at].trim().parse().unwrap()
+        rest[at..rest[at..].find("px").unwrap() + at]
+            .trim()
+            .parse()
+            .unwrap()
     }
 
     #[test]

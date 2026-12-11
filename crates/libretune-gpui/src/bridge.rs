@@ -82,7 +82,11 @@ impl GpuiHost {
     pub fn new(paths: Paths) -> (Arc<Self>, UiEvents) {
         let (tx, rx) = mpsc::unbounded();
         let shared = Arc::new(Shared::default());
-        let host = Arc::new(Self { paths, tx, shared: shared.clone() });
+        let host = Arc::new(Self {
+            paths,
+            tx,
+            shared: shared.clone(),
+        });
         (host, UiEvents { rx, shared })
     }
 }
@@ -100,7 +104,10 @@ impl Host for GpuiHost {
         if self.paths.demo_ini.exists() {
             Ok(self.paths.demo_ini.clone())
         } else {
-            Err(format!("demo INI not found at {}", self.paths.demo_ini.display()))
+            Err(format!(
+                "demo INI not found at {}",
+                self.paths.demo_ini.display()
+            ))
         }
     }
 
@@ -176,7 +183,11 @@ mod tests {
 
     fn paths() -> Paths {
         let tmp = std::env::temp_dir().join("libretune-gpui-bridge-test");
-        Paths { app_data: tmp.join("data"), projects: tmp.join("projects"), demo_ini: tmp.join("none.ini") }
+        Paths {
+            app_data: tmp.join("data"),
+            projects: tmp.join("projects"),
+            demo_ini: tmp.join("none.ini"),
+        }
     }
 
     fn values(rpm: f64) -> HashMap<String, f64> {
@@ -241,7 +252,10 @@ mod tests {
 
     #[test]
     fn backend_calls_run_on_the_tokio_runtime() {
-        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         let (host, _ui) = GpuiHost::new(paths());
         let handle = BackendHandle::new(Arc::new(Backend::new(host)), runtime.handle().clone());
         // `tokio::spawn` panics outside a runtime; it works inside `run`.

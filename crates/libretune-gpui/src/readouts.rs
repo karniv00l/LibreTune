@@ -29,22 +29,53 @@ pub struct Readout {
 pub fn gauge_readout(gauge: &GaugeInfo, values: &HashMap<String, f64>) -> Readout {
     let value = values.get(&gauge.channel).copied();
     Readout {
-        label: if gauge.title.trim().is_empty() { gauge.channel.clone() } else { gauge.title.clone() },
-        value: value.map(|v| format_digits(v, gauge.digits)).unwrap_or_else(|| "—".into()),
+        label: if gauge.title.trim().is_empty() {
+            gauge.channel.clone()
+        } else {
+            gauge.title.clone()
+        },
+        value: value
+            .map(|v| format_digits(v, gauge.digits))
+            .unwrap_or_else(|| "—".into()),
         units: gauge.units.clone(),
         level: value.map(|v| level(gauge, v)).unwrap_or(Level::Normal),
     }
 }
 
 /// A readout for a bare channel (no INI gauge): its INI label and units.
-pub fn channel_readout(name: &str, infos: &[ChannelInfo], values: &HashMap<String, f64>) -> Readout {
+/// A short, readable name for a channel: the title of a gauge that shows it,
+/// else the INI's label for it, else its name. (Status-bar channels are raw
+/// names like `RPMValue`.)
+pub fn channel_label(name: &str, gauges: &[GaugeInfo], infos: &[ChannelInfo]) -> String {
+    gauges
+        .iter()
+        .find(|g| g.channel == name)
+        .map(|g| g.title.clone())
+        .or_else(|| {
+            infos
+                .iter()
+                .find(|i| i.name == name)
+                .and_then(|i| i.label.clone())
+        })
+        .filter(|l| !l.trim().is_empty())
+        .unwrap_or_else(|| name.to_string())
+}
+
+pub fn channel_readout(
+    name: &str,
+    infos: &[ChannelInfo],
+    values: &HashMap<String, f64>,
+) -> Readout {
     let info = infos.iter().find(|i| i.name == name);
     Readout {
         label: info
             .and_then(|i| i.label.clone())
             .filter(|l| !l.trim().is_empty())
             .unwrap_or_else(|| name.to_string()),
-        value: values.get(name).map(|v| format_auto(*v)).unwrap_or_else(|| "—".into()),
+        value: values
+            .get(name)
+            .map(|v| format_auto(*v))
+            .unwrap_or_else(|| "—".into()),
         units: info.map(|i| i.units.clone()).unwrap_or_default(),
         level: Level::Normal,
     }
@@ -80,7 +111,16 @@ pub fn format_digits(v: f64, digits: u8) -> String {
 /// 100, none above.
 pub fn format_auto(v: f64) -> String {
     let a = v.abs();
-    format_digits(v, if a < 10.0 { 2 } else if a < 100.0 { 1 } else { 0 })
+    format_digits(
+        v,
+        if a < 10.0 {
+            2
+        } else if a < 100.0 {
+            1
+        } else {
+            0
+        },
+    )
 }
 
 fn tidy_negative_zero(s: String) -> String {
@@ -140,13 +180,35 @@ mod tests {
     }
 
     #[test]
+    fn channel_labels_prefer_a_gauge_title_then_the_ini_label() {
+        let infos = vec![ChannelInfo {
+            name: "TPSValue".into(),
+            label: Some("Throttle".into()),
+            units: "%".into(),
+            scale: 1.0,
+            translate: 0.0,
+        }];
+        assert_eq!(channel_label("coolant", &[gauge()], &infos), "Coolant temp");
+        assert_eq!(channel_label("TPSValue", &[gauge()], &infos), "Throttle");
+        assert_eq!(channel_label("RPMValue", &[gauge()], &infos), "RPMValue");
+    }
+
+    #[test]
     fn a_gauge_readout_uses_the_ini_title_units_and_digits() {
         let values = HashMap::from([("coolant".to_string(), 87.26)]);
         assert_eq!(
             gauge_readout(&gauge(), &values),
-            Readout { label: "Coolant temp".into(), value: "87.3".into(), units: "°C".into(), level: Level::Normal }
+            Readout {
+                label: "Coolant temp".into(),
+                value: "87.3".into(),
+                units: "°C".into(),
+                level: Level::Normal
+            }
         );
-        let no_title = GaugeInfo { title: " ".into(), ..gauge() };
+        let no_title = GaugeInfo {
+            title: " ".into(),
+            ..gauge()
+        };
         let r = gauge_readout(&no_title, &HashMap::new());
         assert_eq!((r.label.as_str(), r.value.as_str()), ("coolant", "—"));
     }
@@ -160,7 +222,10 @@ mod tests {
         assert_eq!(level(&g, 115.0), Level::Danger);
         // low_danger sits at the gauge's own low end: no limit.
         assert_eq!(level(&g, -40.0), Level::Warn);
-        let unresolved = GaugeInfo { high_danger: f64::NAN, ..gauge() };
+        let unresolved = GaugeInfo {
+            high_danger: f64::NAN,
+            ..gauge()
+        };
         assert_eq!(level(&unresolved, 115.0), Level::Warn);
     }
 
@@ -179,7 +244,10 @@ mod tests {
         };
         assert_eq!(level(&rpm, 632.0), Level::Normal);
         assert_eq!(level(&rpm, 150.0), Level::Danger);
-        let low_above_top = GaugeInfo { low_warning: 500.0, ..gauge() };
+        let low_above_top = GaugeInfo {
+            low_warning: 500.0,
+            ..gauge()
+        };
         assert_eq!(level(&low_above_top, 50.0), Level::Normal);
     }
 
@@ -194,7 +262,10 @@ mod tests {
         }];
         let values = HashMap::from([("RPMValue".to_string(), 912.4)]);
         let r = channel_readout("RPMValue", &infos, &values);
-        assert_eq!((r.label.as_str(), r.value.as_str(), r.units.as_str()), ("Engine speed", "912", "RPM"));
+        assert_eq!(
+            (r.label.as_str(), r.value.as_str(), r.units.as_str()),
+            ("Engine speed", "912", "RPM")
+        );
         assert_eq!(channel_readout("x", &infos, &values).label, "x");
     }
 
