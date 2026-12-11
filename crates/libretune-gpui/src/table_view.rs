@@ -13,6 +13,8 @@
 //! labels, which way Y runs), how the selection moves and what a typed value
 //! means are `libretune_core::table_grid`'s.
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::component::input::{InputEvent, InputState, Position, Redo, Undo};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -34,6 +36,10 @@ use crate::ui::{
 use crate::units::Units;
 use gpui_kit::component::tooltip::Tooltip;
 
+/// Increase/Decrease repeats closer together than this are one change to
+/// undo (a held key).
+const STEP_GROUP: Duration = Duration::from_millis(600);
+
 /// How many heat colours the design has (`.h0`–`.h7`).
 const HEAT_STEPS: usize = 8;
 
@@ -49,6 +55,17 @@ pub struct TableView {
     selection: Selection,
     /// The values before each change, for undo and redo.
     history: History,
+    /// The values (and history) the ECU last took: what a refused write
+    /// goes back to.
+    confirmed: Option<(Vec<Vec<f64>>, History)>,
+    /// A write is out; changes meanwhile wait for the next.
+    writing: bool,
+    /// Counts changes to the values shown, so a write or read that
+    /// finishes after a newer change does not undo it.
+    generation: u64,
+    /// The last Increase/Decrease and when, to make a held key's repeats
+    /// one change.
+    last_step: Option<(f64, Instant)>,
     /// A drag is extending the selection.
     dragging: bool,
     /// The values' scroll position, which the headers follow.
@@ -92,6 +109,10 @@ impl TableView {
             zero_at_bottom: false,
             selection: Selection::cell((0, 0)),
             history: History::default(),
+            confirmed: None,
+            writing: false,
+            generation: 0,
+            last_step: None,
             dragging: false,
             scroll: ScrollHandle::new(),
             page_w: 0.0,
@@ -119,14 +140,21 @@ impl TableView {
                 .map(|data| (data, zero_at_bottom))
                 .map_err(|e| e.to_string())
         });
+        let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = read.await.and_then(|r| r);
             let _ = this.update(cx, |this, cx| {
+                // Values changed since the read began: they win, and their
+                // write reads back again.
+                if this.writing || this.generation != generation {
+                    return;
+                }
                 match result {
                     Ok((data, zero_at_bottom)) => {
                         let (cols, rows) = size(&data);
                         this.selection = this.selection.clone().clamped(cols, rows);
                         this.zero_at_bottom = zero_at_bottom;
+                        this.confirmed = Some((data.z_values.clone(), this.history.clone()));
                         this.data = Some(data);
                         this.error = None;
                         // Debug: LIBRETUNE_DEBUG_TABLE_SCROLL=x,y starts
@@ -285,22 +313,27 @@ impl TableView {
         self.edit = None;
         self.problem = None;
         window.focus(&self.focus, cx);
-        self.change(cells, cx, |z, selection, _| {
+        self.change(cells, true, cx, |z, selection, _| {
             table_grid::set_cells(z, selection, value)
         });
     }
 
     /// Increase (`sign` 1) or Decrease (-1) the selected cells by one step
     /// of the last digit shown, ten with Shift, within the table's limits.
+    /// A held key's repeats are one change to undo.
     fn step(&mut self, sign: f64, shift: bool, cx: &mut Context<Self>) {
         let Some(data) = &self.data else {
             return;
         };
         let z = Shown::new(&data.z_format, &Units::get(cx));
         let delta = sign * table_grid::step(z.digits) * if shift { 10.0 } else { 1.0 };
+        let held = self
+            .last_step
+            .is_some_and(|(s, at)| s == sign && at.elapsed() < STEP_GROUP);
         self.problem = None;
         self.change(
             self.selection.clone(),
+            !held,
             cx,
             move |values, selection, (lo, hi)| {
                 table_grid::adjust_cells(values, selection, lo, hi, |v| {
@@ -311,14 +344,16 @@ impl TableView {
                 })
             },
         );
+        self.last_step = Some((sign, Instant::now()));
     }
 
     /// Change the `selection`'s cells with `edit` (given the values, the
-    /// selection and the table's limits), show it at once, then write the
-    /// table; a refused write puts the old values back.
+    /// selection and the table's limits) and show it at once; `record`
+    /// makes it a step of its own to undo. Then write the table.
     fn change(
         &mut self,
         selection: Selection,
+        record: bool,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut [Vec<f64>], &Selection, (f64, f64)),
     ) {
@@ -332,9 +367,11 @@ impl TableView {
             cx.notify();
             return;
         }
-        let kept = self.history.clone();
-        self.history.record(before.clone());
-        self.write(before, kept, cx);
+        if record || !self.history.can_undo() {
+            self.history.record(before);
+        }
+        self.last_step = None;
+        self.write(cx);
     }
 
     pub fn can_undo(&self) -> bool {
@@ -350,7 +387,6 @@ impl TableView {
         let Some(data) = &mut self.data else {
             return;
         };
-        let kept = self.history.clone();
         let now = data.z_values.clone();
         let values = if back {
             self.history.undo(&now)
@@ -362,19 +398,28 @@ impl TableView {
         };
         data.z_values = values;
         self.problem = None;
-        self.write(now, kept, cx);
+        self.last_step = None;
+        self.write(cx);
     }
 
-    /// Write the values shown to the ECU. If it refuses, put back `before`
-    /// and the history as it was (`kept`), and say why.
-    fn write(&mut self, before: Vec<Vec<f64>>, kept: History, cx: &mut Context<Self>) {
+    /// Write the values shown to the ECU, one write at a time: changes
+    /// made while one is out go together in the next. Once all are in, the
+    /// table is read back (the ECU's steps may round). If the ECU refuses,
+    /// the values and the history go back to what it last took.
+    fn write(&mut self, cx: &mut Context<Self>) {
+        self.generation += 1;
+        cx.emit(TableEvent::History);
+        cx.notify();
+        if self.writing {
+            return;
+        }
         let Some(data) = &self.data else {
             return;
         };
         let name = data.name.clone();
         let values = data.z_values.clone();
-        cx.emit(TableEvent::History);
-        cx.notify();
+        let sent = (values.clone(), self.history.clone(), self.generation);
+        self.writing = true;
         let written = self.backend.run(|b| async move {
             b.update_table_data(name, values)
                 .await
@@ -382,17 +427,30 @@ impl TableView {
         });
         cx.spawn(async move |this, cx| {
             let result = written.await.and_then(|r| r);
-            let _ = this.update(cx, |this, cx| match result {
-                // Read back what the ECU holds: its steps may round.
-                Ok(()) => this.load(cx),
-                Err(e) => {
-                    if let Some(data) = &mut this.data {
-                        data.z_values = before;
+            let _ = this.update(cx, |this, cx| {
+                this.writing = false;
+                let (values, history, generation) = sent;
+                match result {
+                    Ok(()) if generation != this.generation => {
+                        this.confirmed = Some((values, history));
+                        this.write(cx);
                     }
-                    this.history = kept;
-                    this.problem = Some(format!("Couldn't change the table: {e}"));
-                    cx.emit(TableEvent::History);
-                    cx.notify();
+                    Ok(()) => {
+                        this.confirmed = Some((values, history));
+                        this.load(cx);
+                    }
+                    Err(e) => {
+                        if let (Some(data), Some((values, history))) =
+                            (&mut this.data, this.confirmed.clone())
+                        {
+                            data.z_values = values;
+                            this.history = history;
+                        }
+                        this.generation += 1;
+                        this.problem = Some(format!("Couldn't change the table: {e}"));
+                        cx.emit(TableEvent::History);
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -755,16 +813,27 @@ impl Render for TableView {
                     let enter = text.ends_with('!');
                     let typed = text.trim_end_matches('!');
                     // One key at a time, as typing would.
-                    let mut chars = typed.chars().map(String::from);
-                    this.start_edit(Some(chars.next().unwrap_or_default()), window, cx);
-                    if let Some(edit) = &this.edit {
-                        for c in chars {
-                            edit.input
-                                .update(cx, |input, cx| input.insert(c, window, cx));
+                    if !typed.is_empty() {
+                        let mut chars = typed.chars().map(String::from);
+                        this.start_edit(Some(chars.next().unwrap_or_default()), window, cx);
+                        if let Some(edit) = &this.edit {
+                            for c in chars {
+                                edit.input
+                                    .update(cx, |input, cx| input.insert(c, window, cx));
+                            }
+                        }
+                        if enter {
+                            this.commit(true, window, cx);
                         }
                     }
-                    if enter {
-                        this.commit(true, window, cx);
+                    // LIBRETUNE_DEBUG_TABLE_STEPS=n then presses Increase n
+                    // times at once, as a held key would.
+                    let steps: usize = std::env::var("LIBRETUNE_DEBUG_TABLE_STEPS")
+                        .ok()
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                    for _ in 0..steps {
+                        this.step(1.0, false, cx);
                     }
                     // LIBRETUNE_DEBUG_TABLE_CLICK=c,r then clicks a cell,
                     // as a click away from the editor would.

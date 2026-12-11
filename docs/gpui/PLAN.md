@@ -50,7 +50,9 @@ the headers follow. `LIBRETUNE_DEBUG_TABLE_EDIT=55.5` types into the
 first cell once a table loads (`55.5!` also presses Enter), one key at a time;
 `LIBRETUNE_DEBUG_TABLE_SELECT=c0,r0,c1,r1[,…]` selects a block first (each
 further four add one); `LIBRETUNE_DEBUG_TABLE_UNDO=n` then undoes n changes.
-`LIBRETUNE_DEBUG_TABLE_CLICK=c,r` clicks a cell after typing (a click away). `LIBRETUNE_DEBUG_PANIC=1` crashes two
+`LIBRETUNE_DEBUG_TABLE_CLICK=c,r` clicks a cell after typing (a click away).
+`LIBRETUNE_DEBUG_TABLE_STEPS=n` presses Increase n times at once (a held key;
+set `LIBRETUNE_DEBUG_TABLE_EDIT=` empty to run the hooks without typing). `LIBRETUNE_DEBUG_PANIC=1` crashes two
 seconds after start, to see the crash report at the next start. The appearance is saved in `appearance.json` in the
 app data folder.
 
