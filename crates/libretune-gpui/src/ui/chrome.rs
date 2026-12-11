@@ -1,5 +1,5 @@
 //! Window chrome: the title bar's buttons and separators (canvas sizes,
-//! 28 px; pages use [`super::button`]).
+//! 28 px; pages use [`super::button()`]).
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, Icon};

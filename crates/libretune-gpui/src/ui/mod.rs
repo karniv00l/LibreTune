@@ -9,7 +9,7 @@
 //!
 //! | File | Components | `lt.css` |
 //! |---|---|---|
-//! | `button.rs` | [`button`], [`icon_button`] | `.btn.page`, `.btn.ghost.icon.page` |
+//! | `button.rs` | [`button()`], [`icon_button`] | `.btn.page`, `.btn.ghost.icon.page` |
 //! | `field.rs` | [`search_field`], [`segmented`] | `.search`, `.seg` |
 //! | `layout.rs` | [`page_heading`], [`group_heading`], [`section_box`], [`divided`], [`setting_row`] | `h1`, `.group-h`, `.sec`, `.sec > .row` |
 //! | `feedback.rs` | [`note`], [`tag`] ([`Tone`]), [`dot`] | `.note`, `.tag.lg` |
