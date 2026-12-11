@@ -31,7 +31,6 @@ const EXTRA: &[(&str, &[u8])] = &[
         "icons/flame.svg",
         include_bytes!("../assets/icons/flame.svg"),
     ),
-    ("icons/save.svg", include_bytes!("../assets/icons/save.svg")),
     (
         "icons/wand-sparkles.svg",
         include_bytes!("../assets/icons/wand-sparkles.svg"),
@@ -54,7 +53,6 @@ pub mod icon {
     pub const GAUGE: &str = "icons/gauge.svg";
     pub const HELP: &str = "icons/circle-question-mark.svg";
     pub const BURN: &str = "icons/flame.svg";
-    pub const SAVE: &str = "icons/save.svg";
     pub const AUTOTUNE: &str = "icons/wand-sparkles.svg";
     pub const LOG: &str = "icons/activity.svg";
     pub const COLLAPSE_ALL: &str = "icons/chevrons-down-up.svg";
@@ -130,7 +128,6 @@ mod tests {
             icon::GAUGE,
             icon::HELP,
             icon::BURN,
-            icon::SAVE,
             icon::AUTOTUNE,
             icon::LOG,
             icon::COLLAPSE_ALL,

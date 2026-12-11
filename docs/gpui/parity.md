@@ -41,12 +41,10 @@ The GPUI migration is done when every box in this file is ticked
   - [ ] Import TS Project…
   - [ ] Search for INI Online…
   - [ ] Close Project
-  - [ ] Save Tune (Ctrl/⌘+S)
-  - [ ] Save Tune As… *(React: opens the same dialog as Save)*
+  - [ ] Add Checkpoint… (Ctrl/⌘+S) — replaces Save Tune *(changed: PLAN "Autosave and history")*
+  - [ ] Export Tune… (Ctrl/⌘+Shift+S) — replaces Save Tune As *(changed: PLAN "Autosave and history")*
   - [ ] Load Tune… (Ctrl/⌘+O)
-  - [ ] Create Restore Point
-  - [ ] Restore Points…
-  - [ ] Tune History…
+  - [ ] History… — one panel for restore points and tune history *(changed: PLAN "Autosave and history")*
   - [ ] Burn to ECU (Ctrl/⌘+B; disabled unless connected and modified)
   - [ ] Exit
 - File menu, no project: Connect ECU / New Project…, Import TS Project…, Search for INI Online…, Settings…, Exit — `menus/buildMenuItems.ts`
@@ -89,7 +87,7 @@ The GPUI migration is done when every box in this file is ticked
 
 ### Toolbar — `menus/buildToolbarItems.tsx`, `components/tuner-ui/Toolbar.tsx`
 - [ ] Open tune (Load dialog)
-- [ ] Save tune (disabled with no definition)
+- [ ] No Save button; a kept / not-burned state next to Burn *(changed: PLAN "Autosave and history")*
 - [ ] Burn: red "burn pending" when connected and modified; tooltip says disconnected / pending / nothing to burn
 - [ ] Connect / Disconnect toggle (opens the ECU Connection dialog; shows active when connected)
 - [ ] Connection info: Rx/Tx bytes/s and runtime packet mode — `components/layout/ConnectionMetrics.tsx`
@@ -155,7 +153,7 @@ The GPUI migration is done when every box in this file is ticked
 ### Keyboard shortcuts
 - [ ] Ctrl/⌘+N Connect ECU / New Project — `hooks/useGlobalShortcuts.ts`
 - [ ] Ctrl/⌘+O Load Tune — `hooks/useGlobalShortcuts.ts`
-- [ ] Ctrl/⌘+S Save Tune — `hooks/useGlobalShortcuts.ts`
+- [ ] Ctrl/⌘+S adds a named checkpoint *(changed: PLAN "Autosave and history")*
 - [ ] Ctrl/⌘+B Burn (only when connected and modified) — `hooks/useGlobalShortcuts.ts`
 - [ ] Ctrl/⌘+K and "/" focus the sidebar search — `components/tuner-ui/Sidebar.tsx`
 - [ ] Alt+letter opens a menu (title-bar menus) — `components/tuner-ui/MenuBar.tsx`
@@ -263,7 +261,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Keys: = set equal, > / < nudge 1% of the span, * scale, / interpolate, s smooth
 - [ ] Context menu: Set Equal…, Increase, Decrease, Scale…, Interpolate, Smooth, Clear Selection; Y and X axis Set Min/Max…, Auto Scale
 - [ ] Undo / Redo (Ctrl/⌘+Z / Y)
-- [ ] Save and Burn buttons *(React: no handlers)*
+- [ ] Burn button (no Save: edits are kept as they happen) *(changed: PLAN "Autosave and history")*
 - [ ] Gauge next to the curve (INI `gauge`) — `components/gauges/GaugeLiveReadout.tsx`
 - [ ] Read-only mode (tune-diff preview)
 
@@ -454,11 +452,11 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] INI changed while connected → "Syncing with ECU…" and resync; demo mode change → refresh — `hooks/useEcuEventListeners.ts`
 
 ### Tune files
-- [ ] Save dialog: signature, file, "unsaved changes"; Save, Save As… (.msq/.json), Cancel; optional "Burn Tune to ECU?" after save (`auto_burn_on_close`) — `components/tuner-ui/dialogs/SaveDialog.tsx`
+- [ ] Autosave: every change kept in the project as it happens, grouped into history entries with their source (you, AutoTune, AI, load, reset) *(changed: PLAN "Autosave and history")*
+- [ ] Export Tune… (.msq/.json) replaces the Save dialog *(changed: PLAN "Autosave and history")* — `components/tuner-ui/dialogs/SaveDialog.tsx`
 - [ ] Load dialog: recent tune files (click selects, double-click loads), Browse… (.msq/.json), Load — `components/tuner-ui/dialogs/LoadDialog.tsx`
 - [ ] Open tables and curves refresh after a load (`tune:loaded`)
-- [ ] Restore points: create (toast with filename); list (file, date, size), Load (warns if modified), Delete (confirm), count, Create button — `components/dialogs/RestorePointsDialog.tsx`
-- [ ] Tune history (git): Initialize Version Control; branch dropdown, New Branch; Create Checkpoint (message, optional note); timeline (sha, time, message, note, Current badge); View Changes (files, constants old/new); Restore (checkout) — `components/TuneHistoryPanel.tsx`
+- [ ] History panel: entries with source and summary, burn / connect markers, named checkpoints (were restore points), View Changes (constants old/new), go back to any entry; git commits at markers; branches kept *(changed: PLAN "Autosave and history")* — `components/dialogs/RestorePointsDialog.tsx`, `components/TuneHistoryPanel.tsx`
 - [ ] INI migration report after a load: severity, sections Type Changed / Scale-Offset Changed / Storage Changed / Removed / New (20 each), warning; Continue / Dismiss — `components/dialogs/MigrationReportDialog.tsx`
 - [ ] Load audit prompt "N errors, M warnings": Not now / Review (list with file:line and source) — `components/dialogs/LoadAuditDialog.tsx`
 
@@ -470,8 +468,8 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Auto-reconnect after firmware updates (`auto_reconnect_after_firmware`, on)
 - [ ] Live connection metrics (Rx/Tx B/s) in settings
 - [ ] Demo mode (simulated ECU), applied at once and starting/stopping the stream (`set_demo_mode`)
-- [ ] Auto-burn on close: confirm burning after save (`auto_burn_on_close`)
-- [ ] Auto-commit on save: Never / Always / Ask (`auto_commit_on_save`) *(React: only AI applies read it)*
+- [ ] Auto-burn on close: offer to burn unburned changes on close or disconnect (`auto_burn_on_close`) *(changed: PLAN "Autosave and history")*
+- [ ] Auto-commit on save: dropped; git commits at burn / connect markers instead *(changed: PLAN "Autosave and history")*
 - [ ] Commit message format with {date}, {time}, {table} (`commit_message_format`) *(React: {table} is not filled in)*
 - [ ] ECU Definitions tab: Import INI File…, imported list (name, signature), Remove with confirm (`import_ini`, `list_repository_inis`, `remove_ini`)
 - [ ] INI include folders: Add Folder…, Find TS Folder (`detect_ts_include_dirs`), Remove, takes effect on the next load (`ini_include_dirs`)

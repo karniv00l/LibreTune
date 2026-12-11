@@ -83,16 +83,39 @@ from, and overridable meaning colours (ok/warn/danger). No duplicated menus:
 INI `[Menu]` entries live only in the sidebar tree; app menus are in the macOS
 system menu bar, or in the custom title bar on Windows and Linux.
 
+## Decisions
+
+### Autosave and history (2026-12-11)
+
+There is no Save. Every change is kept as it happens, in a per-project
+change history; **Burn stays a separate, deliberate action**, because it
+decides what the engine runs after the next key-off and flash wears.
+
+- Edits are grouped into entries (a run of edits to one table or dialog,
+  closed on a tab switch or a pause: "VE Table: 12 cells, +3% avg"), each
+  with its source: you, AutoTune, the AI assistant, a loaded tune, a reset.
+- Burns and connects/disconnects are markers, so "back to what last ran on
+  the engine" is one step. Git commits happen at markers only; restore
+  points become named entries in the same history.
+- Undo/redo walks the same history, so ⌘Z and the history panel agree.
+- ⌘S adds a named checkpoint; Save As becomes Export Tune…; Load Tune is
+  recorded as an entry and can be undone.
+- Two states, shown in the title bar next to Burn and in the status bar:
+  kept here (always) and in the ECU (after a burn).
+- The log, grouping and markers are built in the backend first (M5); the
+  table editor (M2) gets its undo from it. Open: the connect prompt when
+  the ECU's tune differs, and compacting old entries into daily snapshots.
+
 ## Milestones
 
 | # | What | Done when |
 |---|---|---|
 | M0 | Skeleton: window, theme from the design tokens, backend bridge (`Host` events become UI updates, coalesced to one per frame) | A window shows the project name and live RPM from the simulator |
 | M1 | App frame: native macOS menu bar / title-bar menus elsewhere, toolbar, sidebar tree from the INI with icons, tabs, status bar, theme settings (incl. text size) | Every sidebar item opens something, even a placeholder |
-| M2 | Table editor (VE first): heatmap, Set Equal / Scale / Interpolate / Smooth / Re-bin, copy/paste, keyboard, live cursor and trail, undo, burn, `.table` import/export, 2D curves | VE table edited against the simulator and burned |
+| M2 | Table editor (VE first): heatmap, Set Equal / Scale / Interpolate / Smooth / Re-bin, copy/paste, keyboard, live cursor and trail, undo (through the change history), burn, `.table` import/export, 2D curves | VE table edited against the simulator and burned |
 | M3 | INI dialogs: every field type, enable conditions, panels, indicator panels, synthesized `std_*` panels | Most of the sidebar tree works |
 | M4 | Dashboard: all 13 gauge types, `.dash` import, designer mode | The three default dashboards match today's |
-| M5 | Project and connection flows: welcome / project picker, new project, connect wizard, signature mismatch, ECU sync, restore points, tune history, TS project import | A full new-project-to-tuning loop |
+| M5 | Project and connection flows: welcome / project picker, new project, connect wizard, signature mismatch, ECU sync, autosave and the change history (replacing Save, restore points and tune history), TS project import | A full new-project-to-tuning loop |
 | M6 | Logging: data log + playback, log charts, tooth / composite logger | |
 | M7 | AutoTune and the AFR delay test | |
 | M8 | The rest: AI assistant, MCP settings, firmware update, console, Lua editor, WASM plugins, math channels, dyno, 3D table, manual viewer, i18n | `parity.md` complete |

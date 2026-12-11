@@ -377,15 +377,8 @@ impl Workspace {
                             )
                         }),
                 )
-                .child(bar_button(
-                    "save",
-                    icon::SAVE,
-                    label(fit.file_labels, "Save"),
-                    "Save tune (M5)",
-                    false,
-                    &lt,
-                ))
-                .child(burn_button(fit.file_labels, &lt))
+                // No Save button: changes are kept as they happen (M5).
+                .child(burn_button(fit.burn_label, &lt))
                 .when(fit.history, |row| {
                     row.child(bar_separator(&lt))
                         .child(bar_button(

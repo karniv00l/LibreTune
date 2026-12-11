@@ -61,13 +61,13 @@ pub fn clamp_sidebar(width: f32) -> f32 {
 
 /// Which title-bar items show their text at a window width. As the window
 /// narrows, text goes in this order: the command search's prompt, the
-/// Dashboard/AutoTune/Log labels, the connection pill's text, the Save/Burn
-/// labels, then the ECU signature and the undo/redo pair. Icons stay.
+/// Dashboard/AutoTune/Log labels, the connection pill's text, the Burn
+/// label, then the ECU signature and the undo/redo pair. Icons stay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TitleFit {
     pub search_prompt: bool,
     pub view_labels: bool,
-    pub file_labels: bool,
+    pub burn_label: bool,
     pub pill_text: bool,
     pub signature: bool,
     pub history: bool,
@@ -76,7 +76,7 @@ pub struct TitleFit {
 /// Window widths (px) below which each step of [`TitleFit`] applies, at the
 /// default text size: what the M1 title bar measured to need at each step,
 /// plus about 20 px.
-const FIT_STEPS: [f32; 5] = [1180.0, 1025.0, 850.0, 720.0, 650.0];
+const FIT_STEPS: [f32; 5] = [1120.0, 965.0, 790.0, 660.0, 625.0];
 
 pub fn title_fit(window_width: f32, text_scale: f32) -> TitleFit {
     // Larger text takes more room, so each step comes at a wider window.
@@ -85,7 +85,7 @@ pub fn title_fit(window_width: f32, text_scale: f32) -> TitleFit {
         search_prompt: at(0),
         view_labels: at(1),
         pill_text: at(2),
-        file_labels: at(3),
+        burn_label: at(3),
         signature: at(4),
         history: at(4),
     }
@@ -130,7 +130,7 @@ mod tests {
         assert!(
             wide.search_prompt
                 && wide.view_labels
-                && wide.file_labels
+                && wide.burn_label
                 && wide.signature
                 && wide.history
         );
@@ -139,7 +139,7 @@ mod tests {
             [
                 f.search_prompt,
                 f.view_labels,
-                f.file_labels,
+                f.burn_label,
                 f.pill_text,
                 f.signature,
                 f.history,
@@ -159,9 +159,9 @@ mod tests {
         }
         assert_eq!(count(600.0), 0, "a very narrow window shows icons only");
         let min_window = title_fit(720.0, 1.0);
-        assert!(min_window.file_labels && min_window.history && !min_window.pill_text);
-        assert!(!title_fit(1100.0, 1.0).search_prompt);
-        assert!(title_fit(1100.0, 1.0).view_labels);
+        assert!(min_window.burn_label && min_window.history && !min_window.pill_text);
+        assert!(!title_fit(1080.0, 1.0).search_prompt);
+        assert!(title_fit(1080.0, 1.0).view_labels);
         assert!(
             !title_fit(1250.0, 1.2).search_prompt,
             "larger text narrows earlier"
