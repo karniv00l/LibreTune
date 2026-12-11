@@ -6,9 +6,10 @@
 //! What sections and settings exist, and searching them, is
 //! [`crate::settings_model`]; this file draws them.
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex, Icon};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -16,6 +17,7 @@ use crate::assets::icon;
 use crate::layout::Side;
 use crate::look::{self, Density, Look, Lt, Mode, TextSize, Variant};
 use crate::settings_model::{self, Section, Setting, Topic};
+use crate::status_channels;
 use crate::theme::{text, Colors};
 use crate::ui::{note, page_heading, segmented};
 use crate::units::{self, Units};
@@ -37,6 +39,8 @@ pub struct SettingsView {
     focus: FocusHandle,
     section: Section,
     search: Entity<InputState>,
+    /// The filter over channels that can be added to the status bar.
+    channel_search: Entity<InputState>,
     /// For the window-layout settings (the sidebar's side).
     workspace: WeakEntity<Workspace>,
 }
@@ -57,6 +61,19 @@ impl SettingsView {
             }
         })
         .detach();
+        // Debug builds: LIBRETUNE_DEBUG_SETTINGS_SEARCH="status bar" opens
+        // with that search, for screenshots of settings low on a page.
+        #[cfg(debug_assertions)]
+        if let Ok(query) = std::env::var("LIBRETUNE_DEBUG_SETTINGS_SEARCH") {
+            search.update(cx, |s, cx| s.set_value(query, window, cx));
+        }
+        let channel_search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a channel"));
+        cx.subscribe(&channel_search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         // The sidebar's side can also change from the View menu.
         if let Some(workspace) = workspace.upgrade() {
             cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
@@ -65,6 +82,7 @@ impl SettingsView {
             focus,
             section,
             search,
+            channel_search,
             workspace,
         }
     }
@@ -247,6 +265,21 @@ impl SettingsView {
         let look = lt.look.clone();
         let prefs = Units::get(cx);
         let (control, extra): (AnyElement, Option<AnyElement>) = match setting {
+            Setting::StatusBar => {
+                let workspace = self.workspace.clone();
+                (
+                    Button::new("status-defaults")
+                        .outline()
+                        .small()
+                        .label("Use the INI's defaults")
+                        .tooltip("Show what the ECU definition suggests")
+                        .on_click(move |_, _, cx| {
+                            let _ = workspace.update(cx, |w, cx| w.set_status_channels(vec![], cx));
+                        })
+                        .into_any_element(),
+                    Some(self.status_channels_editor(lt, cx).into_any_element()),
+                )
+            }
             Setting::UnitPreset => (
                 segmented(
                     "unit-preset",
@@ -421,6 +454,187 @@ impl SettingsView {
             }
         };
         row(lt, topic.title, topic.hint, control, extra).into_any_element()
+    }
+}
+
+impl SettingsView {
+    /// The chosen channels (move up, down, remove) beside the ones that can
+    /// be added (search, add).
+    fn status_channels_editor(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = lt.colors;
+        let query = self.channel_search.read(cx).value().to_string();
+        // (name, readable title) for the chosen channels and the addable
+        // ones (at most LISTED of them), and how many could be added.
+        let (chosen, chosen_titles, addable, addable_count) = self
+            .workspace
+            .upgrade()
+            .map(|w| {
+                let w = w.read(cx);
+                let chosen = w.status_channels().to_vec();
+                let titles: Vec<String> = chosen.iter().map(|n| w.channel_title(n)).collect();
+                let all = status_channels::available(w.channel_info(), &chosen, &query);
+                let count = all.len();
+                let addable: Vec<(String, String)> = all
+                    .into_iter()
+                    .take(status_channels::LISTED)
+                    .map(|i| (i.name.clone(), w.channel_title(&i.name)))
+                    .collect();
+                (chosen, titles, addable, count)
+            })
+            .unwrap_or_default();
+        let full = chosen.len() >= status_channels::MAX;
+        // The title, with the raw name beside it when they differ.
+        let title_and_name = |name: &str, title: &str| {
+            if title == name {
+                (name.to_string(), None)
+            } else {
+                (title.to_string(), Some(name.to_string()))
+            }
+        };
+        let set = {
+            let workspace = self.workspace.clone();
+            move |list: Vec<String>, cx: &mut App| {
+                let _ = workspace.update(cx, |w, cx| w.set_status_channels(list, cx));
+            }
+        };
+        let column = |title: String| {
+            v_flex().flex_1().min_w(px(240.)).gap(px(6.)).child(
+                div()
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.muted)
+                    .child(title),
+            )
+        };
+        let list_box = |id: &'static str| {
+            v_flex()
+                .id(id)
+                .max_h(px(260.))
+                .overflow_y_scroll()
+                .p(px(4.))
+                .rounded(px(8.))
+                .bg(colors.panel)
+                .border_1()
+                .border_color(colors.border)
+        };
+        let name_cell = |title: String, name: Option<String>| {
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(8.))
+                .child(div().truncate().child(title))
+                .children(name.map(|n| {
+                    div()
+                        .flex_shrink_0()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.faint)
+                        .child(n)
+                }))
+        };
+        let row_box = |id: ElementId| {
+            h_flex()
+                .id(id)
+                .flex_shrink_0()
+                .h(px(30.))
+                .px(px(8.))
+                .gap(px(4.))
+                .rounded(px(5.))
+                .text_size(lt.text(text::CONTROL))
+                .hover(|s| s.bg(colors.raised))
+        };
+
+        let last = chosen.len().saturating_sub(1);
+        let chosen_rows = chosen.iter().enumerate().map(|(i, name)| {
+            let (title, shown_name) = title_and_name(name, &chosen_titles[i]);
+            // Every row has all three buttons, so they line up; the ones
+            // that can't act are disabled.
+            let tool = |id: &'static str,
+                        icon: IconName,
+                        tip: &'static str,
+                        list: Vec<String>,
+                        enabled: bool| {
+                let set = set.clone();
+                Button::new((id, i))
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(icon))
+                    .tooltip(tip)
+                    .disabled(!enabled)
+                    .on_click(move |_, _, cx| set(list.clone(), cx))
+            };
+            let mut without = chosen.clone();
+            without.remove(i);
+            row_box(("chosen", i).into())
+                .child(name_cell(title, shown_name))
+                .child(tool(
+                    "up",
+                    IconName::ChevronUp,
+                    "Move up",
+                    status_channels::moved(&chosen, i, -1),
+                    i > 0,
+                ))
+                .child(tool(
+                    "down",
+                    IconName::ChevronDown,
+                    "Move down",
+                    status_channels::moved(&chosen, i, 1),
+                    i < last,
+                ))
+                .child(tool("remove", IconName::Close, "Remove", without, true))
+        });
+        let listed = addable.len();
+        let addable_rows = addable.into_iter().enumerate().map(|(i, (name, title))| {
+            let mut with = chosen.clone();
+            with.push(name.clone());
+            let set = set.clone();
+            let (title, shown_name) = title_and_name(&name, &title);
+            let add_row = {
+                let (set, with) = (set.clone(), with.clone());
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| set(with.clone(), cx)
+            };
+            row_box(("addable", i).into())
+                .when(!full, |r| r.cursor_pointer().on_click(add_row))
+                .child(name_cell(title, shown_name))
+                .child(
+                    Button::new(("add", i))
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(IconName::Plus))
+                        .tooltip("Add to the status bar")
+                        .disabled(full)
+                        .on_click(move |_, _, cx| set(with.clone(), cx)),
+                )
+        });
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .items_start()
+            .gap(px(16.))
+            .child(
+                column(format!("Shown ({})", chosen.len())).child(
+                    list_box("chosen-channels").children(chosen_rows).when(
+                        chosen.is_empty(),
+                        |l| {
+                            l.child(
+                                div()
+                                    .p(px(8.))
+                                    .text_color(colors.muted)
+                                    .child("None yet: add some on the right."),
+                            )
+                        },
+                    ),
+                ),
+            )
+            .child(
+                column(if full {
+                    format!("The status bar is full ({} channels)", status_channels::MAX)
+                } else if listed < addable_count {
+                    format!("{addable_count} available, {listed} listed: search to find the rest")
+                } else {
+                    format!("{addable_count} available")
+                })
+                .child(Input::new(&self.channel_search).small().cleanable(true))
+                .child(list_box("addable-channels").children(addable_rows)),
+            )
     }
 }
 

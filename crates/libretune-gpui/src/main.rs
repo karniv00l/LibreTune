@@ -12,6 +12,7 @@ mod panes;
 mod readouts;
 mod settings_model;
 mod settings_view;
+mod status_channels;
 mod tabs;
 mod theme;
 mod ui;

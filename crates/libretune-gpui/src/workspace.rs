@@ -591,6 +591,62 @@ impl Workspace {
         self.layout.sidebar_side
     }
 
+    /// The status bar's channels, in order.
+    pub fn status_channels(&self) -> &[String] {
+        &self.channels
+    }
+
+    /// A channel's readable name: a gauge's title, else the INI's label,
+    /// else its name (what the status bar shows).
+    pub fn channel_title(&self, name: &str) -> String {
+        channel_label(name, &self.gauges, &self.channel_info)
+    }
+
+    /// Every channel the INI defines, for choosing status-bar channels.
+    pub fn channel_info(&self) -> &[ChannelInfo] {
+        &self.channel_info
+    }
+
+    /// Shows `channels` in the status bar and saves the choice; an empty
+    /// list goes back to the INI's defaults.
+    pub fn set_status_channels(&mut self, channels: Vec<String>, cx: &mut Context<Self>) {
+        let channels: Vec<String> = channels
+            .into_iter()
+            .take(crate::status_channels::MAX)
+            .collect();
+        let reset = channels.is_empty();
+        if !reset {
+            self.channels = channels.clone();
+            cx.notify();
+        }
+        let json = serde_json::to_string(&channels).expect("a list of names serializes");
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let saved = backend
+                .run(move |b| async move {
+                    b.update_setting("status_bar_channels".into(), json).await?;
+                    // With nothing saved this is the INI's own choice.
+                    b.get_status_bar_defaults().await
+                })
+                .await
+                .and_then(|r| r.map_err(String::from));
+            let _ = this.update(cx, |w, cx| {
+                match saved {
+                    Ok(defaults) if reset => w.channels = defaults,
+                    Ok(_) => {}
+                    Err(e) => notify::toast(
+                        w.window,
+                        Toast::Warning,
+                        format!("Couldn't save the status bar channels: {e}"),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// ⌘W: the focused pane's tab, or the pane when it's empty; never the
     /// window (#425).
     pub fn close_tab(&mut self, cx: &mut Context<Self>) {

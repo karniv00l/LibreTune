@@ -85,6 +85,7 @@ pub enum Setting {
     Density,
     TextSize,
     Sidebar,
+    StatusBar,
     UnitPreset,
     Temperature,
     Pressure,
@@ -214,6 +215,13 @@ pub const TOPICS: &[Topic] = &[
         "",
         "fast comms protocol",
         None,
+    ),
+    topic(
+        S::Appearance,
+        "Status bar channels",
+        "The live values along the bottom of the window, in this order.",
+        "status bar footer channels readouts live values",
+        Some(Setting::StatusBar),
     ),
     topic(
         S::Units,

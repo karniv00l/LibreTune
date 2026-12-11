@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use libretune_backend::channels::ChannelInfo;
 use libretune_backend::ini_meta::GaugeInfo;
-use libretune_core::display_units::UnitPrefs;
+use libretune_core::display_units::{Quantity, UnitPrefs};
 
 /// How a value sits against its gauge's limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +45,11 @@ pub fn shown(
             }
         })
         .unwrap_or_else(|| "—".into());
-    let units = conversion.map_or_else(|| units.to_string(), |c| c.units.to_string());
+    // A unit already in the preferred one still reads its standard way.
+    let units = conversion
+        .map(|c| c.units)
+        .or_else(|| Quantity::parse(units).map(Quantity::label))
+        .map_or_else(|| units.to_string(), str::to_string);
     (value, units)
 }
 
@@ -297,6 +301,10 @@ mod tests {
         assert_eq!(
             shown(Some(12.5), "deg", Some(1), &UnitPrefs::imperial()),
             ("12.5".to_string(), "deg".to_string())
+        );
+        assert_eq!(
+            shown(Some(77.0), "C", None, &UnitPrefs::metric()),
+            ("77.0".to_string(), "°C".to_string())
         );
         assert_eq!(channel_units("coolant", &[gauge()], &[]), "°C");
         assert_eq!(channel_units("nothing", &[gauge()], &[]), "");

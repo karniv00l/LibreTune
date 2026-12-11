@@ -147,10 +147,10 @@ The GPUI migration is done when every box in this file is ticked
   - [ ] Air-fuel ratio: AFR / Lambda
   - [ ] Speed: km/h / mph
   - [ ] Fuel type for λ↔AFR: Gasoline 14.7 / E85 9.8 / Ethanol 9.0 / Methanol 6.4 / Diesel 14.5
-- [ ] Status-bar channel selector (Settings → General → Status Bar, `status_bar_channels`, up to 64) — `components/dialogs/StatusBarChannelSelector.tsx`
-  - [ ] Selected list: drag to reorder, move up/down, remove; shows name, label, units
-  - [ ] Available list: search by name or label, "N available", add (+)
-  - [ ] Reset to Defaults (rpm, afr, map, coolant, if the INI has them); empty means INI auto-detect
+- [ ] Status-bar channel selector (Settings → General → Status Bar, `status_bar_channels`, up to 64) — `components/dialogs/StatusBarChannelSelector.tsx` *(GPUI: Settings › Appearance › Status bar channels; built, changes apply at once)*
+  - [ ] Selected list: drag to reorder, move up/down, remove; shows name, label, units *(GPUI: move up/down and remove, gauge title with the raw name; no drag yet)*
+  - [ ] Available list: search by name or label, "N available", add (+) *(GPUI: built; the whole row adds; lists 200 at a time, search for the rest)*
+  - [ ] Reset to Defaults (rpm, afr, map, coolant, if the INI has them); empty means INI auto-detect *(GPUI: "Use the INI's defaults" clears the choice, so the INI's front-page gauges apply)*
 
 ### Keyboard shortcuts
 - [ ] Ctrl/⌘+N Connect ECU / New Project — `hooks/useGlobalShortcuts.ts`

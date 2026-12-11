@@ -264,6 +264,24 @@ pub enum Quantity {
 }
 
 impl Quantity {
+    /// The unit's standard label ("°C", "km/h", "λ"), whatever spelling the
+    /// INI used.
+    pub fn label(self) -> &'static str {
+        match self {
+            Quantity::Temperature(Temperature::Celsius) => "°C",
+            Quantity::Temperature(Temperature::Fahrenheit) => "°F",
+            Quantity::Temperature(Temperature::Kelvin) => "K",
+            Quantity::Pressure(Pressure::Kpa) => "kPa",
+            Quantity::Pressure(Pressure::Psi) => "PSI",
+            Quantity::Pressure(Pressure::Bar) => "bar",
+            Quantity::Pressure(Pressure::InHg) => "inHg",
+            Quantity::Mixture(Mixture::Afr) => "AFR",
+            Quantity::Mixture(Mixture::Lambda) => "λ",
+            Quantity::Speed(Speed::Kmh) => "km/h",
+            Quantity::Speed(Speed::Mph) => "mph",
+        }
+    }
+
     /// Recognises a unit string as INIs write it. Exact matches only (after
     /// trimming; case is ignored except for the one-letter temperatures), so
     /// "deg" (timing), "sec", "mbar" or "kg/h" are never mistaken.
@@ -321,6 +339,8 @@ mod tests {
         assert_eq!(Q::parse("KPA"), Some(Q::Pressure(Pressure::Kpa)));
         assert_eq!(Q::parse("kmh"), Some(Q::Speed(Speed::Kmh)));
         assert_eq!(Q::parse("λ"), Some(Q::Mixture(Mixture::Lambda)));
+        assert_eq!(Q::parse("deg C").map(Q::label), Some("°C"));
+        assert_eq!(Q::parse("kph").map(Q::label), Some("km/h"));
         // Timing degrees, time, millibar, mass flow, lowercase letters.
         for not in [
             "deg", "degrees", "sec", "mSec", "mbar", "kg/h", "c", "k", "", "%",
