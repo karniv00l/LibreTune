@@ -40,6 +40,11 @@ use gpui_kit::component::tooltip::Tooltip;
 /// undo (a held key).
 const STEP_GROUP: Duration = Duration::from_millis(600);
 
+/// The shortest time between two writes of a table to the ECU. The first
+/// change goes at once; changes within this wait and go together, so a
+/// held key sends ten writes a second rather than one per repeat.
+const WRITE_GAP: Duration = Duration::from_millis(100);
+
 /// How many heat colours the design has (`.h0`–`.h7`).
 const HEAT_STEPS: usize = 8;
 
@@ -402,8 +407,9 @@ impl TableView {
         self.write(cx);
     }
 
-    /// Write the values shown to the ECU, one write at a time: changes
-    /// made while one is out go together in the next. Once all are in, the
+    /// Write the values shown to the ECU, one write at a time and at most
+    /// one per [`WRITE_GAP`]: changes made meanwhile go together in the
+    /// next. Once all are in, the
     /// table is read back (the ECU's steps may round). If the ECU refuses,
     /// the values and the history go back to what it last took.
     fn write(&mut self, cx: &mut Context<Self>) {
@@ -425,8 +431,15 @@ impl TableView {
                 .await
                 .map_err(|e| e.to_string())
         });
+        let started = Instant::now();
         cx.spawn(async move |this, cx| {
             let result = written.await.and_then(|r| r);
+            // At most one write per WRITE_GAP: a held key's changes wait
+            // and go together.
+            let rest = WRITE_GAP.saturating_sub(started.elapsed());
+            if !rest.is_zero() {
+                cx.background_executor().timer(rest).await;
+            }
             let _ = this.update(cx, |this, cx| {
                 this.writing = false;
                 let (values, history, generation) = sent;
