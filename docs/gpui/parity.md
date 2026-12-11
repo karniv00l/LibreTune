@@ -119,7 +119,7 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Tab strip with per-type icon and title; the active tab scrolls into view
 - [ ] Close with × or middle-click; Dashboard can't be closed; closing the active tab activates the last one
 - [ ] Drag to reorder, with a drop-target highlight
-- [ ] *(GPUI only)* Right-click menu: Duplicate (tables: each copy has its own view, numbered "(2)", and reads again when another copy writes), Pin / Unpin (pinned tabs first, with a pin for ×; ×, middle-click, ⌘W and Close Other Tabs leave them), Move Left / Right (not across the pinned edge), Move to New Pane, Close, Close Other Tabs *(built, waiting for the hand test)*
+- [ ] *(GPUI only)* Right-click menu: Duplicate (tables, and dialogs showing a table: each copy has its own view, numbered "(2)", and reads again when another copy writes), Pin / Unpin (pinned tabs first, with a pin for ×; ×, middle-click, ⌘W and Close Other Tabs leave them), Move Left / Right (not across the pinned edge), Move to New Pane, Close, Close Other Tabs *(built, waiting for the hand test)*
 - [ ] Overflow "▾" list of all tabs, each with a close button *(GPUI: built per pane, shown only when the tabs overflow; waiting for the hand test)*
 - [ ] Dirty dot (●) on tabs with unsaved edits *(React: exists but is never set)*
 - [ ] Last active tab restored on launch (tool tabs by id; content tabs tried as table → curve → dialog → port editor) — `App.tsx` *(React also writes `open_tabs` but never reads it)*

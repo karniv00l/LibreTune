@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
@@ -45,10 +45,10 @@ use crate::readouts::{
 use crate::settings_model::Section;
 use crate::settings_view::SettingsView;
 use crate::table_view::{TableEvent, TableView};
-use crate::tabs::{Content, Tabs};
+use crate::tabs::{Content, Tab, Tabs};
 use crate::theme::text;
 use crate::ui::motion::{self, appear, fade_in, sliding, Axis as MotionAxis};
-use crate::ui::{bar_button, bar_separator, dot, note, page_heading};
+use crate::ui::{bar_button, bar_separator, dot, menu_row, note, page_heading};
 use crate::units::Units;
 
 /// Realtime stream interval asked of the backend, in milliseconds.
@@ -951,17 +951,17 @@ impl Workspace {
                     kind: Kind::Dialog,
                     target,
                 } => {
-                    dialogs.insert(target.clone());
+                    dialogs.insert((target.clone(), tab.copy));
                 }
                 _ => {}
             }
         }
         self.dialog_tables
-            .retain(|dialog, _| dialogs.contains(dialog));
-        for dialog in dialogs {
+            .retain(|dialog, _| dialogs.iter().any(|(d, _)| d == dialog));
+        for (dialog, copy) in dialogs {
             match self.dialog_tables.get(&dialog) {
                 Some(Some(table)) => {
-                    tables.insert((table.clone(), 0));
+                    tables.insert((table.clone(), copy));
                 }
                 Some(None) => {}
                 None => self.ask_dialog_table(dialog, cx),
@@ -1019,15 +1019,15 @@ impl Workspace {
             Content::Ini {
                 kind: Kind::Dialog,
                 target,
-            } => self.dialog_table_view(target),
+            } => self.dialog_table_view(target, tab.copy),
             _ => None,
         }
     }
 
     /// The table view a dialog tab shows until M3, if it has one.
-    fn dialog_table_view(&self, dialog: &str) -> Option<Entity<TableView>> {
+    fn dialog_table_view(&self, dialog: &str, copy: u32) -> Option<Entity<TableView>> {
         let table = self.dialog_tables.get(dialog)?.as_ref()?;
-        self.tables.get(&(table.clone(), 0)).cloned()
+        self.tables.get(&(table.clone(), copy)).cloned()
     }
 
     /// Ask which table `dialog` is built around, then show it.
@@ -1895,7 +1895,7 @@ impl Workspace {
             let closable = tab.closable() && !tab.pinned;
             let pinned = tab.pinned;
             let menu = TabMenu {
-                duplicate: tab.duplicable(),
+                duplicate: self.duplicable(&tab),
                 pinned,
                 left: strip.can_shift(i, false),
                 right: strip.can_shift(i, true),
@@ -2004,7 +2004,10 @@ impl Workspace {
                     this.panes.move_tab((dragged.pane, dragged.index), pane, i);
                     this.panes_changed(cx);
                 }))
-                .context_menu(move |popup, _, _| menu.build(popup, &workspace, pane, i))
+                .context_menu({
+                    let lt = lt.clone();
+                    move |popup, _, _| menu.build(popup, &lt, &workspace, pane, i)
+                })
         });
         h_flex()
             .h(px(lt.metrics.tab))
@@ -2048,6 +2051,14 @@ impl Workspace {
             .children(tab_list)
     }
 
+    /// Whether a second copy of `tab` is any use: a table's, or a dialog's
+    /// that shows a table (until M3 builds dialogs).
+    fn duplicable(&self, tab: &Tab) -> bool {
+        tab.duplicable()
+            || matches!(&tab.content, Content::Ini { kind: Kind::Dialog, target }
+                if matches!(self.dialog_tables.get(target), Some(Some(_))))
+    }
+
     /// Do what a tab's menu (or its pin) asks.
     fn tab_command(
         &mut self,
@@ -2057,7 +2068,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let changed = match command {
-            TabCommand::Duplicate => self.panes.duplicate(pane, index),
+            TabCommand::Duplicate => {
+                let ok = self
+                    .panes
+                    .tabs(pane)
+                    .and_then(|t| t.all().get(index))
+                    .is_some_and(|t| self.duplicable(t));
+                ok && self.panes.duplicate(pane, index)
+            }
             TabCommand::Pin(pinned) => {
                 self.panes.set_pinned(pane, index, pinned);
                 true
@@ -2125,8 +2143,8 @@ impl Workspace {
                 Content::Ini {
                     kind: Kind::Dialog,
                     ref target,
-                } if self.dialog_table_view(target).is_some() => self
-                    .dialog_table_view(target)
+                } if self.dialog_table_view(target, tab.copy).is_some() => self
+                    .dialog_table_view(target, tab.copy)
                     .map(|view| {
                         view.cached(StyleRefinement::default().size_full())
                             .into_any_element()
@@ -2797,19 +2815,21 @@ impl TabMenu {
     fn build(
         &self,
         popup: PopupMenu,
+        lt: &Lt,
         workspace: &WeakEntity<Workspace>,
         pane: PaneId,
         index: usize,
     ) -> PopupMenu {
         let item = |label: &'static str, enabled: bool, command: TabCommand| {
             let workspace = workspace.clone();
-            PopupMenuItem::new(label)
+            menu_row(label, lt)
                 .disabled(!enabled)
                 .on_click(move |_, _, cx| {
                     let _ = workspace.update(cx, |w, cx| w.tab_command(pane, index, command, cx));
                 })
         };
         popup
+            .min_w(px(200.))
             .item(item("Duplicate", self.duplicate, TabCommand::Duplicate))
             .item(if self.pinned {
                 item("Unpin", true, TabCommand::Pin(false))

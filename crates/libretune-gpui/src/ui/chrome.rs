@@ -52,3 +52,12 @@ pub fn bar_separator(lt: &Lt) -> impl IntoElement {
         .flex_shrink_0()
         .bg(lt.colors.border)
 }
+
+/// A row of a right-click menu (`.menu-item`), at the app's text size: the
+/// kit's own rows follow the window's rem, which is small here.
+pub fn menu_row(label: &'static str, lt: &Lt) -> gpui_kit::component::menu::PopupMenuItem {
+    let size = lt.text(text::BODY);
+    gpui_kit::component::menu::PopupMenuItem::element(move |_, _| {
+        h_flex().h(px(30.)).px(px(4.)).text_size(size).child(label)
+    })
+}

@@ -307,15 +307,11 @@ impl Panes {
             .is_some_and(|tabs| tabs.shift(index, forward))
     }
 
-    /// Open a second copy of a tab right after it (tables only: see
-    /// [`Tab::duplicable`]); the copy is active and its pane focused.
+    /// Open a second copy of a tab right after it (the window offers it
+    /// only where that is any use: [`Tab::duplicable`]); the copy is
+    /// active and its pane focused.
     pub fn duplicate(&mut self, pane: PaneId, index: usize) -> bool {
-        let Some(tab) = self
-            .panes
-            .get(&pane)
-            .and_then(|tabs| tabs.all().get(index))
-            .filter(|t| t.duplicable())
-        else {
+        let Some(tab) = self.panes.get(&pane).and_then(|tabs| tabs.all().get(index)) else {
             return false;
         };
         let copy = self
@@ -895,7 +891,6 @@ mod tests {
             .map(|t| t.copy)
             .collect();
         assert_eq!(copies, [0, 1, 2]);
-        assert!(!panes.duplicate(0, 0), "the dashboard has one view");
         // Opening from the sidebar goes to the first copy.
         panes.open(ini("VE"), "VE");
         assert_eq!(panes.focused_tabs().active().unwrap().copy, 0);
