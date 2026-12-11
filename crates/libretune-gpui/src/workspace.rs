@@ -47,7 +47,7 @@ use crate::settings_view::SettingsView;
 use crate::table_view::{TableEvent, TableView};
 use crate::tabs::{Content, Tab, Tabs};
 use crate::theme::text;
-use crate::ui::motion::{self, appear, fade_in, sliding, Axis as MotionAxis};
+use crate::ui::motion::{self, fade_in, sliding, Axis as MotionAxis};
 use crate::ui::{bar_button, bar_separator, dot, menu_row, note, page_heading};
 use crate::units::Units;
 
@@ -1765,13 +1765,6 @@ impl Workspace {
         let lt = Lt::get(cx).clone();
         let tab_bar = self.tab_bar(id, &lt, window, cx);
         let content = self.content(id, &lt);
-        // A tab's content fades in when the pane switches to it.
-        let shown = self
-            .panes
-            .tabs(id)
-            .and_then(|t| t.all().get(t.active_index()).map(|tab| tab.label()))
-            .unwrap_or_default();
-        let content_key = format!("pane-{id}-{shown}");
         let zone = self
             .drop_target
             .filter(|(pane, _)| *pane == id && cx.has_active_drag())
@@ -1837,7 +1830,9 @@ impl Workspace {
                             .id(("pane-scroll", key))
                             .size_full()
                             .overflow_y_scroll()
-                            .child(appear(content_key, div().size_full().child(content))),
+                            // Switching tabs shows the content at once (the
+                            // user found a fade-in in the way).
+                            .child(div().size_full().child(content)),
                     )
                     .when_some(zone, |d, zone| {
                         d.child(fade_in(

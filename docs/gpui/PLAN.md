@@ -120,8 +120,8 @@ Animation is limited to four kinds, built only through `ui/motion.rs` and
 listed in `lt.css` ("Motion"): a **slide** for selection indicators (the
 segmented switch's raised piece, the Settings section highlight, the tab
 underline: the indicator moves to the new pick and resizes on the way,
-180 ms ease-out), an **appear** for new content (a page or tab's content
-when it changes, banners: a 120 ms fade with a 4 px rise; overlays and drop
+180 ms ease-out), an **appear** for new content (a Settings page
+when it changes, banners; a tab's content shows at once: a 120 ms fade with a 4 px rise; overlays and drop
 previews only fade; sidebar rows a folder adds cascade in 15 ms apart and
 rows it removes fade out before the folder closes), a **reveal** for panels opening and closing (the
 sidebar grows or shrinks, sliding out towards its own side, its content
