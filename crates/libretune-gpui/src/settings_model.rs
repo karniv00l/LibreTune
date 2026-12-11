@@ -1,0 +1,329 @@
+//! What the Settings window holds: its sections, and every setting in them
+//! as a searchable topic. A topic with no [`Setting`] yet is one a later
+//! milestone adds; search still finds it, so you learn where it will be.
+
+/// The Settings window's sections, in the order its list shows them
+/// (`Appearance.dc.html`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Section {
+    General,
+    Appearance,
+    Connection,
+    Units,
+    DataLogging,
+    AutoTune,
+    Assistant,
+    Keyboard,
+    Definitions,
+}
+
+impl Section {
+    pub const ALL: [Section; 9] = [
+        Section::General,
+        Section::Appearance,
+        Section::Connection,
+        Section::Units,
+        Section::DataLogging,
+        Section::AutoTune,
+        Section::Assistant,
+        Section::Keyboard,
+        Section::Definitions,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::General => "General",
+            Section::Appearance => "Appearance",
+            Section::Connection => "Connection",
+            Section::Units => "Units",
+            Section::DataLogging => "Data logging",
+            Section::AutoTune => "AutoTune",
+            Section::Assistant => "AI Assistant",
+            Section::Keyboard => "Keyboard",
+            Section::Definitions => "ECU definitions",
+        }
+    }
+
+    /// The line under the section's heading.
+    pub fn summary(self) -> &'static str {
+        match self {
+            Section::General => "Startup, demo mode and how LibreTune asks before acting.",
+            Section::Appearance => "Changes apply immediately.",
+            Section::Connection => "How LibreTune finds and talks to the ECU.",
+            Section::Units => "Units for temperatures, pressures and mixture.",
+            Section::DataLogging => "What gets logged, and where.",
+            Section::AutoTune => "Defaults for new AutoTune sessions.",
+            Section::Assistant => "The bring-your-own-model assistant and its local server.",
+            Section::Keyboard => "Every shortcut, and your own.",
+            Section::Definitions => "The INI files LibreTune knows about.",
+        }
+    }
+
+    /// When this section's settings arrive ("in M5"), while they're still to
+    /// come.
+    pub fn arrives(self) -> Option<&'static str> {
+        match self {
+            Section::Appearance => None,
+            Section::Units | Section::Keyboard => Some("later in M1"),
+            Section::General | Section::Connection | Section::Definitions => Some("in M5"),
+            Section::DataLogging => Some("in M6"),
+            Section::AutoTune => Some("in M7"),
+            Section::Assistant => Some("in M8"),
+        }
+    }
+}
+
+/// A setting the window can show today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Setting {
+    Mode,
+    Theme,
+    Accent,
+    Palette,
+    Density,
+    TextSize,
+    Sidebar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Topic {
+    pub section: Section,
+    pub title: &'static str,
+    pub hint: &'static str,
+    /// Other words people may search for.
+    pub keywords: &'static str,
+    pub setting: Option<Setting>,
+}
+
+const fn topic(
+    section: Section,
+    title: &'static str,
+    hint: &'static str,
+    keywords: &'static str,
+    setting: Option<Setting>,
+) -> Topic {
+    Topic {
+        section,
+        title,
+        hint,
+        keywords,
+        setting,
+    }
+}
+
+use Section as S;
+use Setting as T;
+
+/// Every setting, in each section's order.
+pub const TOPICS: &[Topic] = &[
+    topic(
+        S::General,
+        "Open the last project at startup",
+        "",
+        "launch start recent",
+        None,
+    ),
+    topic(
+        S::General,
+        "Demo mode",
+        "A simulated ECU, for trying things without hardware.",
+        "simulator simulated",
+        None,
+    ),
+    topic(
+        S::General,
+        "Confirmations",
+        "Large-change warnings and the burn reminder.",
+        "warn alert prompt threshold",
+        None,
+    ),
+    topic(
+        S::Appearance,
+        "Mode",
+        "Night, day, or follow the system.",
+        "dark light theme night day system",
+        Some(T::Mode),
+    ),
+    topic(
+        S::Appearance,
+        "Theme",
+        "A starting point. Each has a night and a day palette.",
+        "graphite ink variant colours colors",
+        Some(T::Theme),
+    ),
+    topic(
+        S::Appearance,
+        "Accent",
+        "One colour that the palette's accent is built from.",
+        "colour color seed highlight",
+        Some(T::Accent),
+    ),
+    topic(
+        S::Appearance,
+        "Generated palette",
+        "Every colour below comes from the theme and the accent.",
+        "colours colors swatches",
+        Some(T::Palette),
+    ),
+    topic(
+        S::Appearance,
+        "Density",
+        "Compact fits about 20 % more table rows on screen.",
+        "compact comfortable spacing rows",
+        Some(T::Density),
+    ),
+    topic(
+        S::Appearance,
+        "Text size",
+        "Scales all text. Also ⌘+ and ⌘− (Ctrl on Windows and Linux).",
+        "font zoom bigger smaller scale",
+        Some(T::TextSize),
+    ),
+    topic(
+        S::Appearance,
+        "Sidebar",
+        "Which side of the window the menu tree is on. Also in View.",
+        "left right layout tree",
+        Some(T::Sidebar),
+    ),
+    topic(
+        S::Connection,
+        "Port and baud rate",
+        "",
+        "serial usb com tty speed",
+        None,
+    ),
+    topic(
+        S::Connection,
+        "Auto-connect",
+        "Connect when the ECU's port appears.",
+        "automatic reconnect",
+        None,
+    ),
+    topic(
+        S::Connection,
+        "Runtime packet mode",
+        "",
+        "fast comms protocol",
+        None,
+    ),
+    topic(
+        S::Units,
+        "Temperature",
+        "°C or °F.",
+        "celsius fahrenheit clt iat",
+        None,
+    ),
+    topic(
+        S::Units,
+        "Pressure",
+        "kPa or psi.",
+        "map boost bar psi kpa",
+        None,
+    ),
+    topic(
+        S::Units,
+        "Mixture",
+        "AFR or lambda.",
+        "afr lambda o2 wideband",
+        None,
+    ),
+    topic(
+        S::DataLogging,
+        "Log folder and format",
+        "",
+        "csv mlg datalog record",
+        None,
+    ),
+    topic(
+        S::DataLogging,
+        "Channels to log",
+        "",
+        "datalog fields",
+        None,
+    ),
+    topic(
+        S::AutoTune,
+        "Authority limits and filters",
+        "",
+        "ve analyze correction",
+        None,
+    ),
+    topic(S::AutoTune, "Lambda delay", "", "afr delay transport", None),
+    topic(
+        S::Assistant,
+        "Provider, model and API key",
+        "",
+        "ai llm openai anthropic ollama",
+        None,
+    ),
+    topic(S::Assistant, "Local MCP server", "", "ai mcp agent", None),
+    topic(S::Keyboard, "Shortcuts", "", "hotkeys keys bindings", None),
+    topic(
+        S::Definitions,
+        "Imported INI files",
+        "",
+        "ini definition signature import",
+        None,
+    ),
+];
+
+pub fn topics(section: Section) -> impl Iterator<Item = &'static Topic> {
+    TOPICS.iter().filter(move |t| t.section == section)
+}
+
+/// Topics matching every word of `query` (case-insensitive) in their title,
+/// hint, keywords or section name. An empty query matches nothing: the
+/// window shows the chosen section instead.
+pub fn search(query: &str) -> Vec<&'static Topic> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    TOPICS
+        .iter()
+        .filter(|t| {
+            let text = format!(
+                "{} {} {} {}",
+                t.title,
+                t.hint,
+                t.keywords,
+                t.section.label()
+            )
+            .to_lowercase();
+            words.iter().all(|w| text.contains(w.as_str()))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn titles(found: &[&Topic]) -> Vec<&'static str> {
+        found.iter().map(|t| t.title).collect()
+    }
+
+    #[test]
+    fn every_section_has_topics_and_only_appearance_is_built() {
+        for section in Section::ALL {
+            assert!(topics(section).next().is_some(), "{section:?} is empty");
+            let built = topics(section).any(|t| t.setting.is_some());
+            assert_eq!(built, section.arrives().is_none(), "{section:?}");
+        }
+    }
+
+    #[test]
+    fn search_matches_all_words_anywhere_and_ignores_case() {
+        assert!(search("  ").is_empty());
+        assert_eq!(titles(&search("DARK")), ["Mode"]);
+        assert_eq!(titles(&search("baud")), ["Port and baud rate"]);
+        assert_eq!(
+            titles(&search("appearance size")),
+            ["Text size"],
+            "section name counts"
+        );
+        assert_eq!(titles(&search("fahrenheit")), ["Temperature"]);
+        assert!(search("left nowhere").is_empty(), "every word must match");
+    }
+}

@@ -11,11 +11,7 @@ pub enum Content {
     /// The live view (front-page gauges until M4's dashboard). Always open.
     Dashboard,
     /// Something from the sidebar: an INI dialog, table, curve, ...
-    Ini {
-        kind: Kind,
-        target: String,
-    },
-    Settings,
+    Ini { kind: Kind, target: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -336,18 +332,20 @@ mod tests {
     fn retaining_drops_and_renames_tabs_and_keeps_the_active_one() {
         let mut tabs = Tabs::default();
         tabs.open(ini("a"), "A");
-        tabs.open(Content::Settings, "Settings");
+        tabs.open(ini("keep"), "Keep");
         tabs.open(ini("b"), "B");
         tabs.activate(2);
-        let no_ini =
-            |t: &super::Tab| (!matches!(t.content, Content::Ini { .. })).then(|| t.title.clone());
-        tabs.retain_retitle(no_ini);
-        assert_eq!(titles(&tabs), ["Dashboard", "Settings"]);
-        assert_eq!(tabs.active().unwrap().title, "Settings");
+        let keep = |t: &super::Tab| match &t.content {
+            Content::Ini { target, .. } if target != "keep" => None,
+            _ => Some(t.title.clone()),
+        };
+        tabs.retain_retitle(keep);
+        assert_eq!(titles(&tabs), ["Dashboard", "Keep"]);
+        assert_eq!(tabs.active().unwrap().title, "Keep");
         tabs.open(ini("c"), "C");
-        tabs.retain_retitle(no_ini);
+        tabs.retain_retitle(keep);
         assert_eq!(tabs.active().unwrap().title, "Dashboard");
         tabs.retain_retitle(|t| Some(t.title.to_uppercase()));
-        assert_eq!(titles(&tabs), ["DASHBOARD", "SETTINGS"]);
+        assert_eq!(titles(&tabs), ["DASHBOARD", "KEEP"]);
     }
 }

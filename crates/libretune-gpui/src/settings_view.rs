@@ -1,15 +1,24 @@
-//! The Settings tab. M1: Appearance (after the canvas's `Appearance.dc.html`).
-//! Later milestones add their sections.
+//! The Settings view, after the canvas's `Appearance.dc.html`: not a tab but
+//! a view of its own that takes over the main window under the title bar,
+//! with a section list and a search box on the left and the section's page
+//! on the right. ⌘, opens it; Esc, ⌘W, ⌘, or the back button close it.
+//!
+//! What sections and settings exist, and searching them, is
+//! [`crate::settings_model`]; this file draws them.
 
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex, Icon};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::app_menus::{SidebarOnLeft, SidebarOnRight};
+use crate::assets::icon;
 use crate::layout::Side;
-use crate::look::{self, Density, Lt, Mode, TextSize, Variant};
-use crate::theme::text;
-use crate::ui::{page_heading, segmented};
+use crate::look::{self, Density, Look, Lt, Mode, TextSize, Variant};
+use crate::settings_model::{self, Section, Setting, Topic};
+use crate::theme::{text, Colors};
+use crate::ui::{note, page_heading, segmented};
+use crate::workspace::Workspace;
 
 /// Accent choices: (name, seed). `None` is the theme's own.
 pub const ACCENTS: [(&str, Option<&str>); 7] = [
@@ -22,158 +31,638 @@ pub const ACCENTS: [(&str, Option<&str>); 7] = [
     ("Violet", Some("#9a7cf0")),
 ];
 
-/// `sidebar` is where the sidebar is now (it's the window layout's, not the
-/// look's, so the workspace passes it in).
-pub fn render(sidebar: Side, cx: &mut App) -> impl IntoElement {
-    let lt = Lt::get(cx).clone();
-    let look = lt.look.clone();
-    let colors = lt.colors;
-    v_flex()
-        .w_full()
-        .max_w(px(760.))
-        .gap(px(12.))
-        .child(page_heading(
-            "Appearance",
-            "Changes apply immediately.",
-            &lt,
-        ))
-        .child(
-            v_flex()
-                .child(row(
-                    &lt,
-                    "Mode",
-                    "Match system switches with macOS, Windows or your desktop.",
-                    segmented(
-                        "mode",
-                        vec![
-                            ("Night", Mode::Night),
-                            ("Day", Mode::Day),
-                            ("Match system", Mode::System),
-                        ],
-                        look.mode,
-                        &lt,
-                        |m, cx| look::change(cx, |l| l.mode = m),
+pub struct SettingsView {
+    focus: FocusHandle,
+    section: Section,
+    search: Entity<InputState>,
+    /// For the window-layout settings (the sidebar's side).
+    workspace: WeakEntity<Workspace>,
+}
+
+impl SettingsView {
+    pub fn new(
+        section: Section,
+        workspace: WeakEntity<Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        // The sidebar's side can also change from the View menu.
+        if let Some(workspace) = workspace.upgrade() {
+            cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
+        }
+        Self {
+            focus,
+            section,
+            search,
+            workspace,
+        }
+    }
+
+    pub fn show(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.section = section;
+        cx.notify();
+    }
+
+    fn query(&self, cx: &App) -> String {
+        self.search.read(cx).value().trim().to_string()
+    }
+
+    fn nav(&self, searching: bool, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = lt.colors;
+        v_flex()
+            .w(px(210.))
+            .h_full()
+            .flex_shrink_0()
+            .px(px(10.))
+            .py(px(12.))
+            .gap(px(2.))
+            .bg(colors.panel)
+            .border_r_1()
+            .border_color(colors.border)
+            .child({
+                let workspace = self.workspace.clone();
+                h_flex()
+                    .id("settings-back")
+                    .h(px(30.))
+                    .mb(px(8.))
+                    .px(px(8.))
+                    .gap(px(8.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.raised))
+                    .text_size(lt.text(text::ROW))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        Icon::empty()
+                            .path(icon::BACK)
+                            .size(px(15.))
+                            .text_color(colors.muted),
+                    )
+                    .child("Settings")
+                    .tooltip(|window, cx| Tooltip::new("Back to the tune (Esc)").build(window, cx))
+                    .on_click(move |_, _, cx| close(&workspace, cx))
+            })
+            .child(
+                h_flex()
+                    .h(px(30.))
+                    .mb(px(10.))
+                    .pl(px(10.))
+                    .gap(px(4.))
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.bg)
+                    .text_size(lt.text(text::CONTROL))
+                    .child(
+                        Icon::empty()
+                            .path(icon::SEARCH)
+                            .size(px(14.))
+                            .text_color(colors.faint),
+                    )
+                    .child(
+                        Input::new(&self.search)
+                            .appearance(false)
+                            .cleanable(true)
+                            .h(px(28.)),
                     ),
-                ))
-                .child(row(
-                    &lt,
-                    "Theme",
-                    "A starting point. Each has a night and a day palette.",
-                    segmented(
-                        "variant",
-                        vec![("Graphite", Variant::Graphite), ("Ink", Variant::Ink)],
-                        look.variant,
-                        &lt,
-                        |v, cx| look::change(cx, |l| l.variant = v),
-                    ),
-                ))
-                .child(row(
-                    &lt,
-                    "Accent",
-                    "Selection, focus and the active tab.",
-                    h_flex()
-                        .gap(px(8.))
-                        .children(ACCENTS.iter().enumerate().map(|(i, (name, seed))| {
-                            let selected = look.accent.as_deref() == *seed;
-                            let fill = seed
-                                .map(crate::theme::Palette::color)
-                                .unwrap_or(colors.accent);
-                            div()
-                                .id(("accent", i))
-                                .size(px(26.))
-                                .rounded_full()
-                                .border_2()
-                                .border_color(if selected { colors.text } else { colors.border })
-                                .p(px(3.))
-                                .cursor_pointer()
-                                .child(div().size_full().rounded_full().bg(fill))
-                                .tooltip({
-                                    let name = *name;
-                                    move |window, cx| Tooltip::new(name).build(window, cx)
-                                })
-                                .on_click(move |_, _, cx| {
-                                    look::change(cx, |l| l.accent = seed.map(str::to_string))
-                                })
-                        })),
-                ))
-                .child(row(
-                    &lt,
-                    "Density",
-                    "Compact fits about 20 % more table rows on screen.",
-                    segmented(
-                        "density",
-                        vec![
-                            ("Comfortable", Density::Comfortable),
-                            ("Compact", Density::Compact),
-                        ],
-                        look.density,
-                        &lt,
-                        |d, cx| look::change(cx, |l| l.density = d),
-                    ),
-                ))
-                .child(row(
-                    &lt,
-                    "Text size",
-                    "Scales all text. Also ⌘+ and ⌘− (Ctrl on Windows and Linux).",
-                    segmented(
-                        "text-size",
-                        TextSize::ALL.iter().map(|t| (t.label(), *t)).collect(),
-                        look.text_size,
-                        &lt,
-                        |t, cx| look::change(cx, |l| l.text_size = t),
-                    ),
-                ))
-                .child(row(
-                    &lt,
-                    "Sidebar",
-                    "Which side of the window the menus tree is on. Also in View.",
+            )
+            .children(Section::ALL.iter().enumerate().map(|(i, section)| {
+                let section = *section;
+                let active = !searching && section == self.section;
+                let built = section.arrives().is_none();
+                let search = self.search.clone();
+                h_flex()
+                    .id(("section", i))
+                    .h(px(30.))
+                    .px(px(12.))
+                    .rounded(px(6.))
+                    .text_size(lt.text(text::ROW))
+                    .cursor_pointer()
+                    .text_color(if built || active {
+                        colors.text
+                    } else {
+                        colors.muted
+                    })
+                    .when(active, |s| {
+                        s.bg(colors.accent_tint).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .when(!active, |s| s.hover(|s| s.bg(colors.raised)))
+                    .gap(px(10.))
+                    .child(
+                        Icon::empty()
+                            .path(section_icon(section))
+                            .size(px(15.))
+                            .text_color(if active { colors.accent } else { colors.muted }),
+                    )
+                    .child(section.label())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        // Picking a section ends a search.
+                        search.update(cx, |s, cx| s.set_value("", window, cx));
+                        this.show(section, cx);
+                    }))
+            }))
+    }
+
+    fn page(&self, query: &str, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
+        if !query.is_empty() {
+            return self.results(query, lt, cx);
+        }
+        let section = self.section;
+        let rows: Vec<AnyElement> = settings_model::topics(section)
+            .map(|t| self.topic_row(t, lt, cx))
+            .collect();
+        v_flex()
+            .gap(px(12.))
+            .child(page_heading(section.label(), section.summary(), lt))
+            .when_some(section.arrives(), |page, milestone| {
+                page.child(note(format!("These settings arrive {milestone}."), lt))
+            })
+            .child(v_flex().children(rows))
+            .into_any_element()
+    }
+
+    /// Search results across every section, grouped by section.
+    fn results(&self, query: &str, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
+        let found = settings_model::search(query);
+        let summary = match found.len() {
+            0 => format!("Nothing matches “{query}”."),
+            1 => format!("1 setting matches “{query}”."),
+            n => format!("{n} settings match “{query}”."),
+        };
+        let mut groups = Vec::new();
+        for section in Section::ALL {
+            let rows: Vec<AnyElement> = found
+                .iter()
+                .filter(|t| t.section == section)
+                .map(|t| self.topic_row(t, lt, cx))
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            groups.push(
+                v_flex()
+                    .pt(px(14.))
+                    .child(
+                        div()
+                            .text_size(lt.text(text::LABEL))
+                            .text_color(lt.colors.muted)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(section.label()),
+                    )
+                    .children(rows),
+            );
+        }
+        v_flex()
+            .child(page_heading("Search", summary, lt))
+            .children(groups)
+            .into_any_element()
+    }
+
+    fn topic_row(&self, topic: &Topic, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
+        let Some(setting) = topic.setting else {
+            let arrives = topic.section.arrives().unwrap_or("later");
+            return row(
+                lt,
+                topic.title,
+                topic.hint,
+                div()
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(lt.colors.faint)
+                    .child(format!("Arrives {arrives}")),
+                None,
+            )
+            .into_any_element();
+        };
+        let look = lt.look.clone();
+        let (control, extra): (AnyElement, Option<AnyElement>) = match setting {
+            Setting::Mode => (
+                segmented(
+                    "mode",
+                    vec![
+                        ("Night", Mode::Night),
+                        ("Day", Mode::Day),
+                        ("Match system", Mode::System),
+                    ],
+                    look.mode,
+                    lt,
+                    |m, cx| look::change(cx, |l| l.mode = m),
+                )
+                .into_any_element(),
+                Some(theme_cards(lt).into_any_element()),
+            ),
+            Setting::Theme => (
+                segmented(
+                    "variant",
+                    vec![("Graphite", Variant::Graphite), ("Ink", Variant::Ink)],
+                    look.variant,
+                    lt,
+                    |v, cx| look::change(cx, |l| l.variant = v),
+                )
+                .into_any_element(),
+                None,
+            ),
+            Setting::Accent => (accent_picker(lt).into_any_element(), None),
+            Setting::Palette => (
+                div().into_any_element(),
+                Some(palette(lt).into_any_element()),
+            ),
+            Setting::Density => (
+                segmented(
+                    "density",
+                    vec![
+                        ("Comfortable", Density::Comfortable),
+                        ("Compact", Density::Compact),
+                    ],
+                    look.density,
+                    lt,
+                    |d, cx| look::change(cx, |l| l.density = d),
+                )
+                .into_any_element(),
+                None,
+            ),
+            Setting::TextSize => (
+                segmented(
+                    "text-size",
+                    TextSize::ALL.iter().map(|t| (t.label(), *t)).collect(),
+                    look.text_size,
+                    lt,
+                    |t, cx| look::change(cx, |l| l.text_size = t),
+                )
+                .into_any_element(),
+                None,
+            ),
+            Setting::Sidebar => {
+                let side = self
+                    .workspace
+                    .upgrade()
+                    .map_or(Side::Left, |w| w.read(cx).sidebar_side());
+                let workspace = self.workspace.clone();
+                let me = cx.entity().downgrade();
+                (
                     segmented(
                         "sidebar-side",
                         vec![("Left", Side::Left), ("Right", Side::Right)],
-                        sidebar,
-                        &lt,
-                        |side, cx| match side {
-                            Side::Left => cx.dispatch_action(&SidebarOnLeft),
-                            Side::Right => cx.dispatch_action(&SidebarOnRight),
+                        side,
+                        lt,
+                        move |side, cx| {
+                            let _ = workspace.update(cx, |w, cx| w.set_sidebar_side(side, cx));
+                            let _ = me.update(cx, |_, cx| cx.notify());
                         },
-                    ),
-                )),
-        )
+                    )
+                    .into_any_element(),
+                    None,
+                )
+            }
+        };
+        row(lt, topic.title, topic.hint, control, extra).into_any_element()
+    }
 }
 
-/// A setting: its name and hint on the left, the control on the right.
+impl Focusable for SettingsView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let lt = Lt::get(cx).clone();
+        let colors = lt.colors;
+        let query = self.query(cx);
+        let nav = self.nav(!query.is_empty(), &lt, cx);
+        let page = self.page(&query, &lt, cx);
+        let workspace = self.workspace.clone();
+        h_flex()
+            .size_full()
+            .track_focus(&self.focus)
+            .key_context("Settings")
+            .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    close(&workspace, cx);
+                }
+            })
+            .bg(colors.bg)
+            .child(nav)
+            .child(
+                div()
+                    .id("settings-page")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .child(div().px(px(32.)).py(px(22.)).max_w(px(820.)).child(page)),
+            )
+    }
+}
+
+fn section_icon(section: Section) -> &'static str {
+    match section {
+        Section::General => icon::GENERAL,
+        Section::Appearance => icon::APPEARANCE,
+        Section::Connection => icon::CONNECTION,
+        Section::Units => icon::UNITS,
+        Section::DataLogging => icon::LOG,
+        Section::AutoTune => icon::AUTOTUNE,
+        Section::Assistant => icon::ASSISTANT,
+        Section::Keyboard => icon::KEYBOARD,
+        Section::Definitions => icon::DEFINITIONS,
+    }
+}
+
+fn close(workspace: &WeakEntity<Workspace>, cx: &mut App) {
+    let _ = workspace.update(cx, |w, cx| w.close_settings(cx));
+}
+
+/// A setting: its name and hint on the left, the control on the right, and
+/// optionally something under both (theme previews, the palette). In a
+/// narrow window the control wraps under the name instead of being clipped.
 fn row(
     lt: &Lt,
     title: &'static str,
     hint: &'static str,
     control: impl IntoElement,
+    extra: Option<AnyElement>,
 ) -> impl IntoElement {
     let colors = lt.colors;
-    // In a narrow pane the control wraps under its name instead of being
-    // clipped.
-    h_flex()
+    v_flex()
         .w_full()
-        .flex_wrap()
-        .justify_between()
-        .gap_x(px(16.))
-        .gap_y(px(10.))
-        .py(px(14.))
+        .py(px(12.))
+        .gap(px(12.))
         .border_b_1()
         .border_color(colors.border)
         .child(
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .justify_between()
+                .gap_x(px(24.))
+                .gap_y(px(10.))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w(px(200.))
+                        .gap(px(2.))
+                        .child(div().text_size(lt.text(text::ROW)).child(title))
+                        .when(!hint.is_empty(), |c| {
+                            c.child(
+                                div()
+                                    .max_w(px(300.))
+                                    .text_size(lt.text(text::SMALL))
+                                    .text_color(colors.muted)
+                                    .line_height(relative(1.4))
+                                    .child(hint),
+                            )
+                        }),
+                )
+                .child(div().flex_shrink_0().child(control)),
+        )
+        .children(extra)
+}
+
+/// One card per theme and time of day, drawn in that theme's own colours.
+/// Picking one sets the theme and night or day.
+fn theme_cards(lt: &Lt) -> impl IntoElement {
+    let look = lt.look.clone();
+    let colors = lt.colors;
+    let size = lt.text(text::CONTROL);
+    let cards = [
+        (Variant::Graphite, true),
+        (Variant::Graphite, false),
+        (Variant::Ink, true),
+        (Variant::Ink, false),
+    ];
+    h_flex()
+        .flex_wrap()
+        .gap(px(12.))
+        .children(
+            cards
+                .into_iter()
+                .enumerate()
+                .map(move |(i, (variant, night))| {
+                    let selected = look.variant == variant
+                        && match look.mode {
+                            Mode::Night => night,
+                            Mode::Day => !night,
+                            Mode::System => true,
+                        };
+                    let name = match variant {
+                        Variant::Graphite => "Graphite",
+                        Variant::Ink => "Ink",
+                    };
+                    let label = format!("{name} · {}", if night { "night" } else { "day" });
+                    v_flex()
+                        .id(("theme-card", i))
+                        .w(px(180.))
+                        .rounded(px(9.))
+                        .overflow_hidden()
+                        .border_2()
+                        .border_color(if selected {
+                            colors.accent
+                        } else {
+                            colors.border
+                        })
+                        .cursor_pointer()
+                        .child(theme_preview(&look.colors_for(variant, night)))
+                        .child(div().px(px(10.)).py(px(6.)).text_size(size).child(label))
+                        .on_click(move |_, _, cx| {
+                            look::change(cx, |l| {
+                                l.variant = variant;
+                                l.mode = if night { Mode::Night } else { Mode::Day };
+                            })
+                        })
+                }),
+        )
+}
+
+/// A tiny window in `c`'s colours: sidebar, heading, heatmap, a button.
+fn theme_preview(c: &Colors) -> impl IntoElement {
+    const PATTERN: [[usize; 8]; 4] = [
+        [0, 2, 4, 6, 0, 2, 4, 6],
+        [3, 5, 7, 1, 3, 5, 7, 1],
+        [6, 0, 2, 4, 6, 0, 2, 4],
+        [1, 3, 5, 7, 1, 3, 5, 7],
+    ];
+    let heat = c.heat;
+    let bar = |color: Hsla| div().h(px(4.)).rounded(px(2.)).bg(color);
+    h_flex()
+        .h(px(84.))
+        .bg(c.bg)
+        .child(
+            v_flex()
+                .w(px(40.))
+                .h_full()
+                .gap(px(5.))
+                .px(px(6.))
+                .py(px(8.))
+                .bg(c.panel)
+                .border_r_1()
+                .border_color(c.border)
+                .children([c.border, c.border, c.accent, c.border, c.border].map(bar)),
+        )
+        .child(
             v_flex()
                 .flex_1()
-                .min_w(px(200.))
-                .gap(px(2.))
-                .child(div().text_size(lt.text(text::ROW)).child(title))
+                .gap(px(6.))
+                .p(px(8.))
                 .child(
                     div()
-                        .max_w(px(300.))
-                        .text_size(lt.text(text::SMALL))
-                        .text_color(colors.muted)
-                        .line_height(relative(1.4))
-                        .child(hint),
-                ),
+                        .h(px(5.))
+                        .w(relative(0.6))
+                        .rounded(px(2.))
+                        .bg(c.text.opacity(0.8)),
+                )
+                .child(v_flex().gap(px(2.)).children(PATTERN.map(|line| {
+                    h_flex().gap(px(2.)).children(
+                        line.map(|i| div().flex_1().h(px(8.)).rounded(px(2.)).bg(heat[i])),
+                    )
+                })))
+                .child(div().h(px(12.)).w(px(34.)).rounded(px(3.)).bg(c.accent)),
         )
-        .child(div().flex_shrink_0().child(control))
+}
+
+fn accent_picker(lt: &Lt) -> impl IntoElement {
+    let look = lt.look.clone();
+    let colors = lt.colors;
+    // The theme's own accent, for the "Theme" swatch.
+    let own = Look {
+        accent: None,
+        ..look.clone()
+    }
+    .colors_for(look.variant, colors.dark)
+    .accent;
+    h_flex()
+        .gap(px(8.))
+        .children(ACCENTS.iter().enumerate().map(move |(i, (name, seed))| {
+            let selected = look.accent.as_deref() == *seed;
+            let fill = seed.map(crate::theme::Palette::color).unwrap_or(own);
+            div()
+                .id(("accent", i))
+                .size(px(24.))
+                .rounded_full()
+                .border_2()
+                .border_color(if selected { colors.text } else { colors.border })
+                .p(px(3.))
+                .cursor_pointer()
+                .child(div().size_full().rounded_full().bg(fill))
+                .tooltip({
+                    let name = *name;
+                    move |window, cx| Tooltip::new(name).build(window, cx)
+                })
+                .on_click(move |_, _, cx| look::change(cx, |l| l.accent = seed.map(str::to_string)))
+        }))
+        .child(
+            h_flex()
+                .ml(px(4.))
+                .h(px(28.))
+                .px(px(10.))
+                .gap(px(8.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.bg)
+                .font_family(text::NUM_FONT)
+                .text_size(lt.text(text::CONTROL))
+                .child(div().size(px(12.)).rounded(px(3.)).bg(colors.accent))
+                .child(hex(colors.accent)),
+        )
+}
+
+/// The theme's night and day palettes with the current accent.
+fn palette(lt: &Lt) -> impl IntoElement {
+    const NAMES: [&str; 8] = [
+        "Background",
+        "Panel",
+        "Raised",
+        "Border",
+        "Muted text",
+        "Text",
+        "Accent",
+        "Accent tint",
+    ];
+    let look = lt.look.clone();
+    let colors = lt.colors;
+    let caption = lt.text(text::CAPTION);
+    let strip = |label: &'static str, night: bool| {
+        let c = look.colors_for(look.variant, night);
+        let swatches = [
+            c.bg,
+            c.panel,
+            c.raised,
+            c.border,
+            c.muted,
+            c.text,
+            c.accent,
+            c.accent_tint,
+        ];
+        h_flex()
+            .gap(px(10.))
+            .child(
+                div()
+                    .w(px(44.))
+                    .text_size(caption)
+                    .text_color(colors.muted)
+                    .child(label),
+            )
+            .child(
+                h_flex()
+                    .flex_1()
+                    .rounded(px(6.))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(colors.border)
+                    .children(swatches.into_iter().enumerate().map(move |(i, color)| {
+                        div().id((label, i)).flex_1().h(px(30.)).bg(color).tooltip(
+                            move |window, cx| {
+                                Tooltip::new(format!("{} {}", NAMES[i], hex(color)))
+                                    .build(window, cx)
+                            },
+                        )
+                    })),
+            )
+    };
+    v_flex()
+        .gap(px(6.))
+        .child(strip("Night", true))
+        .child(strip("Day", false))
+        .child(
+            h_flex()
+                .gap(px(10.))
+                .child(div().w(px(44.)))
+                .child(h_flex().flex_1().children(NAMES.map(|name| {
+                    div()
+                        .flex_1()
+                        .text_size(lt.text(text::TINY))
+                        .text_color(colors.faint)
+                        .text_center()
+                        .child(name)
+                }))),
+        )
+}
+
+/// `#RRGGBB` for a colour.
+fn hex(color: Hsla) -> String {
+    let c: Rgba = color.into();
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02X}{:02X}{:02X}", byte(c.r), byte(c.g), byte(c.b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hex;
+    use crate::theme::Palette;
+
+    #[test]
+    fn colours_print_as_hex() {
+        assert_eq!(hex(Palette::color("#4c8dff")), "#4C8DFF");
+        assert_eq!(hex(Palette::color("#000000")), "#000000");
+    }
 }

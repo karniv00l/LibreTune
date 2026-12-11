@@ -137,6 +137,21 @@ impl Look {
         }
     }
 
+    /// The colours this look would have with `variant`, at night or by day
+    /// (for the Settings window's previews).
+    pub fn colors_for(&self, variant: Variant, night: bool) -> Colors {
+        let (n, d) = Look {
+            variant,
+            ..self.clone()
+        }
+        .palettes();
+        let accent = self
+            .accent
+            .as_deref()
+            .and_then(|seed| Accent::derive(seed, night));
+        Colors::new(if night { &n } else { &d }, accent.as_ref())
+    }
+
     pub fn metrics(&self) -> Metrics {
         match self.density {
             Density::Comfortable => COMFORTABLE,

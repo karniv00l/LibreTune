@@ -518,9 +518,28 @@ impl Panes {
     pub fn load(app_data: &Path, project_key: &str) -> Self {
         std::fs::read_to_string(Self::path(app_data, project_key))
             .ok()
-            .and_then(|json| serde_json::from_str::<Self>(&json).ok())
-            .map(Self::repair)
+            .and_then(|json| Self::parse(&json))
             .unwrap_or_default()
+    }
+
+    /// A saved layout, without tabs of content that no longer opens in a tab
+    /// (Settings became its own window), and repaired.
+    fn parse(json: &str) -> Option<Self> {
+        fn drop_gone(value: &mut serde_json::Value) {
+            match value {
+                serde_json::Value::Object(map) => {
+                    if let Some(serde_json::Value::Array(tabs)) = map.get_mut("tabs") {
+                        tabs.retain(|tab| tab["content"] != "Settings");
+                    }
+                    map.values_mut().for_each(drop_gone);
+                }
+                serde_json::Value::Array(items) => items.iter_mut().for_each(drop_gone),
+                _ => {}
+            }
+        }
+        let mut value: serde_json::Value = serde_json::from_str(json).ok()?;
+        drop_gone(&mut value);
+        serde_json::from_value(value).ok().map(Self::repair)
     }
 
     pub fn save(&self, app_data: &Path, project_key: &str) -> std::io::Result<()> {
@@ -712,14 +731,30 @@ mod tests {
     }
 
     #[test]
-    fn a_new_ini_closes_its_tabs_and_their_panes() {
+    fn a_saved_settings_tab_is_dropped_not_the_whole_layout() {
         let mut panes = with_tabs(&["VE", "AFR"]);
-        panes.open(Content::Settings, "Settings");
+        panes.split((0, 2), 0, Edge::Right);
+        let mut json: serde_json::Value = serde_json::to_value(&panes).unwrap();
+        // Settings was a tab before it became its own view: put an active
+        // one in each pane, as an old layout file could have.
+        for tabs in json["panes"].as_object_mut().unwrap().values_mut() {
+            let list = tabs["tabs"].as_array_mut().unwrap();
+            list.push(serde_json::json!({ "content": "Settings", "title": "Settings" }));
+            tabs["active"] = serde_json::json!(list.len() - 1);
+        }
+        let loaded = Panes::parse(&json.to_string()).expect("still loads");
+        assert_eq!(shape(&loaded), shape(&panes));
+    }
+
+    #[test]
+    fn a_new_ini_closes_its_tabs_and_their_panes() {
+        let mut panes = with_tabs(&["VE", "AFR", "Keep"]);
         panes.split((0, 1), 0, Edge::Right);
-        panes.retain_retitle(|t| {
-            (!matches!(t.content, Content::Ini { .. })).then(|| t.title.clone())
+        panes.retain_retitle(|t| match &t.content {
+            Content::Ini { target, .. } if target != "Keep" => None,
+            _ => Some(t.title.clone()),
         });
-        assert_eq!(shape(&panes), ["*Dashboard,Settings"]);
+        assert_eq!(shape(&panes), ["*Dashboard,Keep"]);
     }
 
     #[test]

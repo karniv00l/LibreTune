@@ -8,6 +8,29 @@ use gpui_kit::{AssetSource, Result, SharedString};
 /// Icons LibreTune adds to gpui-kit's set, by asset path.
 const EXTRA: &[(&str, &[u8])] = &[
     (
+        "icons/arrow-left.svg",
+        include_bytes!("../assets/icons/arrow-left.svg"),
+    ),
+    (
+        "icons/settings.svg",
+        include_bytes!("../assets/icons/settings.svg"),
+    ),
+    (
+        "icons/palette.svg",
+        include_bytes!("../assets/icons/palette.svg"),
+    ),
+    ("icons/plug.svg", include_bytes!("../assets/icons/plug.svg")),
+    (
+        "icons/ruler.svg",
+        include_bytes!("../assets/icons/ruler.svg"),
+    ),
+    ("icons/bot.svg", include_bytes!("../assets/icons/bot.svg")),
+    (
+        "icons/keyboard.svg",
+        include_bytes!("../assets/icons/keyboard.svg"),
+    ),
+    ("icons/cpu.svg", include_bytes!("../assets/icons/cpu.svg")),
+    (
         "icons/table-2.svg",
         include_bytes!("../assets/icons/table-2.svg"),
     ),
@@ -61,6 +84,15 @@ pub mod icon {
     pub const LOG: &str = "icons/activity.svg";
     pub const COLLAPSE_ALL: &str = "icons/chevrons-down-up.svg";
     pub const SIDEBAR_RIGHT: &str = "icons/panel-right.svg";
+    pub const BACK: &str = "icons/arrow-left.svg";
+    // Settings sections.
+    pub const GENERAL: &str = "icons/settings.svg";
+    pub const APPEARANCE: &str = "icons/palette.svg";
+    pub const CONNECTION: &str = "icons/plug.svg";
+    pub const UNITS: &str = "icons/ruler.svg";
+    pub const ASSISTANT: &str = "icons/bot.svg";
+    pub const KEYBOARD: &str = "icons/keyboard.svg";
+    pub const DEFINITIONS: &str = "icons/cpu.svg";
     // From gpui-kit's own set.
     pub const EXPAND_ALL: &str = "icons/chevrons-up-down.svg";
     pub const UNDO: &str = "icons/undo-2.svg";
@@ -69,7 +101,6 @@ pub mod icon {
     // From gpui-kit's own set.
     pub const FOLDER: &str = "icons/folder.svg";
     pub const DASHBOARD: &str = "icons/layout-dashboard.svg";
-    pub const SETTINGS: &str = "icons/settings.svg";
     pub const SIDEBAR: &str = "icons/panel-left.svg";
     pub const CLOSE: &str = "icons/close.svg";
 }
@@ -142,10 +173,17 @@ mod tests {
             icon::SEARCH,
             icon::FOLDER,
             icon::DASHBOARD,
-            icon::SETTINGS,
             icon::SIDEBAR,
             icon::SIDEBAR_RIGHT,
             icon::CLOSE,
+            icon::BACK,
+            icon::GENERAL,
+            icon::APPEARANCE,
+            icon::CONNECTION,
+            icon::UNITS,
+            icon::ASSISTANT,
+            icon::KEYBOARD,
+            icon::DEFINITIONS,
         ] {
             let svg = AppAssets
                 .load(path)

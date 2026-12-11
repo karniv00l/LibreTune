@@ -132,8 +132,8 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] App version, build id in the tooltip
 
 ### Appearance and app-wide settings
-- [ ] Settings dialog shell: tabs General / Appearance / ECU Definitions / Keyboard Shortcuts; Cancel / Apply / OK; footer "Saving… / Settings saved. / Some settings failed (details in tooltip)"; Esc closes — `components/tuner-ui/dialogs/SettingsDialog.tsx`
-- [ ] Settings search in the title bar: hides the tabs, shows matching sections from all tabs, "No settings found", × clears; cleared on close — `SettingsDialog.tsx`
+- [ ] Settings dialog shell: tabs General / Appearance / ECU Definitions / Keyboard Shortcuts; Cancel / Apply / OK; footer "Saving… / Settings saved. / Some settings failed (details in tooltip)"; Esc closes — `components/tuner-ui/dialogs/SettingsDialog.tsx` *(changed: PLAN "Settings is a view of the app": a full view with sections General, Appearance, Connection, Units, Data logging, AutoTune, AI Assistant, Keyboard, ECU definitions; changes apply at once, so no Cancel/Apply/OK; Esc, ⌘W, ⌘, or ← close it. Built, waiting for the hand test)*
+- [ ] Settings search in the title bar: hides the tabs, shows matching sections from all tabs, "No settings found", × clears; cleared on close — `SettingsDialog.tsx` *(GPUI: search box above the section list; finds single settings across all sections, also by other words ("dark", "fahrenheit"); picking a section clears it. Built, waiting for the hand test)*
 - [ ] Theme picker: cards with a preview and a check mark. React has 9 themes (Dark, Light, Midnight, Carbon, Synthwave, Solarized, Nord, Dracula, High Contrast); GPUI has the `lt.css` set (Graphite and Ink, each night and day) — `components/dialogs/ThemePicker.tsx`, `themes/theme-context.tsx`
 - [ ] Night/day/system appearance setting (replaces the env var)
 - [ ] Density: comfortable / compact (PLAN "Look")

@@ -25,7 +25,7 @@ Tauri-free `libretune-backend` crate (step 1, merged as #393–#422).
 ```bash
 cargo run -p libretune-gpui          # uses the saved appearance (Settings, ⌘,)
 LIBRETUNE_APPEARANCE=day cargo run -p libretune-gpui   # night/day for this run only
-LIBRETUNE_DEBUG_OPEN="Settings,Trigger" cargo run -p libretune-gpui
+LIBRETUNE_DEBUG_OPEN="Trigger,Settings:Units" cargo run -p libretune-gpui
 ```
 
 `LIBRETUNE_DEBUG_OPEN` (debug builds only) opens tabs at start by sidebar
@@ -90,6 +90,16 @@ INI `[Menu]` entries live only in the sidebar tree; app menus are in the macOS
 system menu bar, or in the custom title bar on Windows and Linux.
 
 ## Decisions
+
+### Settings is a view of the app, not a tab or a window (2026-12-11)
+
+Settings takes the place of the sidebar and panes, under the title bar,
+until Esc, ⌘W, ⌘, or its back button. A section list with icons and a
+search box on the left (`Appearance.dc.html`), the page on the right;
+search finds settings across all sections, including those still to come.
+Every section is listed from the start; one not built yet says which
+milestone brings it. The sections and the search are `settings_model.rs`,
+tested. Layouts saved with a Settings tab load without it.
 
 ### Autosave and history (2026-12-11)
 

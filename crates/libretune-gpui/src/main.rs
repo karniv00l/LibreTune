@@ -9,6 +9,7 @@ mod look;
 mod menu_tree;
 mod panes;
 mod readouts;
+mod settings_model;
 mod settings_view;
 mod tabs;
 mod theme;

@@ -33,7 +33,8 @@ use crate::panes::{self, drop_zone, Axis, Edge, PaneId, Panes, Zone};
 use crate::readouts::{
     channel_label, channel_readout, format_auto, gauge_readout, Level, RateMeter, Readout,
 };
-use crate::settings_view;
+use crate::settings_model::Section;
+use crate::settings_view::SettingsView;
 use crate::tabs::Content;
 use crate::theme::text;
 use crate::ui::{bar_button, bar_separator, dot, note, page_heading};
@@ -57,6 +58,9 @@ pub fn traffic_lights() -> Point<Pixels> {
 pub struct Workspace {
     backend: BackendHandle,
     focus: FocusHandle,
+    /// The Settings view, while it's open: it takes the place of the
+    /// sidebar and the panes.
+    settings: Option<Entity<SettingsView>>,
     status: Option<ConnectionStatus>,
     /// The INI front page's gauges, in order.
     gauges: Vec<GaugeInfo>,
@@ -147,6 +151,7 @@ impl Workspace {
         Self {
             backend,
             focus,
+            settings: None,
             status: None,
             gauges: Vec::new(),
             channels: Vec::new(),
@@ -267,16 +272,19 @@ impl Workspace {
         self.refresh_tree(cx);
     }
 
-    /// Debug builds: `LIBRETUNE_DEBUG_OPEN="Settings,Trigger"` opens those
-    /// tabs at start (sidebar labels, or `Settings`), for screenshots.
+    /// Debug builds: `LIBRETUNE_DEBUG_OPEN="Trigger,Settings:Units"` opens
+    /// those at start (sidebar labels, or the Settings window at a section),
+    /// for screenshots.
     #[cfg(debug_assertions)]
     fn debug_open(&mut self, cx: &mut Context<Self>) {
         let Ok(list) = std::env::var("LIBRETUNE_DEBUG_OPEN") else {
             return;
         };
         for label in list.split(',').map(str::trim) {
-            if label == "Settings" {
-                self.panes.open(Content::Settings, "Settings");
+            if let Some(rest) = label.strip_prefix("Settings") {
+                let wanted = rest.trim_start_matches(':').trim();
+                let section = Section::ALL.into_iter().find(|s| s.label() == wanted);
+                self.open_settings_at(section, cx);
             } else if let Some(path) = menu_tree::path_to_label(&self.nodes, label) {
                 self.open_node(path.last().expect("a path ends at the node"), cx);
             }
@@ -298,19 +306,75 @@ impl Workspace {
                 target: node.target.clone(),
             }
         };
-        self.panes.open(content, node.label.clone());
+        let title = node.label.clone();
+        // Opening something shows it: leave Settings.
+        self.close_settings(cx);
+        self.panes.open(content, title);
         self.panes_changed(cx);
     }
 
+    /// ⌘,: open the Settings view, or close it when it's open.
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        self.panes.open(Content::Settings, "Settings");
-        self.panes_changed(cx);
+        if self.settings.is_some() {
+            self.close_settings(cx);
+        } else {
+            self.open_settings_at(None, cx);
+        }
+    }
+
+    fn open_settings_at(&mut self, section: Option<Section>, cx: &mut Context<Self>) {
+        if let Some(view) = &self.settings {
+            if let Some(section) = section {
+                view.update(cx, |v, cx| v.show(section, cx));
+            }
+            return;
+        }
+        // Making the view needs the window, which an app-level action
+        // doesn't have: do it once this update is over.
+        let this = cx.entity().downgrade();
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let workspace = this.clone();
+                let view = cx.new(|cx| {
+                    SettingsView::new(
+                        section.unwrap_or(Section::Appearance),
+                        workspace,
+                        window,
+                        cx,
+                    )
+                });
+                let _ = this.update(cx, |w, cx| {
+                    w.settings = Some(view);
+                    cx.notify();
+                });
+            });
+        });
+    }
+
+    /// Back to the tune: the sidebar and panes return, with the focus.
+    pub fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings.take().is_none() {
+            return;
+        }
+        let focus = self.focus.clone();
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
+        });
+        cx.notify();
+    }
+
+    pub fn sidebar_side(&self) -> Side {
+        self.layout.sidebar_side
     }
 
     /// ⌘W: the focused pane's tab, or the pane when it's empty; never the
     /// window (#425).
     pub fn close_tab(&mut self, cx: &mut Context<Self>) {
-        if self.panes.close_active() {
+        if self.settings.is_some() {
+            self.close_settings(cx);
+        } else if self.panes.close_active() {
             self.panes_changed(cx);
         }
     }
@@ -927,7 +991,7 @@ impl Workspace {
     fn pane(&mut self, id: PaneId, cx: &mut Context<Self>) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
         let tab_bar = self.tab_bar(id, &lt, cx);
-        let content = self.content(id, &lt, cx);
+        let content = self.content(id, &lt);
         let zone = self
             .drop_target
             .filter(|(pane, _)| *pane == id && cx.has_active_drag())
@@ -1141,7 +1205,7 @@ impl Workspace {
             )
     }
 
-    fn content(&self, pane: PaneId, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
+    fn content(&self, pane: PaneId, lt: &Lt) -> AnyElement {
         let tab = self.panes.tabs(pane).and_then(|t| t.active()).cloned();
         let page = match tab {
             None => v_flex()
@@ -1156,9 +1220,6 @@ impl Workspace {
                 .into_any_element(),
             Some(tab) => match tab.content {
                 Content::Dashboard => self.dashboard(lt).into_any_element(),
-                Content::Settings => {
-                    settings_view::render(self.layout.sidebar_side, cx).into_any_element()
-                }
                 Content::Ini { kind, target } => {
                     placeholder(&tab.title, kind, &target, lt).into_any_element()
                 }
@@ -1280,13 +1341,29 @@ impl Render for Workspace {
         cx.on_next_frame(window, |_, _, cx| cx.notify());
         let lt = Lt::get(cx).clone();
         let title_bar = self.title_bar(window, cx);
-        let sidebar = self.layout.sidebar_visible.then(|| self.sidebar(cx));
-        let (sidebar_left, sidebar_right) = match self.layout.sidebar_side {
-            Side::Left => (sidebar, None),
-            Side::Right => (None, sidebar),
+        let body = match &self.settings {
+            Some(settings) => h_flex()
+                .flex_1()
+                .min_h_0()
+                .child(settings.clone())
+                .into_any_element(),
+            None => {
+                let sidebar = self.layout.sidebar_visible.then(|| self.sidebar(cx));
+                let (sidebar_left, sidebar_right) = match self.layout.sidebar_side {
+                    Side::Left => (sidebar, None),
+                    Side::Right => (None, sidebar),
+                };
+                let root = self.panes.root().clone();
+                let editor = self.node(&root, Vec::new(), cx);
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(sidebar_left)
+                    .child(div().flex_1().min_w_0().h_full().child(editor))
+                    .children(sidebar_right)
+                    .into_any_element()
+            }
         };
-        let root = self.panes.root().clone();
-        let editor = self.node(&root, Vec::new(), cx);
         let status_bar = self.status_bar(cx);
         v_flex()
             .size_full()
@@ -1329,14 +1406,7 @@ impl Render for Workspace {
             .bg(lt.colors.bg)
             .text_color(lt.colors.text)
             .child(title_bar)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .children(sidebar_left)
-                    .child(div().flex_1().min_w_0().h_full().child(editor))
-                    .children(sidebar_right),
-            )
+            .child(body)
             .child(status_bar)
     }
 }
@@ -1541,7 +1611,6 @@ fn kind_icon(kind: Kind) -> &'static str {
 fn content_icon(content: &Content) -> &'static str {
     match content {
         Content::Dashboard => icon::DASHBOARD,
-        Content::Settings => icon::SETTINGS,
         Content::Ini { kind, .. } => kind_icon(*kind),
     }
 }
