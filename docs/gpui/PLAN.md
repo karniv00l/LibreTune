@@ -38,7 +38,10 @@ screenshots. `LIBRETUNE_DEBUG_DATA=<folder>` uses that folder instead of the
 real app data (appearance, layout, pane layouts), so test runs never change
 the user's. Such a run is a screenshot run: its window floats without focus,
 doesn't bring the app forward, and lets clicks through (macOS), so it never
-takes input meant for the user's own LibreTune window. The appearance is saved in `appearance.json` in the
+takes input meant for the user's own LibreTune window.
+`LIBRETUNE_DEBUG_SLOW_MOTION=30` slows every animation 30 times, to see one
+or screenshot it mid-way; `LIBRETUNE_DEBUG_OPEN=…,Sidebar` toggles the
+sidebar two seconds after start. The appearance is saved in `appearance.json` in the
 app data folder.
 
 Until M5 adds the project picker it starts the built-in demo ECU. It keeps
@@ -99,14 +102,16 @@ system menu bar, or in the custom title bar on Windows and Linux.
 
 ### Motion is part of the design system (2026-12-11)
 
-Animation is limited to three kinds, built only through `ui/motion.rs` and
+Animation is limited to four kinds, built only through `ui/motion.rs` and
 listed in `lt.css` ("Motion"): a **slide** for selection indicators (the
 segmented switch's raised piece, the Settings section highlight, the tab
 underline: the indicator moves to the new pick and resizes on the way,
 180 ms ease-out), an **appear** for new content (a page or tab's content
 when it changes, banners: a 120 ms fade with a 4 px rise; overlays and drop
-previews only fade), and a **fade** for colours that follow a slide or a
-selection ring coming on. Live values, hover and table cells are never
+previews only fade), a **reveal** for panels opening and closing (the
+sidebar grows or shrinks, sliding out towards its own side, its content
+clipped rather than reflowed, 180 ms), and a **fade** for colours that
+follow a slide or a selection ring coming on. Live values, hover and table cells are never
 animated: tuning data must not lag behind the ECU. GPUI shows end states when
 the system asks to reduce motion. A new animation uses one of these kinds or
 adds a kind here, in `lt.css` and in `motion.rs` together.

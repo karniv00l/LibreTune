@@ -44,7 +44,7 @@ use crate::settings_model::Section;
 use crate::settings_view::SettingsView;
 use crate::tabs::Content;
 use crate::theme::text;
-use crate::ui::motion::{appear, fade_in, sliding, Axis as MotionAxis};
+use crate::ui::motion::{self, appear, fade_in, sliding, Axis as MotionAxis};
 use crate::ui::{bar_button, bar_separator, dot, note, page_heading};
 use crate::units::Units;
 
@@ -90,6 +90,9 @@ pub struct Workspace {
     /// What the app is busy with ("Initializing LibreTune…"), and since
     /// when: the loading overlay shows it.
     busy: Option<(SharedString, Instant)>,
+    /// The sidebar's open or close in progress: (opening, which one).
+    sidebar_motion: Option<(bool, u64)>,
+    sidebar_run: u64,
     /// Data logging: (recording, how long in ms), from `poll_logging`.
     logging: Option<(bool, u64)>,
     /// Open sidebar folders (saved per project).
@@ -204,6 +207,8 @@ impl Workspace {
             open_folders: BTreeSet::new(),
             logging: None,
             busy: Some(("Initializing LibreTune…".into(), Instant::now())),
+            sidebar_motion: None,
+            sidebar_run: 0,
             layout_save: None,
             panes: Panes::default(),
             project_key: None,
@@ -504,7 +509,15 @@ impl Workspace {
             return;
         };
         for label in list.split(',').map(str::trim) {
-            if let Some(rest) = label.strip_prefix("Settings") {
+            if label == "Sidebar" {
+                // Toggles the sidebar once the window has settled (with
+                // LIBRETUNE_DEBUG_SLOW_MOTION, to see it move).
+                cx.spawn(async |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                    let _ = this.update(cx, |w, cx| w.toggle_sidebar(cx));
+                })
+                .detach();
+            } else if let Some(rest) = label.strip_prefix("Settings") {
                 let wanted = rest.trim_start_matches(':').trim();
                 let section = Section::ALL.into_iter().find(|s| s.label() == wanted);
                 self.open_settings_at(section, cx);
@@ -808,9 +821,33 @@ impl Workspace {
 
     pub fn set_sidebar_side(&mut self, side: Side, cx: &mut Context<Self>) {
         self.layout.sidebar_side = side;
-        self.layout.sidebar_visible = true;
+        self.show_sidebar(true, cx);
         self.save_layout(cx);
         cx.notify();
+    }
+
+    /// Opens or closes the sidebar, revealing it (or hiding it) with the
+    /// design's panel motion; a closing sidebar is drawn until that ends.
+    fn show_sidebar(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.layout.sidebar_visible == visible {
+            return;
+        }
+        self.layout.sidebar_visible = visible;
+        self.sidebar_run += 1;
+        let run = self.sidebar_run;
+        self.sidebar_motion = Some((visible, run));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(motion::paced(motion::PANEL))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.sidebar_motion.is_some_and(|(_, r)| r == run) {
+                    this.sidebar_motion = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// ⌘K or "/": into the sidebar's search (showing the sidebar, and
@@ -818,7 +855,7 @@ impl Workspace {
     pub fn search_sidebar(&mut self, cx: &mut Context<Self>) {
         self.close_settings(cx);
         if !self.layout.sidebar_visible {
-            self.layout.sidebar_visible = true;
+            self.show_sidebar(true, cx);
             self.save_layout(cx);
         }
         let filter = self.filter.clone();
@@ -850,7 +887,7 @@ impl Workspace {
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.layout.sidebar_visible = !self.layout.sidebar_visible;
+        self.show_sidebar(!self.layout.sidebar_visible, cx);
         self.save_layout(cx);
         cx.notify();
     }
@@ -1833,7 +1870,23 @@ impl Render for Workspace {
                 .child(settings.clone())
                 .into_any_element(),
             None => {
-                let sidebar = self.layout.sidebar_visible.then(|| self.sidebar(cx));
+                // A closing sidebar is still drawn while it slides away.
+                let closing = matches!(self.sidebar_motion, Some((false, _)));
+                let sidebar = (self.layout.sidebar_visible || closing).then(|| {
+                    let panel = self.sidebar(cx).into_any_element();
+                    match self.sidebar_motion {
+                        Some((opening, run)) => motion::reveal(
+                            ElementId::NamedInteger("sidebar-reveal".into(), run),
+                            MotionAxis::Horizontal,
+                            self.layout.sidebar_width,
+                            opening,
+                            // Slides out towards its own side.
+                            self.layout.sidebar_side == Side::Left,
+                            panel,
+                        ),
+                        None => panel,
+                    }
+                });
                 let (sidebar_left, sidebar_right) = match self.layout.sidebar_side {
                     Side::Left => (sidebar, None),
                     Side::Right => (None, sidebar),

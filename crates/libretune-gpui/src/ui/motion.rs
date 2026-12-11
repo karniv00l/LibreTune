@@ -1,4 +1,4 @@
-//! Motion: the design system's animations. Three kinds, and only these:
+//! Motion: the design system's animations. Four kinds, and only these:
 //!
 //! - **Slide** ([`sliding`]): a selection indicator moves from the old pick
 //!   to the new one, resizing on the way (segmented switches, the Settings
@@ -6,6 +6,9 @@
 //! - **Appear** ([`appear`], [`fade_in`] for overlays): something new fades
 //!   in, rising a few pixels (a page or tab's content when it changes,
 //!   banners, overlays, drop previews). [`FAST`].
+//! - **Reveal** ([`reveal`]): a panel opens or closes by growing or
+//!   shrinking along one axis, its content clipped, not reflowed (the
+//!   sidebar). [`PANEL`].
 //! - **Fade** ([`fade_text`], [`ring_in`]): a label trades colour with a
 //!   moving indicator; a picked card or swatch's ring comes on. [`PANEL`].
 //!
@@ -16,6 +19,7 @@
 
 use std::time::Duration;
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// Appearing, and hover-scale feedback (`--t-fast`).
@@ -27,7 +31,27 @@ const RISE: f32 = 4.;
 
 /// A one-shot animation over `duration` that settles quickly.
 pub fn settle(duration: Duration) -> Animation {
-    Animation::new(duration).with_easing(ease_out_quint())
+    Animation::new(paced(duration)).with_easing(ease_out_quint())
+}
+
+/// `duration` as animations run it: debug builds slow every animation by
+/// `LIBRETUNE_DEBUG_SLOW_MOTION=<factor>`, to see one (or screenshot it)
+/// mid-way. Use it for timers that wait for an animation to end.
+pub fn paced(duration: Duration) -> Duration {
+    #[cfg(debug_assertions)]
+    {
+        static FACTOR: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+        let factor = *FACTOR.get_or_init(|| {
+            std::env::var("LIBRETUNE_DEBUG_SLOW_MOTION")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|f| f.is_finite() && *f > 0.)
+                .unwrap_or(1.)
+        });
+        duration.mul_f32(factor)
+    }
+    #[cfg(not(debug_assertions))]
+    duration
 }
 
 /// `from` to `to` at `t` (0 to 1).
@@ -82,6 +106,43 @@ pub fn ring_in<E: Styled + IntoElement + 'static>(
     el.with_animation(ElementId::Name(key.into()), settle(PANEL), move |el, t| {
         el.border_color(mix(from, to, t))
     })
+}
+
+/// A panel opening (or closing): `el`, `size` px along `axis`, is shown
+/// through a clip that grows from nothing to `size` (or shrinks to nothing).
+/// The panel keeps its size inside, so its content doesn't reflow. With
+/// `from_end` the clip shows the panel's end (a left sidebar's right edge,
+/// the one beside the content), so it slides out to the start; without, it
+/// shows its start (a right sidebar slides out to the right).
+/// The caller keeps rendering a closing panel for [`PANEL`], then drops it;
+/// `id` must be new for each open or close.
+pub fn reveal(
+    id: ElementId,
+    axis: Axis,
+    size: f32,
+    opening: bool,
+    from_end: bool,
+    el: impl IntoElement,
+) -> AnyElement {
+    let clip = match axis {
+        Axis::Horizontal => h_flex_clip(),
+        Axis::Vertical => div().flex().flex_col().overflow_hidden(),
+    }
+    .flex_shrink_0()
+    .when(from_end, |c| c.justify_end())
+    .child(el);
+    clip.with_animation(id, settle(PANEL), move |c, t| {
+        let shown = size * if opening { t } else { 1. - t };
+        match axis {
+            Axis::Horizontal => c.w(px(shown)).h_full(),
+            Axis::Vertical => c.h(px(shown)).w_full(),
+        }
+    })
+    .into_any_element()
+}
+
+fn h_flex_clip() -> Div {
+    div().flex().flex_row().overflow_hidden()
 }
 
 /// Which way a [`sliding`] indicator moves.

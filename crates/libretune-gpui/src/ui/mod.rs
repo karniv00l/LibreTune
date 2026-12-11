@@ -14,7 +14,7 @@
 //! | `layout.rs` | [`page_heading`], [`group_heading`], [`section_box`], [`divided`], [`setting_row`] | `h1`, `.group-h`, `.sec`, `.sec > .row` |
 //! | `feedback.rs` | [`note`], [`tag`] ([`Tone`]), [`dot`] | `.note`, `.tag.lg` |
 //! | `keycap.rs` | [`keycaps`] | `.kbd-key.lg` |
-//! | `motion.rs` | [`motion::sliding`], [`motion::appear`], [`motion::fade_in`], [`motion::fade_text`], [`motion::ring_in`] | motion: `.slide`, `.appear`, `.fade` |
+//! | `motion.rs` | [`motion::sliding`], [`motion::reveal`], [`motion::appear`], [`motion::fade_in`], [`motion::fade_text`], [`motion::ring_in`] | motion: `.slide`, `.reveal`, `.appear`, `.fade` |
 //! | `chrome.rs` | [`bar_button`], [`bar_separator`] | the title bar's `.bt` |
 //!
 //! Toasts and the error dialog are in `notify.rs`: they are app services
