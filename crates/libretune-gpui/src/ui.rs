@@ -75,13 +75,17 @@ pub fn page_heading(
         )
 }
 
-/// A quiet information box (`.note`).
+/// A quiet information box (`.note`). With a hairline edge (as the design's
+/// `.slider` has): by day `raised` is lighter than the page background, so
+/// the fill alone vanishes there.
 pub fn note(body: impl Into<SharedString>, lt: &Lt) -> impl IntoElement {
     div()
         .px(px(14.))
         .py(px(10.))
         .rounded(px(8.))
         .bg(lt.colors.raised)
+        .border_1()
+        .border_color(lt.colors.border)
         .text_size(lt.text(text::CONTROL))
         .text_color(lt.colors.muted)
         .line_height(relative(1.5))
@@ -104,6 +108,9 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .p(px(2.))
         .rounded(px(7.))
         .bg(colors.raised)
+        // Seen on the page background too (see `note`).
+        .border_1()
+        .border_color(colors.border)
         .children(
             choices
                 .into_iter()
