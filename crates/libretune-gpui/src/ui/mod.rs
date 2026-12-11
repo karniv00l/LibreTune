@@ -15,6 +15,7 @@
 //! | `feedback.rs` | [`note`], [`tag`] ([`Tone`]), [`dot`] | `.note`, `.tag.lg` |
 //! | `keycap.rs` | [`keycaps`] | `.kbd-key.lg` |
 //! | `grid.rs` | [`grid_frame`], [`grid_row`], [`grid_head`], [`grid_corner`], [`grid_cell`] ([`CellLook`]), [`grid_editor`] | `.grid`, `th`, `td.sel/.live/.lock/.mod/.bad/.pending/.editing`, `.h0`–`.h7` |
+//! | `surface.rs` | [`table_surface`] ([`SurfaceLook`]) | `.surface` |
 //! | `motion.rs` | [`motion::sliding`], [`motion::reveal`], [`motion::appear`], [`motion::fade_in`], [`motion::fade_text`], [`motion::ring_in`] | motion: `.slide`, `.reveal`, `.appear`, `.fade` |
 //! | `chrome.rs` | [`bar_button`], [`bar_separator`] | the title bar's `.bt` |
 //!
@@ -34,6 +35,7 @@ mod grid;
 mod keycap;
 mod layout;
 pub mod motion;
+mod surface;
 
 pub use button::*;
 pub use chrome::*;
@@ -42,3 +44,4 @@ pub use field::*;
 pub use grid::*;
 pub use keycap::*;
 pub use layout::*;
+pub use surface::*;

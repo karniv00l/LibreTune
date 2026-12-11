@@ -55,6 +55,7 @@ further four add one); `LIBRETUNE_DEBUG_TABLE_UNDO=n` then undoes n changes.
 set `LIBRETUNE_DEBUG_TABLE_EDIT=` empty to run the hooks without typing). `LIBRETUNE_DEBUG_PANIC=1` crashes two
 seconds after start, to see the crash report at the next start. The appearance is saved in `appearance.json` in the
 app data folder.
+`LIBRETUNE_DEBUG_TABLE_MODE=3d[:yaw,pitch]` opens tables as surfaces.
 
 Until M5 adds the project picker it starts the built-in demo ECU. It keeps
 its settings and projects in folders of its own (`LibreTune-gpui` in the app
@@ -286,3 +287,8 @@ Measured on the demo, release build: ~3 % CPU on the dashboard.
   ECU simulator.
 - Looks: screenshots of the app's own window (`screencapture -l`), plus a
   manual test by the maintainer at every milestone.
+- A notify inside a pane redraws the whole pane: GPUI marks every ancestor
+  dirty, and a cached view that redraws throws away the caches below it.
+  So a table's 3D surface repaints whole whenever its view redraws; the
+  live point on it moves at most 10 times a second, and the grid redraws
+  only when the live cell changes.

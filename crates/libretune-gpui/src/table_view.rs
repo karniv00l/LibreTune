@@ -13,6 +13,8 @@
 //! labels, which way Y runs), how the selection moves and what a typed value
 //! means are `libretune_core::table_grid`'s.
 
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, InputState, Position, Redo, Undo};
@@ -31,10 +33,12 @@ use crate::look::Lt;
 use crate::theme::text;
 use crate::ui::{
     button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, note,
-    page_heading, CellLook, CELL_MAX_W, CELL_MIN_W, HEAD_W,
+    page_heading, segmented, surface_live, table_surface, CellLook, SurfaceLook, CELL_MAX_W,
+    CELL_MIN_W, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::tooltip::Tooltip;
+use libretune_core::table_surface::{self, Camera, Surface};
 
 /// Increase/Decrease repeats closer together than this are one change to
 /// undo (a held key).
@@ -60,6 +64,21 @@ pub struct TableView {
     selection: Selection,
     /// The values before each change, for undo and redo.
     history: History,
+    /// Shown as numbers or as a surface.
+    mode: Mode,
+    /// Where the surface is seen from.
+    camera: Camera,
+    /// A drag turning the surface: where the pointer was last.
+    turning: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+    /// Where the engine is in the table, as fractional (column, row), from
+    /// its axis channels; `None` without live data.
+    live: Option<(f64, f64)>,
+    /// What the surface was last worked out from, its shapes and look:
+    /// worked out again only when one of those changes.
+    plot_drawn: Option<(PlotKey, Rc<Surface>, SurfaceLook)>,
+    /// When the live point last redrew the surface, to keep that to
+    /// [`SURFACE_LIVE`].
+    live_drawn: Instant,
     /// The values (and history) the ECU last took: what a refused write
     /// goes back to.
     confirmed: Option<(Vec<Vec<f64>>, History)>,
@@ -88,6 +107,32 @@ pub struct TableView {
     debug_edit: Option<String>,
 }
 
+/// What a surface's shapes are worked out from.
+#[derive(PartialEq)]
+struct PlotKey {
+    camera: Camera,
+    selection: Selection,
+    x_bins: Vec<f64>,
+    y_bins: Vec<f64>,
+    z: Vec<Vec<f64>>,
+    /// Stands for the theme.
+    ground: gpui_kit::Hsla,
+}
+
+/// How a table is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Grid,
+    Surface,
+}
+
+/// How often at most the live point moves on a surface: every move
+/// repaints the whole surface.
+const SURFACE_LIVE: Duration = Duration::from_millis(100);
+
+/// The surface turns this far for a drag across this many pixels.
+const TURN_SPAN: f32 = 500.0;
+
 /// What a table tells the window around it.
 pub enum TableEvent {
     /// What undo and redo can do changed (the title bar's buttons).
@@ -114,6 +159,12 @@ impl TableView {
             zero_at_bottom: false,
             selection: Selection::cell((0, 0)),
             history: History::default(),
+            mode: Mode::Grid,
+            camera: Camera::default(),
+            turning: None,
+            live: None,
+            plot_drawn: None,
+            live_drawn: Instant::now(),
             confirmed: None,
             writing: false,
             generation: 0,
@@ -127,6 +178,26 @@ impl TableView {
             #[cfg(debug_assertions)]
             debug_edit: std::env::var("LIBRETUNE_DEBUG_TABLE_EDIT").ok(),
         };
+        // Debug: LIBRETUNE_DEBUG_TABLE_MODE=3d opens tables as surfaces,
+        // `3d:<yaw>,<pitch>` also turns them.
+        #[cfg(debug_assertions)]
+        if let Ok(mode) = std::env::var("LIBRETUNE_DEBUG_TABLE_MODE") {
+            if let Some(rest) = mode.strip_prefix("3d") {
+                view.mode = Mode::Surface;
+                let angles: Vec<f64> = rest
+                    .trim_start_matches(':')
+                    .split(',')
+                    .filter_map(|a| a.trim().parse().ok())
+                    .collect();
+                if let [yaw, pitch] = angles[..] {
+                    view.camera = Camera {
+                        yaw,
+                        pitch,
+                        ..Camera::default()
+                    };
+                }
+            }
+        }
         view.load(cx);
         view
     }
@@ -181,6 +252,156 @@ impl TableView {
             });
         })
         .detach();
+    }
+
+    /// New live values: move the live position, redrawing only when it
+    /// moved enough to show (another cell in the grid; a little on the
+    /// surface). The axis channels are the table's own, or RPM and MAP
+    /// when its INI names none.
+    pub fn set_live(&mut self, values: &HashMap<String, f64>, cx: &mut Context<Self>) {
+        let Some(data) = &self.data else {
+            return;
+        };
+        let channel = |named: &Option<String>, fallback: &str| match named {
+            Some(name) => values.get(name).copied(),
+            None => values.get(fallback).copied(),
+        };
+        let live = channel(&data.x_output_channel, "rpm")
+            .zip(channel(&data.y_output_channel, "map"))
+            .and_then(|(x, y)| {
+                table_surface::bin_position(&data.x_bins, x)
+                    .zip(table_surface::bin_position(&data.y_bins, y))
+            });
+        let cell = |p: Option<(f64, f64)>| p.map(|(c, r)| (c.round() as i64, r.round() as i64));
+        let moved = match (self.live, live) {
+            (Some(a), Some(b)) => match self.mode {
+                Mode::Grid => cell(Some(a)) != cell(Some(b)),
+                // Each redraw paints the whole surface: at most
+                // SURFACE_LIVE apart.
+                Mode::Surface => {
+                    ((a.0 - b.0).abs() > 0.01 || (a.1 - b.1).abs() > 0.01)
+                        && self.live_drawn.elapsed() >= SURFACE_LIVE
+                }
+            },
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        if !moved {
+            return;
+        }
+        self.live = live;
+        self.live_drawn = Instant::now();
+        cx.notify();
+    }
+
+    pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if self.mode != mode {
+            self.mode = mode;
+            self.turning = None;
+            cx.notify();
+        }
+    }
+
+    /// The surface, with its selection and live point, and the drag,
+    /// scroll and double-click that turn, zoom and reset it.
+    fn surface_view(
+        &mut self,
+        data: &TableData,
+        lt: &Lt,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let key = PlotKey {
+            camera: self.camera,
+            selection: self.selection.clone(),
+            x_bins: data.x_bins.clone(),
+            y_bins: data.y_bins.clone(),
+            z: data.z_values.clone(),
+            ground: lt.colors.bg,
+        };
+        let (surface, look) = match &self.plot_drawn {
+            Some((drawn, surface, look)) if *drawn == key => (surface.clone(), look.clone()),
+            _ => {
+                let surface = Rc::new(table_surface::surface(
+                    &data.x_bins,
+                    &data.y_bins,
+                    &data.z_values,
+                    self.camera,
+                ));
+                let (lo, hi) = table_grid::value_range(&data.z_values);
+                let selected = self
+                    .selection
+                    .cells()
+                    .into_iter()
+                    .filter_map(|(c, r)| surface.points.get(r).and_then(|row| row.get(c)).copied())
+                    .collect();
+                let look = SurfaceLook { lo, hi, selected };
+                self.plot_drawn = Some((key, surface.clone(), look.clone()));
+                (surface, look)
+            }
+        };
+        let live = self.live.and_then(|(c, r)| {
+            table_surface::value_at(&data.z_values, c, r).map(|v| surface.point(c, r, v))
+        });
+        div()
+            .id("table-surface")
+            .flex_1()
+            .min_h(px(240.))
+            .w_full()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(lt.colors.border)
+            .bg(lt.colors.panel)
+            .overflow_hidden()
+            .cursor_grab()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    if e.click_count == 2 {
+                        this.camera = Camera::default();
+                        this.turning = None;
+                    } else {
+                        this.turning = Some(e.position);
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                let Some(from) = this.turning else {
+                    return;
+                };
+                if e.pressed_button != Some(MouseButton::Left) {
+                    this.turning = None;
+                    return;
+                }
+                let d = e.position - from;
+                this.camera = this.camera.turned(
+                    f64::from(f32::from(d.x) / TURN_SPAN),
+                    f64::from(f32::from(d.y) / TURN_SPAN),
+                );
+                this.turning = Some(e.position);
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.turning = None),
+            )
+            .on_scroll(cx.listener(|this, e: &gpui_kit::ScrollEvent, _, cx| {
+                let dy = f32::from(e.delta.pixel_delta(px(16.)).y);
+                if dy != 0.0 {
+                    this.camera = this.camera.zoomed(f64::from((dy / 300.0).exp()));
+                    cx.notify();
+                }
+            }))
+            .relative()
+            .child(table_surface(surface, look, lt))
+            .when_some(live, |d, (top, floor)| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(surface_live(top, floor, lt)),
+                )
+            })
     }
 
     fn cols_rows(&self) -> (usize, usize) {
@@ -668,6 +889,9 @@ impl TableView {
                 .children(y_heads),
         );
 
+        let live_cell = self
+            .live
+            .map(|(c, r)| (c.round() as usize, r.round() as usize));
         let typed: Option<SharedString> = self
             .edit
             .as_ref()
@@ -694,6 +918,7 @@ impl TableView {
                 });
                 let look = CellLook {
                     heat: Some(table_grid::heat_step(value, lo, hi, HEAT_STEPS)),
+                    live: live_cell == Some((col, row)),
                     selected,
                     pending: pending.is_some(),
                     bad: value < data.z_format.min || value > data.z_format.max,
@@ -923,12 +1148,35 @@ impl Render for TableView {
                 .child(page_heading(self.target.clone(), "Table", &lt))
                 .into_any_element();
         };
-        page.child(page_heading(
-            data.title.clone(),
-            format!("Table · {}", data.name),
+        let this = cx.entity().downgrade();
+        let switch = segmented(
+            "table-mode",
+            vec![("Grid", Mode::Grid), ("3D", Mode::Surface)],
+            self.mode,
             &lt,
-        ))
-        .child(self.grid(&data, &prefs, &lt, cx))
+            move |mode, cx| {
+                let _ = this.update(cx, |this, cx| this.set_mode(mode, cx));
+            },
+        );
+        let body = match self.mode {
+            Mode::Grid => self.grid(&data, &prefs, &lt, cx).into_any_element(),
+            Mode::Surface => self.surface_view(&data, &lt, cx).into_any_element(),
+        };
+        page.child(
+            div()
+                .w_full()
+                .flex()
+                .items_start()
+                .justify_between()
+                .gap(px(16.))
+                .child(page_heading(
+                    data.title.clone(),
+                    format!("Table · {}", data.name),
+                    &lt,
+                ))
+                .child(div().flex_shrink_0().child(switch)),
+        )
+        .child(body)
         .child(self.status(&data, &prefs, &lt))
         .into_any_element()
     }

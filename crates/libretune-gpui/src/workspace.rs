@@ -333,6 +333,11 @@ impl Workspace {
                 // and tables are left as they were.
                 self.regions.live(cx);
                 self.live_changed(cx);
+                // Tables on screen move their live cell; each redraws
+                // only when it moved.
+                for table in self.visible_tables() {
+                    table.update(cx, |t, cx| t.set_live(&self.values, cx));
+                }
                 return;
             }
             UiEvent::Backend(libretune_backend::Event::RealtimeError(message)) => {
@@ -956,9 +961,23 @@ impl Workspace {
         }
     }
 
+    /// The table each pane shows, if any.
+    fn visible_tables(&self) -> Vec<Entity<TableView>> {
+        self.panes
+            .order()
+            .into_iter()
+            .filter_map(|pane| self.pane_table(pane))
+            .collect()
+    }
+
     /// The table the focused pane shows, directly or as its dialog's.
     fn active_table(&self) -> Option<Entity<TableView>> {
-        let tab = self.panes.tabs(self.panes.focused())?.active()?;
+        self.pane_table(self.panes.focused())
+    }
+
+    /// The table `pane` shows, directly or as its dialog's.
+    fn pane_table(&self, pane: PaneId) -> Option<Entity<TableView>> {
+        let tab = self.panes.tabs(pane)?.active()?;
         match &tab.content {
             Content::Ini {
                 kind: Kind::Table,

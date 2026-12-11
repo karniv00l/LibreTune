@@ -229,7 +229,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Open in new tab (from an embedded table)
 
 ### Live position
-- [ ] Follow mode (F; on by default): live cursor at the interpolated position from the table's axis channels, rpm/map fallback, handles descending bins and clamps at the edges — `tables/TableEditor2D.tsx`
+- [ ] Follow mode (F; on by default): live cursor at the interpolated position from the table's axis channels, rpm/map fallback, handles descending bins and clamps at the edges — `tables/TableEditor2D.tsx` *(GPUI: live cell in the grid and live point on the surface (core `table_surface::bin_position`, rpm/map fallback, falling bins, clamped); always on, no F toggle yet; built, waiting for the hand test)*
 - [ ] History trail: polyline + dots + head halo; sampled 250 ms; last 50 points; fades over `table_trail_fade_sec` — `tables/TableTrailOverlay.tsx`, `hooks/useTableTrail.ts`
 - [ ] Jump to active cell (G) *(React: a no-op)*
 
@@ -613,10 +613,10 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Dyno: import CSV/TXT/TSV, HP / Torque / Both, peak markers, run list with remove, compare A vs B (difference curves, average change) (`load_dyno_run`, `compare_dyno_runs`) — `components/tuner-ui/DynoOverlay.tsx`
 
 ### 3D table view — `components/tables/TableEditor3D.tsx`, `components/tables/3d/SceneComponents.tsx`
-- [ ] Toggle from the table editor; Back to 2D
-- [ ] Surface with heatmap colours, normalized axes; Wireframe and Show Cells toggles; fullscreen
-- [ ] Rotate, zoom, pan (damped); click a face selects the cell (also in 2D)
-- [ ] Selected-cell outline, live-cell marker, 3D trail
+- [ ] Toggle from the table editor; Back to 2D *(GPUI: Grid | 3D switch in the table's heading; built, waiting for the hand test)*
+- [ ] Surface with heatmap colours, normalized axes; Wireframe and Show Cells toggles; fullscreen *(GPUI: drawn in 2D (core `table_surface` projects, farthest first, shaded by the light), heat hues of the theme; bins spaced by value; no wireframe/cells toggles or fullscreen yet)*
+- [ ] Rotate, zoom, pan (damped); click a face selects the cell (also in 2D) *(GPUI: drag turns and tilts, scroll zooms, double-click resets; no pan or picking yet)*
+- [ ] Selected-cell outline, live-cell marker, 3D trail *(GPUI: selected values as dots, live point with a drop line to the floor (moves at most 10×/s); no trail yet)*
 - [ ] Axis box, floor grid, X/Y/Z labels with units, corner bin values; Y-axis-bottom mirroring
 - [ ] Info bar (range, size, hint); hover tooltip (X, Y, value) *(React: dead)*
 - [ ] Keys from the hotkey list: M/K yaw ±10°, N/J roll ±10°, Z top-down view *(React: listed in HotkeyManager, not implemented)*

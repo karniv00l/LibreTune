@@ -115,13 +115,15 @@ impl Selection {
 
     /// Every block, the one being drawn last.
     pub fn blocks(&self) -> impl Iterator<Item = Block> + '_ {
-        self.kept.iter().copied().chain(std::iter::once(self.bounds()))
+        self.kept
+            .iter()
+            .copied()
+            .chain(std::iter::once(self.bounds()))
     }
 
     pub fn contains(&self, (col, row): Cell) -> bool {
-        self.blocks().any(|((x0, y0), (x1, y1))| {
-            (x0..=x1).contains(&col) && (y0..=y1).contains(&row)
-        })
+        self.blocks()
+            .any(|((x0, y0), (x1, y1))| (x0..=x1).contains(&col) && (y0..=y1).contains(&row))
     }
 
     /// How many cells, each counted once where blocks overlap.
@@ -192,7 +194,11 @@ impl Selection {
         Self {
             anchor: fit(self.anchor),
             focus: fit(self.focus),
-            kept: self.kept.into_iter().map(|(a, b)| (fit(a), fit(b))).collect(),
+            kept: self
+                .kept
+                .into_iter()
+                .map(|(a, b)| (fit(a), fit(b)))
+                .collect(),
         }
     }
 }
@@ -370,7 +376,10 @@ mod tests {
     #[test]
     fn arrows_move_or_extend_and_stop_at_the_edges() {
         let s = Selection::cell((0, 0));
-        assert_eq!(s.clone().moved(-1, -1, 4, 3, false), Selection::cell((0, 0)));
+        assert_eq!(
+            s.clone().moved(-1, -1, 4, 3, false),
+            Selection::cell((0, 0))
+        );
         let s = s.moved(1, 0, 4, 3, false);
         assert_eq!(s, Selection::cell((1, 0)));
         let s = s.moved(5, 5, 4, 3, true);
