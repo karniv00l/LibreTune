@@ -1,10 +1,16 @@
-//! Small pieces of the canvas design used across views, sized from `lt.css`.
+//! The design system's components, one function per `lt.css` class (named
+//! in each doc). Views build from these rather than styling their own, so
+//! a page looks like the rest of the app; a new kind of control is added
+//! here and to `docs/gpui/lt.css` together.
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex, Icon};
+use gpui_kit::component::{h_flex, v_flex, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::assets::icon;
 use crate::look::Lt;
 use crate::theme::text;
 
@@ -144,4 +150,150 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 /// A status dot (`7 px`).
 pub fn dot(color: Hsla) -> impl IntoElement {
     div().size(px(7.)).flex_shrink_0().rounded_full().bg(color)
+}
+
+/// A page button (`.btn.page`, 32 px): what pages use. Keep gpui-kit's
+/// `.small()` (24 px, `.btn.sm`) for chrome strips only (the tab strip).
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id).outline().label(label)
+}
+
+/// An icon-only page button (`.btn.ghost.icon.page`, 32 px square), with a
+/// tooltip.
+pub fn icon_button(id: impl Into<ElementId>, icon: IconName, tooltip: &'static str) -> Button {
+    Button::new(id)
+        .ghost()
+        .icon(Icon::new(icon))
+        .tooltip(tooltip)
+}
+
+/// A filter box (`.search`): a 36 px field with a search icon. Hand it the
+/// input's state; subscribe to its changes where it is made.
+pub fn search_field(state: &Entity<InputState>, lt: &Lt) -> impl IntoElement {
+    let colors = lt.colors;
+    h_flex()
+        .w_full()
+        .h(px(36.))
+        .pl(px(12.))
+        .pr(px(4.))
+        .gap(px(8.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(colors.border_strong)
+        .bg(colors.bg)
+        .text_size(lt.text(text::BODY))
+        .child(
+            Icon::empty()
+                .path(icon::SEARCH)
+                .size(px(15.))
+                .text_color(colors.faint),
+        )
+        .child(
+            Input::new(state)
+                .appearance(false)
+                .cleanable(true)
+                .h(px(34.))
+                .flex_1(),
+        )
+}
+
+/// A heading over a group of rows (`.group-h`, 15 px semibold), with an
+/// optional count beside it in a fainter colour.
+pub fn group_heading(
+    title: impl Into<SharedString>,
+    count: Option<usize>,
+    lt: &Lt,
+) -> impl IntoElement {
+    h_flex()
+        .gap(px(8.))
+        .items_baseline()
+        .child(
+            div()
+                .text_size(lt.text(text::TITLE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(lt.colors.text)
+                .child(title.into()),
+        )
+        .children(count.map(|c| {
+            div()
+                .text_size(lt.text(text::BODY))
+                .text_color(lt.colors.faint)
+                .child(c.to_string())
+        }))
+}
+
+/// A bordered panel holding rows (`.sec`). Give rows after the first a
+/// divider with [`divided`].
+pub fn section_box(lt: &Lt) -> Div {
+    v_flex()
+        .w_full()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(lt.colors.border)
+        .bg(lt.colors.panel)
+        .overflow_hidden()
+}
+
+/// A row inside a [`section_box`] (`.sec > .row`): rows after the first get
+/// a divider.
+pub fn divided(index: usize, row: impl IntoElement, lt: &Lt) -> Div {
+    div()
+        .when(index > 0, |d| d.border_t_1().border_color(lt.colors.border))
+        .child(row)
+}
+
+/// A tag's colour (`.tag`, `.tag.accent`, `.tag.warn`).
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+pub enum Tone {
+    Neutral,
+    Accent,
+    Warn,
+}
+
+/// A tag beside a title (`.tag.lg`): "Changed", "Works in M2".
+pub fn tag(text: impl Into<SharedString>, tone: Tone, lt: &Lt) -> impl IntoElement {
+    let c = lt.colors;
+    let (bg, fg) = match tone {
+        Tone::Neutral => (c.raised, c.muted),
+        Tone::Accent => (c.accent_tint, c.accent),
+        Tone::Warn => (c.warn_tint, c.warn),
+    };
+    div()
+        .flex_shrink_0()
+        .h(px(22.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .bg(bg)
+        .text_color(fg)
+        .text_size(lt.text(text::SMALL))
+        .font_weight(FontWeight::MEDIUM)
+        .child(text.into())
+}
+
+/// Keys as keycaps (`.kbd-key.lg`, 26 px), one group per keystroke of a
+/// sequence. Takes `keys::caps`.
+pub fn keycaps(strokes: &[Vec<String>], lt: &Lt) -> impl IntoElement {
+    let colors = lt.colors;
+    h_flex().gap(px(8.)).children(strokes.iter().map(|caps| {
+        h_flex().gap(px(4.)).children(caps.iter().map(|cap| {
+            div()
+                .min_w(px(26.))
+                .h(px(26.))
+                .px(px(7.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .border_1()
+                .border_b_2()
+                .border_color(colors.border_strong)
+                .bg(colors.raised)
+                .text_size(lt.text(text::CONTROL))
+                .text_color(colors.text)
+                .child(cap.clone())
+        }))
+    }))
 }

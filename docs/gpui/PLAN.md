@@ -95,6 +95,18 @@ system menu bar, or in the custom title bar on Windows and Linux.
 
 ## Decisions
 
+### Pages use page-size controls from the design system (2026-12-11)
+
+The canvas's control sizes (28 px buttons, 24 px small buttons, 20 px
+keycaps, 12 px grey group labels) are chrome sizes; on a full page such as
+Settings they read as too small. Pages now use page controls: 32 px buttons
+and icon buttons, a 36 px search field with an icon, 15 px semibold group
+headings with a count, rows in a bordered panel with dividers, larger tags and
+26 px keycaps. They are recorded in `lt.css` ("Page controls") and built only
+through `ui.rs`, one function per class; views don't style their own controls,
+and `.small()` stays for chrome strips (the tab strip). Layouts are checked
+against Mobbin references before they are built.
+
 ### Units are how values are shown (2026-12-11)
 
 React has two unit settings that overlap: `units_system` (metric/imperial),

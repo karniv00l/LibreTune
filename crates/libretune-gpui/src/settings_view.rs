@@ -9,9 +9,9 @@
 use std::collections::HashMap;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -23,7 +23,10 @@ use crate::notify::{self, Kind as Toast};
 use crate::settings_model::{self, Section, Setting, Topic};
 use crate::status_channels;
 use crate::theme::{text, Colors};
-use crate::ui::{note, page_heading, segmented};
+use crate::ui::{
+    button, divided, group_heading, icon_button, keycaps, note, page_heading, search_field,
+    section_box, segmented, tag, Tone,
+};
 use crate::units::{self, Units};
 use crate::workspace::Workspace;
 use libretune_core::display_units::{Fuel, Mixture, Preset, Pressure, Speed, Temperature};
@@ -165,30 +168,7 @@ impl SettingsView {
                     .tooltip(|window, cx| Tooltip::new("Back to the tune (Esc)").build(window, cx))
                     .on_click(move |_, _, cx| close(&workspace, cx))
             })
-            .child(
-                h_flex()
-                    .h(px(30.))
-                    .mb(px(10.))
-                    .pl(px(10.))
-                    .gap(px(4.))
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.bg)
-                    .text_size(lt.text(text::CONTROL))
-                    .child(
-                        Icon::empty()
-                            .path(icon::SEARCH)
-                            .size(px(14.))
-                            .text_color(colors.faint),
-                    )
-                    .child(
-                        Input::new(&self.search)
-                            .appearance(false)
-                            .cleanable(true)
-                            .h(px(28.)),
-                    ),
-            )
+            .child(div().mb(px(10.)).child(search_field(&self.search, lt)))
             .children(Section::ALL.iter().enumerate().map(|(i, section)| {
                 let section = *section;
                 let active = !searching && section == self.section;
@@ -265,13 +245,7 @@ impl SettingsView {
             groups.push(
                 v_flex()
                     .pt(px(14.))
-                    .child(
-                        div()
-                            .text_size(lt.text(text::LABEL))
-                            .text_color(lt.colors.muted)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(section.label()),
-                    )
+                    .child(group_heading(section.label(), None, lt))
                     .children(rows),
             );
         }
@@ -302,10 +276,7 @@ impl SettingsView {
             Setting::StatusBar => {
                 let workspace = self.workspace.clone();
                 (
-                    Button::new("status-defaults")
-                        .outline()
-                        .small()
-                        .label("Use the INI's defaults")
+                    button("status-defaults", "Use the INI's defaults")
                         .tooltip("Show what the ECU definition suggests")
                         .on_click(move |_, _, cx| {
                             let _ = workspace.update(cx, |w, cx| w.set_status_channels(vec![], cx));
@@ -320,10 +291,7 @@ impl SettingsView {
                     h_flex()
                         .gap(px(8.))
                         .child(
-                            Button::new("keys-export")
-                                .outline()
-                                .small()
-                                .label("Export…")
+                            button("keys-export", "Export…")
                                 .tooltip("Save your changed shortcuts as JSON")
                                 .disabled(!changed)
                                 .on_click(|_, window, cx| {
@@ -331,10 +299,7 @@ impl SettingsView {
                                 }),
                         )
                         .child(
-                            Button::new("keys-reset-all")
-                                .outline()
-                                .small()
-                                .label("Reset all")
+                            button("keys-reset-all", "Reset all")
                                 .disabled(!changed)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.recording = None;
@@ -586,7 +551,7 @@ impl SettingsView {
                 )))
                 .child(
                     Button::new("clash-take")
-                        .small()
+                        .primary()
                         .label("Use it here")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             keys::take(id, pressed.clone(), cx);
@@ -597,7 +562,6 @@ impl SettingsView {
                 .child(
                     Button::new("clash-cancel")
                         .ghost()
-                        .small()
                         .label("Cancel")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.clash = None;
@@ -644,18 +608,15 @@ impl SettingsView {
                     })
                     .enumerate()
                     .map(|(n, s)| {
-                        div()
-                            .when(n > 0, |d| d.border_t_1().border_color(colors.border))
-                            .child(self.shortcut_row(s, &custom, os, lt, cx))
-                            .into_any_element()
+                        divided(n, self.shortcut_row(s, &custom, os, lt, cx), lt).into_any_element()
                     })
                     .collect();
                 (!rows.is_empty()).then(|| {
                     v_flex()
                         .gap(px(8.))
                         .pt(px(10.))
-                        .child(heading(group.label(), None, lt))
-                        .child(card(lt).children(rows))
+                        .child(group_heading(group.label(), None, lt))
+                        .child(section_box(lt).children(rows))
                 })
             })
             .collect();
@@ -720,11 +681,11 @@ impl SettingsView {
                     .min_w_0()
                     .gap(px(10.))
                     .child(div().truncate().child(shortcut.label))
-                    .when(changed, |r| r.child(tag("Changed", colors.accent, lt)))
+                    .when(changed, |r| r.child(tag("Changed", Tone::Accent, lt)))
                     .children(
                         shortcut
                             .arrives
-                            .map(|m| tag(format!("Works {m}"), colors.faint, lt)),
+                            .map(|m| tag(format!("Works {m}"), Tone::Neutral, lt)),
                     ),
             )
             .child(
@@ -763,17 +724,17 @@ impl SettingsView {
                     })),
             )
             .child(
-                Button::new(("key-reset", id_hash(id)))
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(IconName::Undo2))
-                    .tooltip("Back to the default")
-                    .disabled(!changed)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.recording = None;
-                        keys::set(id, None, cx);
-                        cx.notify();
-                    })),
+                icon_button(
+                    ("key-reset", id_hash(id)),
+                    IconName::Undo2,
+                    "Back to the default",
+                )
+                .disabled(!changed)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.recording = None;
+                    keys::set(id, None, cx);
+                    cx.notify();
+                })),
             )
             .into_any_element()
     }
@@ -818,16 +779,20 @@ impl SettingsView {
             }
         };
         let column = |title: &'static str, count: usize| {
-            v_flex().flex_1().min_w(px(260.)).gap(px(8.)).child(heading(
-                title,
-                Some(count.to_string()),
-                lt,
-            ))
+            v_flex()
+                .flex_1()
+                .min_w(px(260.))
+                .gap(px(8.))
+                .child(group_heading(title, Some(count), lt))
         };
         // The shown list also spans the search box's height, so both lists
         // end level.
         let list_box = |id: &'static str, height: f32| {
-            card(lt).id(id).h(px(height)).overflow_y_scroll().p(px(4.))
+            section_box(lt)
+                .id(id)
+                .h(px(height))
+                .overflow_y_scroll()
+                .p(px(4.))
         };
         let name_cell = |title: String, name: Option<String>| {
             h_flex()
@@ -847,9 +812,9 @@ impl SettingsView {
             h_flex()
                 .id(id)
                 .flex_shrink_0()
-                .h(px(36.))
+                .h(px(40.))
                 .px(px(10.))
-                .gap(px(4.))
+                .gap(px(2.))
                 .rounded(px(6.))
                 .text_size(lt.text(text::BODY))
                 .hover(|s| s.bg(colors.raised))
@@ -866,11 +831,7 @@ impl SettingsView {
                         list: Vec<String>,
                         enabled: bool| {
                 let set = set.clone();
-                Button::new((id, i))
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(icon))
-                    .tooltip(tip)
+                icon_button((id, i), icon, tip)
                     .disabled(!enabled)
                     .on_click(move |_, _, cx| set(list.clone(), cx))
             };
@@ -908,11 +869,7 @@ impl SettingsView {
                 .when(!full, |r| r.cursor_pointer().on_click(add_row))
                 .child(name_cell(title, shown_name))
                 .child(
-                    Button::new(("add", i))
-                        .ghost()
-                        .small()
-                        .icon(Icon::new(IconName::Plus))
-                        .tooltip("Add to the status bar")
+                    icon_button(("add", i), IconName::Plus, "Add to the status bar")
                         .disabled(full)
                         .on_click(move |_, _, cx| set(with.clone(), cx)),
                 )
@@ -924,7 +881,7 @@ impl SettingsView {
             .gap(px(16.))
             .child(
                 column("Shown", chosen.len()).child(
-                    list_box("chosen-channels", 364.)
+                    list_box("chosen-channels", 404.)
                         .children(chosen_rows)
                         .when(chosen.is_empty(), |l| {
                             l.child(
@@ -940,7 +897,7 @@ impl SettingsView {
                 column("Available", addable_count)
                     .child(search_field(&self.channel_search, lt))
                     .child(
-                        list_box("addable-channels", 320.)
+                        list_box("addable-channels", 360.)
                             .children(addable_rows)
                             .when(listed == 0, |l| {
                                 l.child(
@@ -1311,104 +1268,6 @@ fn hex(color: Hsla) -> String {
     let c: Rgba = color.into();
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     format!("#{:02X}{:02X}{:02X}", byte(c.r), byte(c.g), byte(c.b))
-}
-
-/// A filter box: a full-size field with a search icon.
-fn search_field(state: &Entity<InputState>, lt: &Lt) -> impl IntoElement {
-    let colors = lt.colors;
-    h_flex()
-        .w_full()
-        .h(px(36.))
-        .pl(px(12.))
-        .pr(px(4.))
-        .gap(px(8.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(colors.border)
-        .bg(colors.bg)
-        .text_size(lt.text(text::BODY))
-        .child(
-            Icon::empty()
-                .path(icon::SEARCH)
-                .size(px(15.))
-                .text_color(colors.faint),
-        )
-        .child(
-            Input::new(state)
-                .appearance(false)
-                .cleanable(true)
-                .h(px(34.))
-                .flex_1(),
-        )
-}
-
-/// A heading over a group of rows, with an optional count beside it.
-fn heading(title: impl Into<SharedString>, count: Option<String>, lt: &Lt) -> impl IntoElement {
-    h_flex()
-        .gap(px(8.))
-        .items_baseline()
-        .child(
-            div()
-                .text_size(lt.text(text::TITLE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(lt.colors.text)
-                .child(title.into()),
-        )
-        .children(count.map(|c| {
-            div()
-                .text_size(lt.text(text::BODY))
-                .text_color(lt.colors.faint)
-                .child(c)
-        }))
-}
-
-/// A bordered card holding rows; rows after the first get a divider.
-fn card(lt: &Lt) -> Div {
-    v_flex()
-        .w_full()
-        .rounded(px(10.))
-        .border_1()
-        .border_color(lt.colors.border)
-        .bg(lt.colors.panel)
-        .overflow_hidden()
-}
-
-/// A small label beside a row's title ("Changed", "Works in M2").
-fn tag(text: impl Into<SharedString>, color: Hsla, lt: &Lt) -> impl IntoElement {
-    div()
-        .flex_shrink_0()
-        .px(px(7.))
-        .py(px(1.))
-        .rounded(px(5.))
-        .border_1()
-        .border_color(lt.colors.border)
-        .text_size(lt.text(text::SMALL))
-        .text_color(color)
-        .child(text.into())
-}
-
-/// Keys as keycaps; keystrokes of a sequence are spaced apart.
-fn keycaps(strokes: &[Vec<String>], lt: &Lt) -> impl IntoElement {
-    let colors = lt.colors;
-    h_flex().gap(px(8.)).children(strokes.iter().map(|caps| {
-        h_flex().gap(px(4.)).children(caps.iter().map(|cap| {
-            div()
-                .min_w(px(26.))
-                .h(px(26.))
-                .px(px(7.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .border_1()
-                .border_b_2()
-                .border_color(colors.border)
-                .bg(colors.raised)
-                .text_size(lt.text(text::CONTROL))
-                .text_color(colors.text)
-                .child(cap.clone())
-        }))
-    }))
 }
 
 /// A number for a shortcut id, for element ids.
