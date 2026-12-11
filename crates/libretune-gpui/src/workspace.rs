@@ -80,6 +80,11 @@ pub struct Workspace {
     channel_info: Vec<ChannelInfo>,
     values: HashMap<String, f64>,
     rate: RateMeter,
+    /// The window's regions as views of their own, so that live data only
+    /// redraws what shows it. See [`Region`].
+    regions: Regions,
+    /// Whether data was arriving at the last check.
+    was_live: bool,
     error: Option<String>,
     nodes: Vec<Node>,
     /// The words inside each INI item (`Loaded::index`).
@@ -211,6 +216,8 @@ impl Workspace {
             channel_info: Vec::new(),
             values: HashMap::new(),
             rate: RateMeter::default(),
+            regions: Regions::new(cx),
+            was_live: false,
             error: None,
             nodes: Vec::new(),
             search_index: HashMap::new(),
@@ -267,11 +274,27 @@ impl Workspace {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
                 .await;
-            if this.update(cx, |_, cx| cx.notify()).is_err() {
+            if this
+                .update(cx, |w, cx| {
+                    w.regions.live(cx);
+                    w.live_changed(cx);
+                })
+                .is_err()
+            {
                 break;
             }
         })
         .detach();
+    }
+
+    /// Data starting or stopping changes more than the live readouts (the
+    /// title bar's connection dot): redraw everything when it does.
+    fn live_changed(&mut self, cx: &mut Context<Self>) {
+        let live = self.rate.per_second(Instant::now()) > 0;
+        if live != self.was_live {
+            self.was_live = live;
+            cx.notify();
+        }
     }
 
     /// Whether a data log is recording, and for how long: asked once a
@@ -303,6 +326,11 @@ impl Workspace {
             UiEvent::Realtime(values) => {
                 self.values = values;
                 self.rate.tick(Instant::now());
+                // Only what shows live values redraws: the sidebar, tabs
+                // and tables are left as they were.
+                self.regions.live(cx);
+                self.live_changed(cx);
+                return;
             }
             UiEvent::Backend(libretune_backend::Event::RealtimeError(message)) => {
                 self.error = Some(message)
@@ -1649,7 +1677,7 @@ impl Workspace {
     ) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
         let tab_bar = self.tab_bar(id, &lt, window, cx);
-        let content = self.content(id, &lt, cx);
+        let content = self.content(id, &lt);
         // A tab's content fades in when the pane switches to it.
         let shown = self
             .panes
@@ -1929,7 +1957,7 @@ impl Workspace {
             .content(move |_, _, cx| tab_list_rows(&this, pane, &lt, cx))
     }
 
-    fn content(&self, pane: PaneId, lt: &Lt, cx: &App) -> AnyElement {
+    fn content(&self, pane: PaneId, lt: &Lt) -> AnyElement {
         let tab = self.panes.tabs(pane).and_then(|t| t.active()).cloned();
         let page = match tab {
             None => v_flex()
@@ -1943,7 +1971,7 @@ impl Workspace {
                 .child(note("⌘W closes this pane.", lt))
                 .into_any_element(),
             Some(tab) => match tab.content {
-                Content::Dashboard => self.dashboard(lt, cx).into_any_element(),
+                Content::Dashboard => self.regions.dashboard.clone().into_any_element(),
                 Content::Ini {
                     kind: Kind::Table,
                     ref target,
@@ -2116,20 +2144,39 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
-        let title_bar = self.title_bar(window, cx);
+        let title_bar = self.regions.title.clone().cached(
+            StyleRefinement::default()
+                .w_full()
+                .flex_shrink_0()
+                .h(px(TITLE_BAR_HEIGHT)),
+        );
         let body = match &self.settings {
             Some(settings) => h_flex()
                 .flex_1()
                 .min_h_0()
-                .child(settings.clone())
+                .child(
+                    settings
+                        .clone()
+                        .cached(StyleRefinement::default().size_full()),
+                )
                 .into_any_element(),
             None => {
                 // A closing sidebar is still drawn while it slides away.
                 let closing = matches!(self.sidebar_motion, Some((false, _)));
                 let sidebar = (self.layout.sidebar_visible || closing).then(|| {
-                    let panel = self.sidebar(cx).into_any_element();
+                    let panel = self
+                        .regions
+                        .sidebar
+                        .clone()
+                        .cached(
+                            StyleRefinement::default()
+                                .w(px(self.layout.sidebar_width))
+                                .h_full()
+                                .flex_shrink_0(),
+                        )
+                        .into_any_element();
                     match self.sidebar_motion {
                         Some((opening, run)) => motion::reveal(
                             ElementId::NamedInteger("sidebar-reveal".into(), run),
@@ -2147,8 +2194,11 @@ impl Render for Workspace {
                     Side::Left => (sidebar, None),
                     Side::Right => (None, sidebar),
                 };
-                let root = self.panes.root().clone();
-                let editor = self.node(&root, Vec::new(), window, cx);
+                let editor = self
+                    .regions
+                    .panes
+                    .clone()
+                    .cached(StyleRefinement::default().size_full());
                 h_flex()
                     .flex_1()
                     .min_h_0()
@@ -2158,7 +2208,7 @@ impl Render for Workspace {
                     .into_any_element()
             }
         };
-        let status_bar = self.status_bar(cx);
+        let status_bar = self.regions.status.clone();
         v_flex()
             .size_full()
             .track_focus(&self.focus)
@@ -2696,5 +2746,106 @@ mod tests {
             assert!(!kind_name(kind).is_empty());
             assert!(arrives_in(kind).contains('M'), "{kind:?}");
         }
+    }
+}
+
+/// A part of the window drawn as a view of its own.
+///
+/// GPUI redraws the window whenever any view changes, and an uncached view
+/// is rebuilt each time. Live data arrives 20 times a second, and rebuilding
+/// the whole window for it, sidebar and tabs and all, kept a core busy for
+/// a few numbers. So the sidebar and the panes are cached views, redrawn
+/// only when the workspace itself changes (they observe it), and live data
+/// notifies only the status bar and the dashboard. A notified view redraws
+/// with the views around it, so the panes follow the dashboard only while
+/// it is on screen.
+///
+/// Each region draws with the workspace's own methods: the workspace keeps
+/// the state, a region only decides when.
+struct Region {
+    workspace: WeakEntity<Workspace>,
+    part: Part,
+}
+
+#[derive(Clone, Copy)]
+enum Part {
+    Title,
+    Sidebar,
+    Panes,
+    Status,
+    Dashboard,
+}
+
+impl Region {
+    fn new(workspace: &Entity<Workspace>, part: Part, cx: &mut Context<Self>) -> Self {
+        if matches!(part, Part::Title | Part::Sidebar | Part::Panes) {
+            cx.observe(workspace, |_, _, cx| cx.notify()).detach();
+        }
+        Self {
+            workspace: workspace.downgrade(),
+            part,
+        }
+    }
+}
+
+impl Render for Region {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let part = self.part;
+        self.workspace
+            .update(cx, |w, cx| match part {
+                Part::Title => w.title_bar(window, cx).into_any_element(),
+                Part::Sidebar => w.sidebar(cx).into_any_element(),
+                Part::Panes => {
+                    let root = w.panes.root().clone();
+                    w.node(&root, Vec::new(), window, cx)
+                }
+                Part::Status => w.status_bar(cx).into_any_element(),
+                Part::Dashboard => {
+                    let lt = Lt::get(cx).clone();
+                    w.dashboard(&lt, cx).into_any_element()
+                }
+            })
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
+struct Regions {
+    title: Entity<Region>,
+    sidebar: Entity<Region>,
+    panes: Entity<Region>,
+    status: Entity<Region>,
+    dashboard: Entity<Region>,
+    /// When the status bar last redrew for live data.
+    status_drawn: Instant,
+}
+
+/// Shortest time between the status bar's live redraws.
+const STATUS_REDRAW: Duration = Duration::from_millis(200);
+
+impl Regions {
+    fn new(cx: &mut Context<Workspace>) -> Self {
+        let workspace = cx.entity();
+        let mut region = |part| cx.new(|cx| Region::new(&workspace, part, cx));
+        Self {
+            title: region(Part::Title),
+            sidebar: region(Part::Sidebar),
+            panes: region(Part::Panes),
+            status: region(Part::Status),
+            dashboard: region(Part::Dashboard),
+            status_drawn: Instant::now(),
+        }
+    }
+
+    /// New live data, or a check that it still arrives: redraw what shows
+    /// it. Gauges move at the data's rate; the status bar's numbers at most
+    /// [`STATUS_REDRAW`] apart, which is as fast as they can be read and a
+    /// quarter of the window redraws when no gauge is on screen.
+    fn live(&mut self, cx: &mut App) {
+        let now = Instant::now();
+        if now.duration_since(self.status_drawn) >= STATUS_REDRAW {
+            self.status_drawn = now;
+            self.status.update(cx, |_, cx| cx.notify());
+        }
+        self.dashboard.update(cx, |_, cx| cx.notify());
     }
 }

@@ -223,6 +223,22 @@ decides what the engine runs after the next key-off and flash wears.
   table editor (M2) gets its undo from it. Open: the connect prompt when
   the ECU's tune differs, and compacting old entries into daily snapshots.
 
+### Redrawing (live data)
+
+GPUI redraws the window whenever any view changes, and rebuilds every
+uncached view. Live data arrives 20 times a second, so:
+- The title bar, sidebar, panes, settings and each table are cached views
+  (`workspace::Region`, `TableView`): they redraw only when the workspace or
+  the table itself changes.
+- Live data notifies only what shows it: the status bar (at most 5 times a
+  second, as fast as numbers can be read) and the dashboard's gauges (at the
+  data's rate, and only while on screen). It never calls the workspace's
+  `cx.notify()`; data starting or stopping does, once.
+- Anything new that shows live values (live cursor, AutoTune) is a view of
+  its own that the live tick notifies, not part of a cached region.
+
+Measured on the demo, release build: ~3 % CPU on the dashboard.
+
 ## Milestones
 
 | # | What | Done when |
