@@ -182,6 +182,8 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .grid td.editing{padding:0 6px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--accent);text-align:left}
 /* A table as a surface (ui/surface.rs): drawn on a canvas, shapes in the --heat hues at s 62% l 24–58% by light, 0.7px seams; box lines --border-strong; selected values --accent dots; live point --danger dot ringed --live-ring with a drop line */
 .surface{background:var(--panel);border:1px solid var(--border);border-radius:8px}
+/* The value being edited: --accent square ringed --bg, drop line, value tag on --overlay edged --accent. Info top left: name --muted 84px, value mono --text */
+.surface-info{position:absolute;top:12px;left:14px;font-size:12px;display:grid;grid-template-columns:84px auto;gap:2px 8px}
 .grid td.up,.grid td.down{font-size:calc(var(--fs-cell) - 1px)}
 .grid td .delta{display:block;font-size:10px;line-height:1;color:var(--muted)}
 /* In the app the X bins stay on top and the Y bins on the left while the values

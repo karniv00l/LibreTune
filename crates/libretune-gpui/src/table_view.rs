@@ -33,8 +33,8 @@ use crate::look::Lt;
 use crate::theme::text;
 use crate::ui::{
     button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, note,
-    page_heading, segmented, surface_live, table_surface, CellLook, SurfaceLook, CELL_MAX_W,
-    CELL_MIN_W, HEAD_W,
+    page_heading, segmented, surface_info, surface_marks, table_surface, CellLook, Picked,
+    SurfaceLook, CELL_MAX_W, CELL_MIN_W, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::tooltip::Tooltip;
@@ -73,6 +73,8 @@ pub struct TableView {
     /// Where the engine is in the table, as fractional (column, row), from
     /// its axis channels; `None` without live data.
     live: Option<(f64, f64)>,
+    /// The values when the table was first read, for "When opened".
+    opened: Option<Vec<Vec<f64>>>,
     /// What the surface was last worked out from, its shapes and look:
     /// worked out again only when one of those changes.
     plot_drawn: Option<(PlotKey, Rc<Surface>, SurfaceLook)>,
@@ -163,6 +165,7 @@ impl TableView {
             camera: Camera::default(),
             turning: None,
             live: None,
+            opened: None,
             plot_drawn: None,
             live_drawn: Instant::now(),
             confirmed: None,
@@ -231,6 +234,9 @@ impl TableView {
                         this.selection = this.selection.clone().clamped(cols, rows);
                         this.zero_at_bottom = zero_at_bottom;
                         this.confirmed = Some((data.z_values.clone(), this.history.clone()));
+                        if this.opened.is_none() {
+                            this.opened = Some(data.z_values.clone());
+                        }
                         this.data = Some(data);
                         this.error = None;
                         // Debug: LIBRETUNE_DEBUG_TABLE_SCROLL=x,y starts
@@ -306,6 +312,7 @@ impl TableView {
     fn surface_view(
         &mut self,
         data: &TableData,
+        prefs: &UnitPrefs,
         lt: &Lt,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -341,6 +348,49 @@ impl TableView {
         let live = self.live.and_then(|(c, r)| {
             table_surface::value_at(&data.z_values, c, r).map(|v| surface.point(c, r, v))
         });
+        // The value being edited (the selection's focus), as TS-style
+        // tuning tools mark it: on the surface with its value, and its
+        // bins, value and starting value in the corner.
+        let (x, y, z) = (
+            Shown::new(&data.x_format, prefs),
+            Shown::new(&data.y_format, prefs),
+            Shown::new(&data.z_format, prefs),
+        );
+        let (col, row) = self.selection.focus;
+        let value = data.z_values.get(row).and_then(|r| r.get(col)).copied();
+        let shown = |s: &Shown, v: f64| {
+            let n = table_grid::format_value(s.value(v), s.digits);
+            if s.units.is_empty() {
+                n
+            } else {
+                format!("{n} {}", s.units)
+            }
+        };
+        let picked = value.map(|v| {
+            let (top, floor) = surface.point(col as f64, row as f64, v);
+            Picked {
+                top,
+                floor,
+                label: table_grid::format_value(z.value(v), z.digits).into(),
+            }
+        });
+        let mut info: Vec<(SharedString, SharedString)> = Vec::new();
+        if let Some(b) = data.x_bins.get(col) {
+            info.push((data.x_axis_name.clone().into(), shown(&x, *b).into()));
+        }
+        if let Some(b) = data.y_bins.get(row) {
+            info.push((data.y_axis_name.clone().into(), shown(&y, *b).into()));
+        }
+        if let Some(v) = value {
+            info.push(("Value".into(), shown(&z, v).into()));
+        }
+        if let Some(v) = self
+            .opened
+            .as_ref()
+            .and_then(|o| o.get(row).and_then(|r| r.get(col)))
+        {
+            info.push(("When opened".into(), shown(&z, *v).into()));
+        }
         div()
             .id("table-surface")
             .flex_1()
@@ -394,14 +444,13 @@ impl TableView {
             }))
             .relative()
             .child(table_surface(surface, look, lt))
-            .when_some(live, |d, (top, floor)| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .child(surface_live(top, floor, lt)),
-                )
-            })
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(surface_marks(picked, live, lt)),
+            )
+            .child(surface_info(info, lt))
     }
 
     fn cols_rows(&self) -> (usize, usize) {
@@ -1160,7 +1209,7 @@ impl Render for TableView {
         );
         let body = match self.mode {
             Mode::Grid => self.grid(&data, &prefs, &lt, cx).into_any_element(),
-            Mode::Surface => self.surface_view(&data, &lt, cx).into_any_element(),
+            Mode::Surface => self.surface_view(&data, &prefs, &lt, cx).into_any_element(),
         };
         page.child(
             div()

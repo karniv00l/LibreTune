@@ -6,11 +6,13 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{canvas, point, px, Bounds, Hsla, PathBuilder, Pixels, Point, Window};
+use gpui_kit::{
+    canvas, div, point, px, Bounds, Hsla, PathBuilder, Pixels, Point, SharedString, TextRun, Window,
+};
 use libretune_core::table_surface::{Flat, Surface};
 
 use crate::look::Lt;
-use crate::theme::Colors;
+use crate::theme::{text, Colors};
 
 /// What the surface shows besides its shape.
 #[derive(Clone)]
@@ -36,33 +38,117 @@ pub fn table_surface(surface: Rc<Surface>, look: SurfaceLook, lt: &Lt) -> impl I
     .size_full()
 }
 
-/// Where the engine is, over a [`table_surface`] of the same size: a line
-/// down to the floor and a ringed dot.
-pub fn surface_live(top: Flat, floor: Flat, lt: &Lt) -> impl IntoElement {
+/// The value being edited, marked on the surface.
+pub struct Picked {
+    /// On the surface, and on the floor under it.
+    pub top: Flat,
+    pub floor: Flat,
+    /// Its value as shown.
+    pub label: SharedString,
+}
+
+/// What goes over a [`table_surface`] of the same size, redrawn without
+/// it: the value being edited (`picked`), and where the engine is
+/// (`live`, on the surface and the floor under it).
+pub fn surface_marks(
+    picked: Option<Picked>,
+    live: Option<(Flat, Flat)>,
+    lt: &Lt,
+) -> impl IntoElement {
     let colors = lt.colors;
+    let label_size = lt.text(text::SMALL);
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, _| {
+        move |bounds, _, window, cx| {
             let at = place(bounds);
-            let mut path = PathBuilder::stroke(px(1.5));
-            path.move_to(at(floor));
-            path.line_to(at(top));
-            if let Ok(path) = path.build() {
-                window.paint_path(path, colors.live_ring);
-            }
-            let c = at(top);
-            for (r, color) in [(px(6.), colors.live_ring), (px(3.5), colors.danger)] {
-                window.paint_quad(
-                    gpui_kit::fill(
+            let line = |from: Flat, to: Flat, color: Hsla, window: &mut Window| {
+                let mut path = PathBuilder::stroke(px(1.5));
+                path.move_to(at(from));
+                path.line_to(at(to));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            };
+            let square =
+                |c: Point<Pixels>, r: Pixels, round: bool, color: Hsla, window: &mut Window| {
+                    let quad = gpui_kit::fill(
                         Bounds::new(point(c.x - r, c.y - r), gpui_kit::size(r * 2., r * 2.)),
                         color,
-                    )
-                    .corner_radii(r),
+                    );
+                    window.paint_quad(if round { quad.corner_radii(r) } else { quad });
+                };
+            if let Some((top, floor)) = live {
+                line(floor, top, colors.live_ring, window);
+                let c = at(top);
+                square(c, px(6.), true, colors.live_ring, window);
+                square(c, px(3.5), true, colors.danger, window);
+            }
+            if let Some(picked) = &picked {
+                line(picked.floor, picked.top, colors.accent, window);
+                let c = at(picked.top);
+                square(c, px(6.), false, colors.bg, window);
+                square(c, px(4.5), false, colors.accent, window);
+                // The value in a tag above and to the right.
+                let runs = [TextRun {
+                    len: picked.label.len(),
+                    font: gpui_kit::font(text::NUM_FONT),
+                    color: colors.text,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }];
+                let shaped =
+                    window
+                        .text_system()
+                        .shape_line(picked.label.clone(), label_size, &runs, None);
+                let pad = px(5.);
+                let h = label_size * 1.5;
+                let origin = point(c.x + px(10.), c.y - px(12.) - h);
+                let tag = Bounds::new(origin, gpui_kit::size(shaped.width + pad * 2., h));
+                window.paint_quad(
+                    gpui_kit::fill(tag, colors.overlay)
+                        .corner_radii(px(4.))
+                        .border_widths(px(1.))
+                        .border_color(colors.accent),
+                );
+                let _ = shaped.paint(
+                    point(origin.x + pad, origin.y),
+                    h,
+                    gpui_kit::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
                 );
             }
         },
     )
     .size_full()
+}
+
+/// The table's numbers at the value being edited, top left over a surface
+/// (`.surface-info`): name, value.
+pub fn surface_info(lines: Vec<(SharedString, SharedString)>, lt: &Lt) -> impl IntoElement {
+    let colors = lt.colors;
+    div()
+        .absolute()
+        .top(px(12.))
+        .left(px(14.))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .text_size(lt.text(text::SMALL))
+        .children(lines.into_iter().map(move |(name, value)| {
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(div().w(px(84.)).text_color(colors.muted).child(name))
+                .child(
+                    div()
+                        .font_family(text::NUM_FONT)
+                        .text_color(colors.text)
+                        .child(value),
+                )
+        }))
 }
 
 /// View units onto `bounds`: centred, a zoom-1 table spanning [`FILL`] of
