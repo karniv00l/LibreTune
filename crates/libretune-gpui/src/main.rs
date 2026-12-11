@@ -4,8 +4,10 @@ mod app_menus;
 mod assets;
 mod bridge;
 mod layout;
+mod leaving;
 mod look;
 mod menu_tree;
+mod panes;
 mod readouts;
 mod settings_view;
 mod tabs;
@@ -101,7 +103,7 @@ fn window_size() -> Size<Pixels> {
 
 /// App-wide actions: the ones that don't need the window.
 fn app_actions(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    // Quit asks about an unburned tune first: see workspace::install_actions.
     cx.on_action(|_: &TextLarger, cx| look::change(cx, |l| l.text_size = l.text_size.step(1)));
     cx.on_action(|_: &TextSmaller, cx| look::change(cx, |l| l.text_size = l.text_size.step(-1)));
     cx.on_action(|_: &TextReset, cx| look::change(cx, |l| l.text_size = TextSize::Default));

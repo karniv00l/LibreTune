@@ -1,9 +1,12 @@
-//! The open tabs: what is open, which is active, and what closing does.
+//! The open tabs of one pane: what is open, which is active, and what
+//! closing does. [`crate::panes`] arranges several of these side by side.
+
+use serde::{Deserialize, Serialize};
 
 use crate::menu_tree::Kind;
 
 /// What a tab shows.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Content {
     /// The live view (front-page gauges until M4's dashboard). Always open.
     Dashboard,
@@ -15,7 +18,7 @@ pub enum Content {
     Settings,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tab {
     pub content: Content,
     pub title: String,
@@ -27,8 +30,9 @@ impl Tab {
     }
 }
 
-/// The tab strip. There is always at least the dashboard.
-#[derive(Debug, Clone, PartialEq)]
+/// One pane's tab strip. The first pane starts with the dashboard; a pane
+/// made by splitting may be empty until something is opened or dropped in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tabs {
     tabs: Vec<Tab>,
     active: usize,
@@ -47,26 +51,49 @@ impl Default for Tabs {
 }
 
 impl Tabs {
+    pub fn empty() -> Self {
+        Self {
+            tabs: Vec::new(),
+            active: 0,
+        }
+    }
+
     pub fn all(&self) -> &[Tab] {
         &self.tabs
+    }
+
+    pub fn len(&self) -> usize {
+        self.tabs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tabs.is_empty()
     }
 
     pub fn active_index(&self) -> usize {
         self.active
     }
 
-    pub fn active(&self) -> &Tab {
-        &self.tabs[self.active]
+    pub fn active(&self) -> Option<&Tab> {
+        self.tabs.get(self.active)
+    }
+
+    pub fn position(&self, content: &Content) -> Option<usize> {
+        self.tabs.iter().position(|t| &t.content == content)
     }
 
     /// Show `content`: switch to its tab if one is open, else open one after
     /// the active tab.
     pub fn open(&mut self, content: Content, title: impl Into<String>) {
-        if let Some(i) = self.tabs.iter().position(|t| t.content == content) {
+        if let Some(i) = self.position(&content) {
             self.active = i;
             return;
         }
-        let at = self.active + 1;
+        let at = if self.tabs.is_empty() {
+            0
+        } else {
+            self.active + 1
+        };
         self.tabs.insert(
             at,
             Tab {
@@ -90,20 +117,41 @@ impl Tabs {
         if !self.tabs.get(index).is_some_and(Tab::closable) {
             return false;
         }
-        self.tabs.remove(index);
-        if index < self.active || self.active >= self.tabs.len() {
-            self.active = self.active.saturating_sub(1).min(self.tabs.len() - 1);
-        }
+        self.remove(index);
         true
     }
 
-    pub fn close_active(&mut self) -> bool {
-        self.close(self.active)
+    /// Take tab `index` out (closable or not), to put it in another pane.
+    pub fn take(&mut self, index: usize) -> Option<Tab> {
+        (index < self.tabs.len()).then(|| self.remove(index))
+    }
+
+    /// Put `tab` in at `index` (past the end: last) and make it active.
+    pub fn insert(&mut self, index: usize, tab: Tab) {
+        let at = index.min(self.tabs.len());
+        self.tabs.insert(at, tab);
+        self.active = at;
+    }
+
+    /// Remove tab `index`; if it was active, its right neighbour (or its left
+    /// one at the end) becomes active.
+    fn remove(&mut self, index: usize) -> Tab {
+        let tab = self.tabs.remove(index);
+        if index < self.active || self.active >= self.tabs.len() {
+            self.active = self
+                .active
+                .saturating_sub(1)
+                .min(self.tabs.len().saturating_sub(1));
+        }
+        tab
     }
 
     /// Activate the next tab (`forward`) or the previous one, wrapping.
     pub fn cycle(&mut self, forward: bool) {
         let n = self.tabs.len();
+        if n == 0 {
+            return;
+        }
         self.active = if forward {
             (self.active + 1) % n
         } else {
@@ -121,7 +169,7 @@ impl Tabs {
         if from == to {
             return;
         }
-        let active = self.active().content.clone();
+        let active = self.tabs[self.active].content.clone();
         let tab = self.tabs.remove(from);
         self.tabs.insert(to, tab);
         self.active = self
@@ -131,16 +179,24 @@ impl Tabs {
             .unwrap_or(0);
     }
 
-    /// Drop every INI tab (a new INI was loaded); keeps the others.
-    pub fn close_ini_tabs(&mut self) {
-        let active = self.active().content.clone();
-        self.tabs
-            .retain(|t| !matches!(t.content, Content::Ini { .. }));
-        self.active = self
-            .tabs
-            .iter()
-            .position(|t| t.content == active)
-            .unwrap_or(0);
+    /// Keep the tabs `keep` says to, with the title it gives (a restored
+    /// layout's INI items may be gone or renamed). The active tab stays
+    /// active if it is kept.
+    pub fn retain_retitle(&mut self, mut keep: impl FnMut(&Tab) -> Option<String>) {
+        let active = self.active().map(|t| t.content.clone());
+        self.tabs = std::mem::take(&mut self.tabs)
+            .into_iter()
+            .filter_map(|mut t| {
+                t.title = keep(&t)?;
+                Some(t)
+            })
+            .collect();
+        self.active = active.and_then(|a| self.position(&a)).unwrap_or(0);
+    }
+
+    /// A loaded layout's index brought back in range.
+    pub(crate) fn repair(&mut self) {
+        self.active = self.active.min(self.tabs.len().saturating_sub(1));
     }
 }
 
@@ -168,7 +224,7 @@ mod tests {
         tabs.activate(1);
         tabs.open(ini("c"), "C");
         assert_eq!(titles(&tabs), ["Dashboard", "A", "C", "B"]);
-        assert_eq!(tabs.active().title, "C");
+        assert_eq!(tabs.active().unwrap().title, "C");
         tabs.open(ini("b"), "B again");
         assert_eq!(
             titles(&tabs),
@@ -181,7 +237,7 @@ mod tests {
     #[test]
     fn the_dashboard_never_closes() {
         let mut tabs = Tabs::default();
-        assert!(!tabs.close_active());
+        assert!(!tabs.close(tabs.active_index()));
         assert!(!tabs.close(7));
         assert_eq!(titles(&tabs), ["Dashboard"]);
     }
@@ -193,15 +249,15 @@ mod tests {
             tabs.open(ini(t), t.to_uppercase());
         }
         tabs.activate(2);
-        assert!(tabs.close_active());
-        assert_eq!(tabs.active().title, "C", "right neighbour");
-        assert!(tabs.close_active());
-        assert_eq!(tabs.active().title, "A", "left one at the end");
+        assert!(tabs.close(tabs.active_index()));
+        assert_eq!(tabs.active().unwrap().title, "C", "right neighbour");
+        assert!(tabs.close(tabs.active_index()));
+        assert_eq!(tabs.active().unwrap().title, "A", "left one at the end");
         tabs.open(ini("x"), "X");
         tabs.activate(2);
         assert!(tabs.close(1));
         assert_eq!(
-            tabs.active().title,
+            tabs.active().unwrap().title,
             "X",
             "closing a tab left of the active one keeps it active"
         );
@@ -232,7 +288,7 @@ mod tests {
             ["Dashboard", "B", "C", "A"],
             "rightwards: after the target"
         );
-        assert_eq!(tabs.active().title, "A");
+        assert_eq!(tabs.active().unwrap().title, "A");
         tabs.move_tab(3, 0);
         assert_eq!(
             titles(&tabs),
@@ -253,21 +309,45 @@ mod tests {
             ["Dashboard", "B", "C", "A"],
             "out of range or in place: nothing"
         );
-        assert_eq!(tabs.active().title, "A");
+        assert_eq!(tabs.active().unwrap().title, "A");
     }
 
     #[test]
-    fn a_new_ini_closes_its_tabs_and_keeps_the_rest() {
+    fn a_tab_taken_out_and_put_back_is_active_and_an_empty_strip_is_safe() {
+        let mut tabs = Tabs::default();
+        tabs.open(ini("a"), "A");
+        let a = tabs.take(1).unwrap();
+        assert_eq!(titles(&tabs), ["Dashboard"]);
+        assert!(tabs.take(5).is_none());
+        let dash = tabs.take(0).unwrap();
+        assert!(tabs.is_empty() && tabs.active().is_none());
+        tabs.cycle(true);
+        assert!(!tabs.close(tabs.active_index()));
+        tabs.insert(9, a);
+        tabs.insert(0, dash);
+        assert_eq!(titles(&tabs), ["Dashboard", "A"]);
+        assert_eq!(tabs.active_index(), 0);
+        let mut empty = Tabs::empty();
+        empty.open(ini("b"), "B");
+        assert_eq!(empty.active().unwrap().title, "B");
+    }
+
+    #[test]
+    fn retaining_drops_and_renames_tabs_and_keeps_the_active_one() {
         let mut tabs = Tabs::default();
         tabs.open(ini("a"), "A");
         tabs.open(Content::Settings, "Settings");
         tabs.open(ini("b"), "B");
         tabs.activate(2);
-        tabs.close_ini_tabs();
+        let no_ini =
+            |t: &super::Tab| (!matches!(t.content, Content::Ini { .. })).then(|| t.title.clone());
+        tabs.retain_retitle(no_ini);
         assert_eq!(titles(&tabs), ["Dashboard", "Settings"]);
-        assert_eq!(tabs.active().title, "Settings");
+        assert_eq!(tabs.active().unwrap().title, "Settings");
         tabs.open(ini("c"), "C");
-        tabs.close_ini_tabs();
-        assert_eq!(tabs.active().title, "Dashboard");
+        tabs.retain_retitle(no_ini);
+        assert_eq!(tabs.active().unwrap().title, "Dashboard");
+        tabs.retain_retitle(|t| Some(t.title.to_uppercase()));
+        assert_eq!(titles(&tabs), ["DASHBOARD", "SETTINGS"]);
     }
 }

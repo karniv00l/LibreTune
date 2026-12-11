@@ -1,0 +1,793 @@
+//! The editor area as tiled panes (issue #424): one pane by default; a tab
+//! dropped on a pane's edge splits it, and each pane keeps its own tabs.
+//! Panes never overlap, a pane left without tabs closes (unless it is the
+//! last one), and the layout is saved per project.
+//!
+//! The arrangement is a binary tree: a leaf is a pane, a split puts two
+//! subtrees side by side or one above the other.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::tabs::{Content, Tab, Tabs};
+
+pub type PaneId = u32;
+
+/// The smallest share of a split either side can be dragged down to.
+pub const MIN_RATIO: f32 = 0.15;
+
+/// How a split arranges its two sides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Axis {
+    /// Side by side.
+    Row,
+    /// One above the other.
+    Column,
+}
+
+/// Where a tab dropped on a pane goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zone {
+    /// Into the pane, as its last tab.
+    Center,
+    /// Into a new pane on that side.
+    Edge(Edge),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Edge {
+    fn axis(self) -> Axis {
+        match self {
+            Edge::Left | Edge::Right => Axis::Row,
+            Edge::Top | Edge::Bottom => Axis::Column,
+        }
+    }
+
+    /// Whether the new pane goes before the one it splits.
+    fn before(self) -> bool {
+        matches!(self, Edge::Left | Edge::Top)
+    }
+}
+
+/// The drop zone at a point in a pane, given as fractions (0–1) of its width
+/// and height: the outer quarter on each side is that edge, the rest is the
+/// centre. Near a corner, the closer edge wins.
+pub fn drop_zone(x: f32, y: f32) -> Zone {
+    const EDGE: f32 = 0.25;
+    let edges = [
+        (x, Edge::Left),
+        (1.0 - x, Edge::Right),
+        (y, Edge::Top),
+        (1.0 - y, Edge::Bottom),
+    ];
+    let (distance, edge) = edges
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .expect("four edges");
+    if distance < EDGE {
+        Zone::Edge(edge)
+    } else {
+        Zone::Center
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Node {
+    Pane(PaneId),
+    Split {
+        axis: Axis,
+        /// The first side's share, between [`MIN_RATIO`] and 1 − that.
+        ratio: f32,
+        first: Box<Node>,
+        second: Box<Node>,
+    },
+}
+
+impl Node {
+    fn leaves(&self, out: &mut Vec<PaneId>) {
+        match self {
+            Node::Pane(id) => out.push(*id),
+            Node::Split { first, second, .. } => {
+                first.leaves(out);
+                second.leaves(out);
+            }
+        }
+    }
+
+    /// Replace pane `id` with `with(id)`. Returns whether it was found.
+    fn replace(&mut self, id: PaneId, with: &mut Option<Node>) -> bool {
+        match self {
+            Node::Pane(p) if *p == id => {
+                *self = with.take().expect("replaced once");
+                true
+            }
+            Node::Pane(_) => false,
+            Node::Split { first, second, .. } => {
+                first.replace(id, with) || second.replace(id, with)
+            }
+        }
+    }
+
+    /// Take pane `id` out; its split's other side takes the split's place.
+    fn remove(&mut self, id: PaneId) -> bool {
+        let Node::Split { first, second, .. } = self else {
+            return false;
+        };
+        if **first == Node::Pane(id) {
+            *self = std::mem::replace(second.as_mut(), Node::Pane(0));
+            return true;
+        }
+        if **second == Node::Pane(id) {
+            *self = std::mem::replace(first.as_mut(), Node::Pane(0));
+            return true;
+        }
+        first.remove(id) || second.remove(id)
+    }
+
+    fn at_mut(&mut self, path: &[bool]) -> Option<&mut Node> {
+        match (path.split_first(), self) {
+            (None, node) => Some(node),
+            (
+                Some((&second, rest)),
+                Node::Split {
+                    first, second: s, ..
+                },
+            ) => {
+                if second {
+                    s.at_mut(rest)
+                } else {
+                    first.at_mut(rest)
+                }
+            }
+            (Some(_), Node::Pane(_)) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Panes {
+    root: Node,
+    panes: BTreeMap<PaneId, Tabs>,
+    focused: PaneId,
+    next_id: PaneId,
+}
+
+impl Default for Panes {
+    /// One pane with the dashboard.
+    fn default() -> Self {
+        Self {
+            root: Node::Pane(0),
+            panes: BTreeMap::from([(0, Tabs::default())]),
+            focused: 0,
+            next_id: 1,
+        }
+    }
+}
+
+impl Panes {
+    pub fn root(&self) -> &Node {
+        &self.root
+    }
+
+    /// The panes, left to right and top to bottom.
+    pub fn order(&self) -> Vec<PaneId> {
+        let mut out = Vec::new();
+        self.root.leaves(&mut out);
+        out
+    }
+
+    pub fn count(&self) -> usize {
+        self.panes.len()
+    }
+
+    pub fn tabs(&self, pane: PaneId) -> Option<&Tabs> {
+        self.panes.get(&pane)
+    }
+
+    pub fn focused(&self) -> PaneId {
+        self.focused
+    }
+
+    pub fn focused_tabs(&self) -> &Tabs {
+        &self.panes[&self.focused]
+    }
+
+    fn focused_tabs_mut(&mut self) -> &mut Tabs {
+        self.panes
+            .get_mut(&self.focused)
+            .expect("the focused pane exists")
+    }
+
+    /// What the focused pane shows.
+    pub fn active_content(&self) -> Option<&Content> {
+        self.focused_tabs().active().map(|t| &t.content)
+    }
+
+    pub fn focus(&mut self, pane: PaneId) {
+        if self.panes.contains_key(&pane) {
+            self.focused = pane;
+        }
+    }
+
+    /// Focus the next pane (`forward`) or the previous one, wrapping.
+    pub fn focus_next(&mut self, forward: bool) {
+        let order = self.order();
+        let i = order.iter().position(|p| *p == self.focused).unwrap_or(0);
+        let n = order.len();
+        self.focused = order[if forward {
+            (i + 1) % n
+        } else {
+            (i + n - 1) % n
+        }];
+    }
+
+    fn find(&self, content: &Content) -> Option<(PaneId, usize)> {
+        self.panes
+            .iter()
+            .find_map(|(id, tabs)| tabs.position(content).map(|i| (*id, i)))
+    }
+
+    /// Show `content`: if a pane has it open, focus that pane and its tab;
+    /// else open it in the focused pane.
+    pub fn open(&mut self, content: Content, title: impl Into<String>) {
+        if let Some((pane, index)) = self.find(&content) {
+            self.focused = pane;
+            self.panes.get_mut(&pane).expect("found").activate(index);
+            return;
+        }
+        self.focused_tabs_mut().open(content, title);
+    }
+
+    pub fn activate(&mut self, pane: PaneId, index: usize) {
+        if let Some(tabs) = self.panes.get_mut(&pane) {
+            tabs.activate(index);
+            self.focused = pane;
+        }
+    }
+
+    /// Close a tab; a pane left empty closes too (unless it is the last).
+    pub fn close(&mut self, pane: PaneId, index: usize) -> bool {
+        let closed = self
+            .panes
+            .get_mut(&pane)
+            .is_some_and(|tabs| tabs.close(index));
+        if closed {
+            self.close_if_empty(pane);
+        }
+        closed
+    }
+
+    /// ⌘W: close the focused pane's active tab, or the pane itself when it
+    /// is empty. Never closes the last pane or the dashboard.
+    pub fn close_active(&mut self) -> bool {
+        let pane = self.focused;
+        if self.focused_tabs().is_empty() {
+            return self.close_if_empty(pane);
+        }
+        let index = self.focused_tabs().active_index();
+        self.close(pane, index)
+    }
+
+    pub fn cycle(&mut self, forward: bool) {
+        self.focused_tabs_mut().cycle(forward);
+    }
+
+    /// Move a tab to slot `to` of pane `to_pane` (past the end: last), as a
+    /// drop on a tab or a tab strip does. The tab stays active and its new
+    /// pane is focused; a pane left empty closes.
+    pub fn move_tab(&mut self, from: (PaneId, usize), to_pane: PaneId, to: usize) {
+        if !self.panes.contains_key(&to_pane) {
+            return;
+        }
+        if from.0 == to_pane {
+            let tabs = self.panes.get_mut(&to_pane).expect("checked");
+            if from.1 < tabs.len() {
+                tabs.move_tab(from.1, to);
+                tabs.activate(to.min(tabs.len() - 1));
+                self.focused = to_pane;
+            }
+            return;
+        }
+        let Some(tab) = self.take(from) else {
+            return;
+        };
+        self.panes
+            .get_mut(&to_pane)
+            .expect("checked")
+            .insert(to, tab);
+        self.focused = to_pane;
+        self.close_if_empty(from.0);
+    }
+
+    /// Move a tab into a new pane on `edge` of pane `target`. Nothing
+    /// happens when that would leave the target empty (its only tab).
+    pub fn split(&mut self, from: (PaneId, usize), target: PaneId, edge: Edge) -> bool {
+        if !self.panes.contains_key(&target) || (from.0 == target && self.panes[&target].len() < 2)
+        {
+            return false;
+        }
+        let Some(tab) = self.take(from) else {
+            return false;
+        };
+        let mut tabs = Tabs::empty();
+        tabs.insert(0, tab);
+        self.add_pane(target, edge, tabs);
+        self.close_if_empty(from.0);
+        true
+    }
+
+    /// Keyboard split: the active tab moves into a new pane on `edge`; with
+    /// one tab or none, the new pane starts empty. The new pane is focused.
+    pub fn split_active(&mut self, edge: Edge) {
+        let pane = self.focused;
+        let tabs = self.focused_tabs();
+        if tabs.len() >= 2 {
+            self.split((pane, tabs.active_index()), pane, edge);
+        } else if !tabs.is_empty() {
+            self.add_pane(pane, edge, Tabs::empty());
+        }
+    }
+
+    /// Move the focused pane's active tab to the next (or previous) pane;
+    /// with one pane, into a new pane on the right.
+    pub fn move_active_to_next(&mut self, forward: bool) {
+        let pane = self.focused;
+        let Some(index) =
+            (!self.focused_tabs().is_empty()).then(|| self.focused_tabs().active_index())
+        else {
+            return;
+        };
+        if self.count() == 1 {
+            self.split((pane, index), pane, Edge::Right);
+            return;
+        }
+        let order = self.order();
+        let i = order.iter().position(|p| *p == pane).unwrap_or(0);
+        let n = order.len();
+        let to = order[if forward {
+            (i + 1) % n
+        } else {
+            (i + n - 1) % n
+        }];
+        self.move_tab((pane, index), to, usize::MAX);
+    }
+
+    /// Back to one pane: every tab, in pane order, with the focused pane's
+    /// active tab still active.
+    pub fn merge_all(&mut self) {
+        let active = self.active_content().cloned();
+        let mut merged = Tabs::empty();
+        for pane in self.order() {
+            let tabs = self.panes.get_mut(&pane).expect("in the tree");
+            while let Some(tab) = tabs.take(0) {
+                merged.insert(usize::MAX, tab);
+            }
+        }
+        if let Some(i) = active.and_then(|a| merged.position(&a)) {
+            merged.activate(i);
+        }
+        let id = self.next_id;
+        *self = Self {
+            root: Node::Pane(id),
+            panes: BTreeMap::from([(id, merged)]),
+            focused: id,
+            next_id: id + 1,
+        };
+    }
+
+    /// Set the share of the split at `path` (from the root: `false` = first
+    /// side, `true` = second side).
+    pub fn set_ratio(&mut self, path: &[bool], ratio: f32) {
+        if let Some(Node::Split { ratio: r, .. }) = self.root.at_mut(path) {
+            *r = clamp_ratio(ratio);
+        }
+    }
+
+    /// Keep the tabs `keep` says to, with the titles it gives, in every pane
+    /// (for a restored layout or a new INI). The dashboard always stays;
+    /// panes left empty close.
+    pub fn retain_retitle(&mut self, mut keep: impl FnMut(&Tab) -> Option<String>) {
+        for tabs in self.panes.values_mut() {
+            tabs.retain_retitle(|t| match keep(t) {
+                None if t.content == Content::Dashboard => Some(t.title.clone()),
+                other => other,
+            });
+        }
+        for pane in self.order() {
+            self.close_if_empty(pane);
+        }
+    }
+
+    fn take(&mut self, (pane, index): (PaneId, usize)) -> Option<Tab> {
+        self.panes.get_mut(&pane)?.take(index)
+    }
+
+    fn add_pane(&mut self, target: PaneId, edge: Edge, tabs: Tabs) {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.panes.insert(id, tabs);
+        let (first, second) = if edge.before() {
+            (Node::Pane(id), Node::Pane(target))
+        } else {
+            (Node::Pane(target), Node::Pane(id))
+        };
+        let mut with = Some(Node::Split {
+            axis: edge.axis(),
+            ratio: 0.5,
+            first: Box::new(first),
+            second: Box::new(second),
+        });
+        self.root.replace(target, &mut with);
+        self.focused = id;
+    }
+
+    /// Close `pane` if it has no tabs and is not the last pane. The pane
+    /// before it (or the first) takes the focus if it had it.
+    fn close_if_empty(&mut self, pane: PaneId) -> bool {
+        if self.count() < 2 || !self.panes.get(&pane).is_some_and(Tabs::is_empty) {
+            return false;
+        }
+        let order = self.order();
+        let i = order.iter().position(|p| *p == pane).unwrap_or(0);
+        self.root.remove(pane);
+        self.panes.remove(&pane);
+        if self.focused == pane {
+            let order = self.order();
+            self.focused = order[i.saturating_sub(1).min(order.len() - 1)];
+        }
+        true
+    }
+
+    /// A loaded layout made consistent: every pane in the tree has tabs and
+    /// every set of tabs a pane, no content is open twice, the dashboard is
+    /// open once, ratios are in range and the focus is on a pane.
+    fn repair(mut self) -> Self {
+        let order = self.order();
+        let mut seen = std::collections::HashSet::new();
+        let mut unique =
+            order.len() == order.iter().collect::<std::collections::HashSet<_>>().len();
+        for pane in &order {
+            unique &= self.panes.contains_key(pane);
+        }
+        if !unique || order.is_empty() {
+            return Self::default();
+        }
+        self.panes.retain(|id, _| order.contains(id));
+        for pane in &order {
+            let tabs = self.panes.get_mut(pane).expect("checked");
+            tabs.retain_retitle(|t| seen.insert(t.content.clone()).then(|| t.title.clone()));
+            tabs.repair();
+        }
+        if !seen.contains(&Content::Dashboard) {
+            let first = self.panes.get_mut(&order[0]).expect("checked");
+            first.insert(0, Tabs::default().take(0).expect("the dashboard"));
+        }
+        for pane in order {
+            self.close_if_empty(pane);
+        }
+        fn fix_ratios(node: &mut Node) {
+            if let Node::Split {
+                ratio,
+                first,
+                second,
+                ..
+            } = node
+            {
+                *ratio = clamp_ratio(*ratio);
+                fix_ratios(first);
+                fix_ratios(second);
+            }
+        }
+        fix_ratios(&mut self.root);
+        if !self.panes.contains_key(&self.focused) {
+            self.focused = self.order()[0];
+        }
+        self.next_id = self
+            .next_id
+            .max(self.panes.keys().max().map_or(0, |m| m + 1));
+        self
+    }
+
+    /// Where a project's layout is kept: `panes/<key>.json` in the app's
+    /// data folder.
+    pub fn path(app_data: &Path, project_key: &str) -> PathBuf {
+        let safe: String = project_key
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        app_data.join("panes").join(format!("{safe}.json"))
+    }
+
+    /// The saved layout, made consistent, or one pane when there is none or
+    /// it can't be read.
+    pub fn load(app_data: &Path, project_key: &str) -> Self {
+        std::fs::read_to_string(Self::path(app_data, project_key))
+            .ok()
+            .and_then(|json| serde_json::from_str::<Self>(&json).ok())
+            .map(Self::repair)
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, app_data: &Path, project_key: &str) -> std::io::Result<()> {
+        let path = Self::path(app_data, project_key);
+        std::fs::create_dir_all(path.parent().expect("in a folder"))?;
+        let json = serde_json::to_string_pretty(self).expect("panes always serialize");
+        std::fs::write(path, json)
+    }
+}
+
+fn clamp_ratio(ratio: f32) -> f32 {
+    if ratio.is_nan() {
+        0.5
+    } else {
+        ratio.clamp(MIN_RATIO, 1.0 - MIN_RATIO)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::menu_tree::Kind;
+
+    fn ini(target: &str) -> Content {
+        Content::Ini {
+            kind: Kind::Table,
+            target: target.into(),
+        }
+    }
+
+    /// Each pane's tab titles, in pane order; `*` marks the focused pane.
+    fn shape(panes: &Panes) -> Vec<String> {
+        panes
+            .order()
+            .into_iter()
+            .map(|id| {
+                let titles: Vec<_> = panes
+                    .tabs(id)
+                    .unwrap()
+                    .all()
+                    .iter()
+                    .map(|t| t.title.as_str())
+                    .collect();
+                let mark = if id == panes.focused() { "*" } else { "" };
+                format!("{mark}{}", titles.join(","))
+            })
+            .collect()
+    }
+
+    fn with_tabs(names: &[&str]) -> Panes {
+        let mut panes = Panes::default();
+        for n in names {
+            panes.open(ini(n), *n);
+        }
+        panes
+    }
+
+    #[test]
+    fn drop_zones_are_the_outer_quarters_and_the_centre() {
+        assert_eq!(drop_zone(0.5, 0.5), Zone::Center);
+        assert_eq!(drop_zone(0.1, 0.5), Zone::Edge(Edge::Left));
+        assert_eq!(drop_zone(0.9, 0.4), Zone::Edge(Edge::Right));
+        assert_eq!(drop_zone(0.4, 0.05), Zone::Edge(Edge::Top));
+        assert_eq!(drop_zone(0.6, 0.8), Zone::Edge(Edge::Bottom));
+        assert_eq!(
+            drop_zone(0.05, 0.1),
+            Zone::Edge(Edge::Left),
+            "corner: the closer edge"
+        );
+        assert_eq!(drop_zone(0.26, 0.74), Zone::Center);
+    }
+
+    #[test]
+    fn dropping_a_tab_on_an_edge_splits_and_the_last_tab_out_closes_the_pane() {
+        let mut panes = with_tabs(&["VE", "AFR"]);
+        assert!(panes.split((0, 2), 0, Edge::Right));
+        assert_eq!(shape(&panes), ["Dashboard,VE", "*AFR"]);
+        let right = panes.focused();
+        assert!(panes.split((0, 0), right, Edge::Bottom));
+        assert_eq!(shape(&panes), ["VE", "AFR", "*Dashboard"]);
+        assert!(matches!(
+            panes.root(),
+            Node::Split {
+                axis: Axis::Row,
+                ..
+            }
+        ));
+        // Dragging the last tab of a pane into another closes the pane.
+        let bottom = panes.focused();
+        panes.move_tab((bottom, 0), 0, 0);
+        assert_eq!(shape(&panes), ["*Dashboard,VE", "AFR"]);
+        assert!(
+            !panes.split((right, 0), right, Edge::Left),
+            "a pane's only tab can't split it"
+        );
+        assert_eq!(panes.count(), 2);
+    }
+
+    #[test]
+    fn opening_finds_the_pane_that_has_it_and_new_things_go_to_the_focused_pane() {
+        let mut panes = with_tabs(&["VE", "AFR"]);
+        panes.split((0, 2), 0, Edge::Right);
+        panes.focus(0);
+        panes.open(ini("AFR"), "AFR");
+        assert_eq!(shape(&panes), ["Dashboard,VE", "*AFR"], "focus moved to it");
+        panes.open(ini("Spark"), "Spark");
+        assert_eq!(shape(&panes), ["Dashboard,VE", "*AFR,Spark"]);
+        assert_eq!(panes.active_content(), Some(&ini("Spark")));
+    }
+
+    #[test]
+    fn command_w_closes_tabs_then_the_empty_pane_but_never_the_last_or_the_dashboard() {
+        let mut panes = with_tabs(&["VE"]);
+        panes.split_active(Edge::Right);
+        assert_eq!(shape(&panes), ["Dashboard", "*VE"]);
+        assert!(panes.close_active());
+        assert_eq!(shape(&panes), ["*Dashboard"], "the emptied pane closed");
+        assert!(!panes.close_active());
+        panes.split_active(Edge::Bottom);
+        assert_eq!(
+            shape(&panes),
+            ["Dashboard", "*"],
+            "one tab: the new pane is empty"
+        );
+        assert!(panes.close_active());
+        assert_eq!(shape(&panes), ["*Dashboard"]);
+    }
+
+    #[test]
+    fn keyboard_moves_and_focus_cycle_through_panes() {
+        let mut panes = with_tabs(&["VE", "AFR", "Spark"]);
+        panes.move_active_to_next(true);
+        assert_eq!(
+            shape(&panes),
+            ["Dashboard,VE,AFR", "*Spark"],
+            "one pane: split right"
+        );
+        panes.focus(0);
+        panes.move_active_to_next(true);
+        assert_eq!(shape(&panes), ["Dashboard,VE", "*Spark,AFR"]);
+        panes.move_active_to_next(false);
+        assert_eq!(shape(&panes), ["*Dashboard,VE,AFR", "Spark"], "backwards");
+        panes.focus_next(true);
+        assert_eq!(shape(&panes), ["Dashboard,VE,AFR", "*Spark"]);
+        panes.focus_next(true);
+        assert_eq!(panes.focused(), panes.order()[0], "wraps");
+        panes.cycle(false);
+        assert_eq!(panes.active_content(), Some(&ini("VE")));
+    }
+
+    #[test]
+    fn reordering_within_a_pane_keeps_the_moved_tab_active() {
+        let mut panes = with_tabs(&["VE", "AFR"]);
+        panes.move_tab((0, 2), 0, 0);
+        assert_eq!(shape(&panes), ["*AFR,Dashboard,VE"]);
+        assert_eq!(panes.active_content(), Some(&ini("AFR")));
+    }
+
+    #[test]
+    fn merging_puts_every_tab_back_in_one_pane() {
+        let mut panes = with_tabs(&["VE", "AFR", "Spark"]);
+        panes.split((0, 1), 0, Edge::Left);
+        panes.split((0, 2), 0, Edge::Bottom);
+        panes.focus(0);
+        panes.activate(0, 0);
+        panes.merge_all();
+        assert_eq!(shape(&panes), ["*VE,Dashboard,AFR,Spark"]);
+        assert_eq!(panes.active_content(), Some(&Content::Dashboard));
+        assert_eq!(panes.count(), 1);
+    }
+
+    #[test]
+    fn ratios_stay_in_range_and_paths_find_nested_splits() {
+        let mut panes = with_tabs(&["VE", "AFR"]);
+        panes.split((0, 1), 0, Edge::Right);
+        let right = panes.focused();
+        panes.split((0, 1), right, Edge::Bottom);
+        panes.set_ratio(&[], 0.02);
+        panes.set_ratio(&[true], 0.7);
+        panes.set_ratio(&[false, true], 0.3); // a pane, not a split: ignored
+        let Node::Split { ratio, second, .. } = panes.root() else {
+            panic!()
+        };
+        assert_eq!(*ratio, MIN_RATIO);
+        let Node::Split { ratio, axis, .. } = second.as_ref() else {
+            panic!()
+        };
+        assert_eq!((*ratio, *axis), (0.7, Axis::Column));
+    }
+
+    #[test]
+    fn a_new_ini_closes_its_tabs_and_their_panes() {
+        let mut panes = with_tabs(&["VE", "AFR"]);
+        panes.open(Content::Settings, "Settings");
+        panes.split((0, 1), 0, Edge::Right);
+        panes.retain_retitle(|t| {
+            (!matches!(t.content, Content::Ini { .. })).then(|| t.title.clone())
+        });
+        assert_eq!(shape(&panes), ["*Dashboard,Settings"]);
+    }
+
+    #[test]
+    fn a_saved_layout_comes_back_and_a_broken_one_is_repaired() {
+        let dir = std::env::temp_dir().join(format!("lt-panes-{}", std::process::id()));
+        let mut panes = with_tabs(&["VE", "AFR"]);
+        panes.split((0, 2), 0, Edge::Right);
+        panes.set_ratio(&[], 0.6);
+        panes.save(&dir, "demo/ecu").unwrap();
+        assert!(Panes::path(&dir, "demo/ecu").ends_with("demo_ecu.json"));
+        assert_eq!(Panes::load(&dir, "demo/ecu"), panes);
+        assert_eq!(Panes::load(&dir, "other"), Panes::default());
+
+        // Tabs open twice, a missing dashboard, an empty pane, a bad ratio,
+        // a focus on no pane.
+        let mut a = Tabs::empty();
+        a.open(ini("VE"), "VE");
+        let mut b = Tabs::empty();
+        b.open(ini("VE"), "VE twice");
+        let broken = Panes {
+            root: Node::Split {
+                axis: Axis::Row,
+                ratio: 7.0,
+                first: Box::new(Node::Pane(3)),
+                second: Box::new(Node::Split {
+                    axis: Axis::Column,
+                    ratio: f32::NAN,
+                    first: Box::new(Node::Pane(4)),
+                    second: Box::new(Node::Pane(5)),
+                }),
+            },
+            panes: BTreeMap::from([(3, a), (4, b), (5, Tabs::empty()), (9, Tabs::default())]),
+            focused: 42,
+            next_id: 0,
+        };
+        let fixed = broken.repair();
+        assert_eq!(shape(&fixed), ["*Dashboard,VE"]);
+        let mut next = fixed.clone();
+        next.split((3, 1), 3, Edge::Right);
+        assert!(
+            next.focused() != 3 && next.count() == 2,
+            "a new pane gets a fresh id"
+        );
+
+        let same_pane_twice = Panes {
+            root: Node::Split {
+                axis: Axis::Row,
+                ratio: 0.5,
+                first: Box::new(Node::Pane(1)),
+                second: Box::new(Node::Pane(1)),
+            },
+            panes: BTreeMap::from([(1, Tabs::default())]),
+            focused: 1,
+            next_id: 2,
+        };
+        assert_eq!(same_pane_twice.repair(), Panes::default());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn restoring_drops_gone_items_and_renames_the_rest_but_keeps_the_dashboard() {
+        let mut panes = with_tabs(&["VE", "Old"]);
+        panes.split((0, 2), 0, Edge::Right);
+        panes.retain_retitle(|t| match &t.content {
+            Content::Ini { target, .. } if target == "Old" => None,
+            Content::Ini { .. } => Some("VE Table".into()),
+            _ => None,
+        });
+        assert_eq!(shape(&panes), ["*Dashboard,VE Table"]);
+    }
+}

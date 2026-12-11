@@ -73,6 +73,10 @@ data folder, `LibreTuneProjects-gpui` in Documents), never the Tauri app's.
   Tabs scroll sideways when they overflow (the active one is brought into
   view), reorder by drag and drop (drop on a tab to take its place, on the
   empty end to move last), and close on middle-click.
+  Also built early (from M9): tiled panes (#424, `panes.rs`: drop on an
+  edge to split, dividers, keyboard commands, layout saved per project in
+  `panes/<project>.json`) and the quit check (#425, `leaving.rs`: ⌘W never
+  closes the window, ⇧⌘W does, and leaving asks about an unburned tune).
 
 ## Look
 

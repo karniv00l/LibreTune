@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use libretune_core::ini::{Menu, MenuItem};
 
 /// What a row opens; decides its icon and the tab it opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     /// A top-level INI menu or a submenu: a folder.
     Group,
@@ -182,6 +182,17 @@ pub fn find<'a>(nodes: &'a [Node], id: &str) -> Option<&'a Node> {
             Some(n)
         } else {
             find(&n.children, id)
+        }
+    })
+}
+
+/// The first item that opens `target` (an INI dialog, table or curve name).
+pub fn find_target<'a>(nodes: &'a [Node], target: &str) -> Option<&'a Node> {
+    nodes.iter().find_map(|n| {
+        if n.kind != Kind::Group && n.target == target {
+            Some(n)
+        } else {
+            find_target(&n.children, target)
         }
     })
 }

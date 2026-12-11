@@ -634,7 +634,13 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 ## M9 — workspace
 
 - [ ] Command palette (#423) (no React equivalent; the sidebar search is closest)
-- [ ] Drag/split panes (#424)
+- [ ] Drag/split panes (#424) — built ahead of M9 (`panes.rs`), waiting for the hand test
+  - [ ] Drop a tab on a pane's edge to split it (side by side or top and bottom), in the middle to move it there; the target half is previewed while dragging
+  - [ ] Reorder by drag within a pane and move between panes; a pane left without tabs closes (not the last)
+  - [ ] Dividers drag to resize (15–85 %), double-click for half and half
+  - [ ] Keyboard and View › Panes: Split Right ⌥⌘\\, Split Down ⌥⌘-, Focus Next/Previous Pane ⌥⌘→/←, Move Tab to Next/Previous Pane ⇧⌥⌘→/←, Merge All Panes
+  - [ ] Opening an item already open in another pane focuses it there; new items open in the focused pane
+  - [ ] Layout saved per project (`panes/<project>.json`) and restored without items the INI no longer has
 - [ ] Pop a tab out into its own window (React: ↗ button or double-click a tab) — `hooks/useTabPopout.ts`, `PopOutWindow.tsx`
   - [ ] Pop-out header: Dock (returns the tab to the main window) and close; window title; loading/error states
   - [ ] All tab types can pop out *(React: console, loggers, port editor, datalog viewer show "Unsupported content type")*
@@ -643,7 +649,10 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
   - [ ] The Dashboard pops out without being duplicated *(React: duplicated)*
   - [ ] Window position and size remembered (`tauri-plugin-window-state`)
 - [ ] AI assistant pop-out (460×720) with Dock, sharing the docked panel's chat *(React: separate, history-less AgentDock)* — `components/agent/AgentDock.tsx`
-- [ ] Save/burn prompt on quit and on Close Project (#425; React has none)
+- [ ] Quit prompt (#425; React has none) — built ahead of M9 (`leaving.rs`), waiting for the hand test
+  - [ ] ⌘W closes the focused pane's tab (then the empty pane), never the window; Window › Close Window is ⇧⌘W
+  - [ ] Quit, Close Window and the close button ask when the tune isn't burned: Burn and Quit / Quit Without Burning / Cancel (Quit Anyway / Cancel with no ECU); a failed burn stays
+  - [ ] The same check on Close Project (M5)
 
 ## Decide: port or drop
 

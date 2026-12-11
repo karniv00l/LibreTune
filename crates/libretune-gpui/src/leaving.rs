@@ -1,0 +1,106 @@
+//! What happens on Quit, Close Window or the window's close button (issue
+//! #425). Edits are kept as they happen (PLAN.md, "Autosave and history"),
+//! so the only thing to ask about is a tune that isn't burned: the ECU
+//! loses it at the next power-off.
+
+/// The tune's state when the user asks to leave.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TuneState {
+    /// Connected to a real ECU (the demo ECU has nothing to burn to).
+    pub connected: bool,
+    /// Changed since the last burn.
+    pub unburned: bool,
+}
+
+/// What the user picked in the question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    BurnAndQuit,
+    Quit,
+    Stay,
+}
+
+/// The question to ask before leaving, or `None` to just go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub message: &'static str,
+    pub detail: &'static str,
+    /// Button labels, with what each one means.
+    pub answers: Vec<(&'static str, Answer)>,
+}
+
+impl Question {
+    pub fn labels(&self) -> Vec<&'static str> {
+        self.answers.iter().map(|(label, _)| *label).collect()
+    }
+
+    /// The answer for the button at `index`; anything else stays.
+    pub fn answer(&self, index: usize) -> Answer {
+        self.answers.get(index).map_or(Answer::Stay, |(_, a)| *a)
+    }
+}
+
+pub fn question(state: TuneState) -> Option<Question> {
+    if !state.unburned {
+        return None;
+    }
+    Some(if state.connected {
+        Question {
+            message: "The ECU has changes that aren't burned",
+            detail: "The ECU loses changes that aren't burned when it powers off.",
+            answers: vec![
+                ("Burn and Quit", Answer::BurnAndQuit),
+                ("Quit Without Burning", Answer::Quit),
+                ("Cancel", Answer::Stay),
+            ],
+        }
+    } else {
+        Question {
+            message: "The tune has changes that aren't burned",
+            detail: "No ECU is connected to burn them to.",
+            answers: vec![("Quit Anyway", Answer::Quit), ("Cancel", Answer::Stay)],
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaving_asks_only_when_the_tune_is_not_burned() {
+        assert_eq!(question(TuneState::default()), None);
+        let connected = TuneState {
+            connected: true,
+            unburned: false,
+        };
+        assert_eq!(question(connected), None, "burned: just go");
+
+        let q = question(TuneState {
+            connected: true,
+            unburned: true,
+        })
+        .expect("asks");
+        assert_eq!(
+            q.labels(),
+            ["Burn and Quit", "Quit Without Burning", "Cancel"]
+        );
+        assert_eq!(q.answer(0), Answer::BurnAndQuit);
+        assert_eq!(q.answer(1), Answer::Quit);
+        assert_eq!(q.answer(2), Answer::Stay);
+        assert_eq!(q.answer(9), Answer::Stay, "a dismissed prompt stays");
+
+        let offline = question(TuneState {
+            connected: false,
+            unburned: true,
+        })
+        .expect("asks");
+        assert!(
+            offline
+                .answers
+                .iter()
+                .all(|(_, a)| *a != Answer::BurnAndQuit),
+            "nothing to burn to"
+        );
+    }
+}

@@ -1,7 +1,9 @@
 //! The main window: title bar, sidebar (the INI's menus), tabs, status bar.
 //! Laid out after the canvas's main screen (`Main.dc.html`).
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -14,18 +16,25 @@ use gpui_kit::*;
 use libretune_backend::channels::ChannelInfo;
 use libretune_backend::ini_meta::GaugeInfo;
 use libretune_backend::types::ConnectionStatus;
+use libretune_core::protocol::ConnectionState;
 
-use crate::app_menus::{CloseTab, NextTab, OpenSettings, PreviousTab, ToggleSidebar};
+use crate::app_menus::{
+    CloseTab, CloseWindow, FocusNextPane, FocusPreviousPane, MergePanes, Minimize,
+    MoveTabToNextPane, MoveTabToPreviousPane, NextTab, OpenSettings, PreviousTab, Quit, SplitDown,
+    SplitRight, ToggleSidebar, Zoom,
+};
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
 use crate::layout::{clamp_sidebar, title_fit, Layout, SIDEBAR_DEFAULT};
+use crate::leaving::{self, Answer, TuneState};
 use crate::look::{AppData, Lt};
 use crate::menu_tree::{self, Kind, Node};
+use crate::panes::{self, drop_zone, Axis, Edge, PaneId, Panes, Zone};
 use crate::readouts::{
     channel_label, channel_readout, format_auto, gauge_readout, Level, RateMeter, Readout,
 };
 use crate::settings_view;
-use crate::tabs::{Content, Tabs};
+use crate::tabs::Content;
 use crate::theme::text;
 use crate::ui::{bar_button, bar_separator, dot, note, page_heading};
 
@@ -62,14 +71,29 @@ pub struct Workspace {
     filter: Entity<InputState>,
     /// Folders open (the default) or closed, for the expand/collapse-all button.
     expand_all: bool,
-    tabs: Tabs,
-    /// The tab strip's sideways scroll, and the (active tab, tab count) it
-    /// last scrolled into view for.
-    tab_scroll: ScrollHandle,
-    tab_scrolled_to: Option<(usize, usize)>,
+    /// The editor area: tabs in one or more tiled panes.
+    panes: Panes,
+    /// Whose pane layout this is (saved per project); set once loaded.
+    project_key: Option<String>,
+    /// Each pane's tab-strip scroll, and the (active tab, tab count) it last
+    /// scrolled into view for.
+    tab_scroll: HashMap<PaneId, ScrollHandle>,
+    tab_scrolled_to: HashMap<PaneId, (usize, usize)>,
+    /// Where a dragged tab would land if dropped on a pane now.
+    drop_target: Option<(PaneId, Zone)>,
+    /// The split (by its path from the root) whose divider is being dragged,
+    /// and every split's bounds from the last frame, to turn the pointer
+    /// into a ratio.
+    resizing_split: Option<(Vec<bool>, Axis)>,
+    split_bounds: Rc<RefCell<HashMap<Vec<bool>, Bounds<Pixels>>>>,
     layout: Layout,
     /// The sidebar's edge is being dragged.
     resizing: bool,
+    window: AnyWindowHandle,
+    /// A quit is being checked or asked about; `leave_confirmed` lets the
+    /// window close once it's settled.
+    leaving: bool,
+    leave_confirmed: bool,
     #[cfg(not(target_os = "macos"))]
     menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>,
 }
@@ -109,6 +133,17 @@ impl Workspace {
         .detach();
         Self::listen(events, cx);
         Self::start_demo(backend.clone(), cx);
+        // The close button asks first, like Quit (#425).
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            this.update(cx, |w, cx| {
+                if !w.leave_confirmed {
+                    w.request_leave(cx);
+                }
+                w.leave_confirmed
+            })
+            .unwrap_or(true)
+        });
         Self {
             backend,
             focus,
@@ -123,11 +158,18 @@ impl Workspace {
             tree: cx.new(|cx| TreeState::new(cx)),
             filter,
             expand_all: true,
-            tabs: Tabs::default(),
-            tab_scroll: ScrollHandle::new(),
-            tab_scrolled_to: None,
+            panes: Panes::default(),
+            project_key: None,
+            tab_scroll: HashMap::new(),
+            tab_scrolled_to: HashMap::new(),
+            drop_target: None,
+            resizing_split: None,
+            split_bounds: Rc::default(),
             layout,
             resizing: false,
+            window: window.window_handle(),
+            leaving: false,
+            leave_confirmed: false,
             #[cfg(not(target_os = "macos"))]
             menu_bar: gpui_kit::component::menu::AppMenuBar::new(cx),
         }
@@ -203,7 +245,7 @@ impl Workspace {
         self.channels = loaded.channels;
         self.channel_info = loaded.channel_info;
         self.nodes = menu_tree::build(&loaded.menus, &loaded.curves);
-        self.tabs.close_ini_tabs();
+        self.restore_panes(cx);
         self.refresh_tree(cx);
         #[cfg(debug_assertions)]
         self.debug_open(cx);
@@ -234,7 +276,7 @@ impl Workspace {
         };
         for label in list.split(',').map(str::trim) {
             if label == "Settings" {
-                self.tabs.open(Content::Settings, "Settings");
+                self.panes.open(Content::Settings, "Settings");
             } else if let Some(path) = menu_tree::path_to_label(&self.nodes, label) {
                 self.open_node(path.last().expect("a path ends at the node"), cx);
             }
@@ -256,24 +298,162 @@ impl Workspace {
                 target: node.target.clone(),
             }
         };
-        self.tabs.open(content, node.label.clone());
-        cx.notify();
+        self.panes.open(content, node.label.clone());
+        self.panes_changed(cx);
     }
 
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        self.tabs.open(Content::Settings, "Settings");
-        cx.notify();
+        self.panes.open(Content::Settings, "Settings");
+        self.panes_changed(cx);
     }
 
+    /// ⌘W: the focused pane's tab, or the pane when it's empty; never the
+    /// window (#425).
     pub fn close_tab(&mut self, cx: &mut Context<Self>) {
-        if self.tabs.close_active() {
-            cx.notify();
+        if self.panes.close_active() {
+            self.panes_changed(cx);
         }
     }
 
     pub fn cycle_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
-        self.tabs.cycle(forward);
+        self.panes.cycle(forward);
+        self.panes_changed(cx);
+    }
+
+    pub fn split(&mut self, edge: Edge, cx: &mut Context<Self>) {
+        self.panes.split_active(edge);
+        self.panes_changed(cx);
+    }
+
+    pub fn focus_next_pane(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.panes.focus_next(forward);
+        self.panes_changed(cx);
+    }
+
+    pub fn move_tab_to_next_pane(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.panes.move_active_to_next(forward);
+        self.panes_changed(cx);
+    }
+
+    pub fn merge_panes(&mut self, cx: &mut Context<Self>) {
+        self.panes.merge_all();
+        self.panes_changed(cx);
+    }
+
+    /// The pane layout changed: keep it and redraw.
+    fn panes_changed(&mut self, cx: &mut Context<Self>) {
+        if let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>()) {
+            if let Err(e) = self.panes.save(dir, key) {
+                eprintln!("could not save the pane layout: {e}");
+            }
+        }
         cx.notify();
+    }
+
+    /// Bring back this project's pane layout, without items the INI no
+    /// longer has (and with their current names). M5's projects replace the
+    /// key: today it is the demo ECU or the INI's name.
+    fn restore_panes(&mut self, cx: &mut Context<Self>) {
+        let key = match &self.status {
+            Some(s) if s.demo_mode => "demo".to_string(),
+            Some(s) => s.ini_name.clone().unwrap_or_else(|| "no-project".into()),
+            None => "no-project".into(),
+        };
+        let mut panes = cx
+            .try_global::<AppData>()
+            .map(|AppData(dir)| Panes::load(dir, &key))
+            .unwrap_or_default();
+        let nodes = &self.nodes;
+        panes.retain_retitle(|tab| match &tab.content {
+            Content::Ini { target, .. } => menu_tree::find_target(nodes, target)
+                .filter(|n| n.enabled)
+                .map(|n| n.label.clone()),
+            _ => Some(tab.title.clone()),
+        });
+        self.panes = panes;
+        self.project_key = Some(key);
+    }
+
+    /// Quit, Close Window or the close button (#425): ask first when the
+    /// tune isn't burned, then quit (closing the main window quits).
+    pub fn request_leave(&mut self, cx: &mut Context<Self>) {
+        if self.leaving {
+            return;
+        }
+        self.leaving = true;
+        let backend = self.backend.clone();
+        let window = self.window;
+        cx.spawn(async move |this, cx| {
+            let state = backend
+                .run(|b| async move {
+                    let info = b.get_tune_info().await.ok();
+                    let status = b.get_connection_status().await.ok();
+                    TuneState {
+                        connected: status
+                            .is_some_and(|s| !s.demo_mode && s.state == ConnectionState::Connected),
+                        unburned: info.is_some_and(|i| i.modified),
+                    }
+                })
+                .await
+                .unwrap_or_default();
+            let mut go = true;
+            if let Some(question) = leaving::question(state) {
+                let labels = question.labels();
+                let picked = window.update(cx, |_, window, cx| {
+                    window.prompt(
+                        PromptLevel::Warning,
+                        question.message,
+                        Some(question.detail),
+                        &labels,
+                        cx,
+                    )
+                });
+                let index = match picked {
+                    Ok(answer) => answer.await.unwrap_or(usize::MAX),
+                    Err(_) => usize::MAX,
+                };
+                go = match question.answer(index) {
+                    Answer::Quit => true,
+                    Answer::Stay => false,
+                    Answer::BurnAndQuit => {
+                        let burned = backend
+                            .run(|b| async move { b.burn_to_ecu(None).await })
+                            .await
+                            .and_then(|r| r.map_err(String::from));
+                        match burned {
+                            Ok(()) => true,
+                            Err(e) => {
+                                let shown = window.update(cx, |_, window, cx| {
+                                    window.prompt(
+                                        PromptLevel::Critical,
+                                        "Burn failed",
+                                        Some(&e),
+                                        &["OK"],
+                                        cx,
+                                    )
+                                });
+                                if let Ok(answer) = shown {
+                                    let _ = answer.await;
+                                }
+                                false
+                            }
+                        }
+                    }
+                };
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.leaving = false;
+                if go {
+                    this.leave_confirmed = true;
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn window_handle(&self) -> AnyWindowHandle {
+        self.window
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -409,8 +589,8 @@ impl Workspace {
                         &lt,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.tabs.open(Content::Dashboard, "Dashboard");
-                        cx.notify();
+                        this.panes.open(Content::Dashboard, "Dashboard");
+                        this.panes_changed(cx);
                     })),
                 )
                 .child(bar_button(
@@ -442,8 +622,8 @@ impl Workspace {
         let colors = lt.colors;
         let this = cx.entity().downgrade();
         let nodes = self.nodes.clone();
-        let active_target = match &self.tabs.active().content {
-            Content::Ini { target, .. } => Some(target.clone()),
+        let active_target = match self.panes.active_content() {
+            Some(Content::Ini { target, .. }) => Some(target.clone()),
             _ => None,
         };
         let row_size = lt.text(text::ROW);
@@ -594,26 +774,245 @@ impl Workspace {
             self.save_layout(cx);
             cx.notify();
         }
+        if self.resizing_split.take().is_some() {
+            self.panes_changed(cx);
+        }
     }
 
     // ---- tabs and content ------------------------------------------------
 
-    fn tab_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    // ---- editor: tiled panes of tabs (#424) ------------------------------
+
+    /// A node of the pane tree: a pane, or two sides with a divider.
+    fn node(&mut self, node: &panes::Node, path: Vec<bool>, cx: &mut Context<Self>) -> AnyElement {
+        let (axis, ratio, first, second) = match node {
+            panes::Node::Pane(id) => return self.pane(*id, cx).into_any_element(),
+            panes::Node::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => (*axis, *ratio, first, second),
+        };
+        let first = self.node(first, [path.as_slice(), &[false]].concat(), cx);
+        let second = self.node(second, [path.as_slice(), &[true]].concat(), cx);
+        let divider = self.divider(path.clone(), axis, cx);
+        let bounds = self.split_bounds.clone();
+        let row = axis == Axis::Row;
+        let side = |d: Div| d.min_w_0().min_h_0().overflow_hidden();
+        let container = if row { h_flex() } else { v_flex() };
+        container
+            .relative()
+            .size_full()
+            // Note where this split is, to turn a divider drag into a ratio.
+            .child(
+                canvas(
+                    move |b, _, _| {
+                        bounds.borrow_mut().insert(path, b);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                side(div().flex_shrink_0())
+                    .when(row, |d| d.h_full().w(relative(ratio)))
+                    .when(!row, |d| d.w_full().h(relative(ratio)))
+                    .child(first),
+            )
+            .child(divider)
+            .child(
+                side(div().flex_1())
+                    .when(row, |d| d.h_full())
+                    .when(!row, |d| d.w_full())
+                    .child(second),
+            )
+            .into_any_element()
+    }
+
+    /// The line between two panes: drag to resize, double-click for half
+    /// and half.
+    fn divider(&self, path: Vec<bool>, axis: Axis, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = Lt::get(cx).colors;
+        let dragging = self
+            .resizing_split
+            .as_ref()
+            .is_some_and(|(p, _)| *p == path);
+        let row = axis == Axis::Row;
+        let grip = colors.accent.opacity(0.5);
+        let id: SharedString = format!(
+            "divider-{}",
+            path.iter()
+                .map(|s| if *s { '1' } else { '0' })
+                .collect::<String>()
+        )
+        .into();
+        let down_path = path.clone();
+        div()
+            .id(id)
+            .flex()
+            .flex_shrink_0()
+            .justify_center()
+            .when(row, |d| {
+                d.w(px(5.)).h_full().cursor(CursorStyle::ResizeLeftRight)
+            })
+            .when(!row, |d| {
+                d.h(px(5.))
+                    .w_full()
+                    .flex_col()
+                    .cursor(CursorStyle::ResizeUpDown)
+            })
+            .bg(colors.chrome)
+            .hover(move |s| s.bg(grip))
+            .when(dragging, move |d| d.bg(grip))
+            .child(
+                div()
+                    .bg(colors.border)
+                    .when(row, |d| d.w(px(1.)).h_full())
+                    .when(!row, |d| d.h(px(1.)).w_full()),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.resizing_split = Some((down_path.clone(), axis));
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if event.click_count() >= 2 {
+                    this.panes.set_ratio(&path, 0.5);
+                    this.panes_changed(cx);
+                }
+            }))
+    }
+
+    fn drag_divider(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some((path, axis)) = self.resizing_split.clone() else {
+            return;
+        };
+        let Some(b) = self.split_bounds.borrow().get(&path).copied() else {
+            return;
+        };
+        let ratio = match axis {
+            Axis::Row => (position.x - b.origin.x) / b.size.width,
+            Axis::Column => (position.y - b.origin.y) / b.size.height,
+        };
+        self.panes.set_ratio(&path, ratio);
+        cx.notify();
+    }
+
+    fn resizing_split_axis(&self) -> Option<Axis> {
+        self.resizing_split.as_ref().map(|(_, axis)| *axis)
+    }
+
+    /// One pane: its tab strip over the active tab's page. A tab dragged
+    /// over the page shows where it would land: an edge splits the pane,
+    /// the middle moves the tab in.
+    fn pane(&mut self, id: PaneId, cx: &mut Context<Self>) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
+        let tab_bar = self.tab_bar(id, &lt, cx);
+        let content = self.content(id, &lt, cx);
+        let zone = self
+            .drop_target
+            .filter(|(pane, _)| *pane == id && cx.has_active_drag())
+            .map(|(_, zone)| zone);
+        let key = id as usize;
+        v_flex()
+            .id(("pane", key))
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    if this.panes.focused() != id {
+                        this.panes.focus(id);
+                        this.panes_changed(cx);
+                    }
+                }),
+            )
+            .child(tab_bar)
+            .child(
+                div()
+                    .id(("pane-body", key))
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .on_drag_move::<DraggedTab>(cx.listener(
+                        move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                            let b = event.bounds;
+                            let at = event.event.position;
+                            let target = if b.contains(&at) {
+                                let x = (at.x - b.origin.x) / b.size.width;
+                                let y = (at.y - b.origin.y) / b.size.height;
+                                Some((id, drop_zone(x, y)))
+                            } else if this.drop_target.is_some_and(|(p, _)| p == id) {
+                                None
+                            } else {
+                                return;
+                            };
+                            if this.drop_target != target {
+                                this.drop_target = target;
+                                cx.notify();
+                            }
+                        },
+                    ))
+                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                        let zone = this
+                            .drop_target
+                            .take()
+                            .filter(|(p, _)| *p == id)
+                            .map_or(Zone::Center, |(_, zone)| zone);
+                        let from = (dragged.pane, dragged.index);
+                        match zone {
+                            Zone::Center => this.panes.move_tab(from, id, usize::MAX),
+                            Zone::Edge(edge) => {
+                                this.panes.split(from, id, edge);
+                            }
+                        }
+                        this.panes_changed(cx);
+                    }))
+                    .child(
+                        div()
+                            .id(("pane-scroll", key))
+                            .size_full()
+                            .overflow_y_scroll()
+                            .child(content),
+                    )
+                    .when_some(zone, |d, zone| d.child(drop_preview(zone, &lt))),
+            )
+    }
+
+    fn tab_bar(&mut self, pane: PaneId, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = lt.colors;
-        let active = self.tabs.active_index();
-        // Bring the active tab into view when it changes (opened, cycled to,
-        // or moved); the strip scrolls sideways when the tabs overflow.
-        let key = (active, self.tabs.all().len());
-        if self.tab_scrolled_to != Some(key) {
-            self.tab_scroll.scroll_to_item(active);
-            self.tab_scrolled_to = Some(key);
+        let (tabs, active) = self
+            .panes
+            .tabs(pane)
+            .map(|t| (t.all().to_vec(), t.active_index()))
+            .unwrap_or_default();
+        // The focused pane's active tab has the accent underline; with
+        // several panes, the others' is quieter.
+        let underline = if self.panes.focused() == pane {
+            colors.accent
+        } else {
+            colors.border_strong
+        };
+        // Bring the active tab into view when it changes (opened, cycled
+        // to, or moved); the strip scrolls sideways when the tabs overflow.
+        let scroll = self.tab_scroll.entry(pane).or_default().clone();
+        let key = (active, tabs.len());
+        if self.tab_scrolled_to.get(&pane) != Some(&key) {
+            scroll.scroll_to_item(active);
+            self.tab_scrolled_to.insert(pane, key);
         }
-        let count = self.tabs.all().len();
-        let tabs = self.tabs.all().iter().enumerate().map(|(i, tab)| {
+        let count = tabs.len();
+        let items = tabs.iter().enumerate().map(|(i, tab)| {
             let is_active = i == active;
             let closable = tab.closable();
             let dragged = DraggedTab {
+                pane,
                 index: i,
                 title: tab.title.clone().into(),
                 icon: content_icon(&tab.content),
@@ -638,7 +1037,7 @@ impl Workspace {
                             .right_0()
                             .bottom_0()
                             .h(px(2.))
-                            .bg(colors.accent),
+                            .bg(underline),
                     )
                 })
                 .when(!is_active, |t| {
@@ -668,8 +1067,9 @@ impl Workspace {
                             .tooltip(|window, cx| Tooltip::new("Close (⌘W)").build(window, cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.tabs.close(i);
-                                cx.notify();
+                                if this.panes.close(pane, i) {
+                                    this.panes_changed(cx);
+                                }
                             })),
                     )
                 })
@@ -677,20 +1077,21 @@ impl Workspace {
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |this, _, _, cx| {
-                        if this.tabs.close(i) {
-                            cx.notify();
+                        if this.panes.close(pane, i) {
+                            this.panes_changed(cx);
                         }
                     }),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.tabs.activate(i);
-                    cx.notify();
+                    this.panes.activate(pane, i);
+                    this.panes_changed(cx);
                 }))
                 .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
                 .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(colors.accent_tint))
                 .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                    this.tabs.move_tab(dragged.index, i);
-                    cx.notify();
+                    this.drop_target = None;
+                    this.panes.move_tab((dragged.pane, dragged.index), pane, i);
+                    this.panes_changed(cx);
                 }))
         });
         h_flex()
@@ -704,8 +1105,8 @@ impl Workspace {
                     .id("tab-strip")
                     .size_full()
                     .overflow_x_scroll()
-                    .track_scroll(&self.tab_scroll)
-                    .children(tabs)
+                    .track_scroll(&scroll)
+                    .children(items)
                     // The empty space after the last tab: dropping here moves a tab last.
                     .child(
                         div()
@@ -717,21 +1118,35 @@ impl Workspace {
                                 style.bg(colors.accent_tint)
                             })
                             .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                                this.tabs.move_tab(dragged.index, count);
-                                cx.notify();
+                                this.drop_target = None;
+                                this.panes
+                                    .move_tab((dragged.pane, dragged.index), pane, count);
+                                this.panes_changed(cx);
                             })),
                     ),
             )
     }
 
-    fn content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let lt = Lt::get(cx).clone();
-        let page = match self.tabs.active().content.clone() {
-            Content::Dashboard => self.dashboard(&lt).into_any_element(),
-            Content::Settings => settings_view::render(cx).into_any_element(),
-            Content::Ini { kind, target } => {
-                placeholder(&self.tabs.active().title, kind, &target, &lt).into_any_element()
-            }
+    fn content(&self, pane: PaneId, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
+        let tab = self.panes.tabs(pane).and_then(|t| t.active()).cloned();
+        let page = match tab {
+            None => v_flex()
+                .gap(px(12.))
+                .max_w(px(640.))
+                .child(page_heading(
+                    "Empty pane",
+                    "Open something from the sidebar, or drag a tab here.",
+                    lt,
+                ))
+                .child(note("⌘W closes this pane.", lt))
+                .into_any_element(),
+            Some(tab) => match tab.content {
+                Content::Dashboard => self.dashboard(lt).into_any_element(),
+                Content::Settings => settings_view::render(cx).into_any_element(),
+                Content::Ini { kind, target } => {
+                    placeholder(&tab.title, kind, &target, lt).into_any_element()
+                }
+            },
         };
         v_flex()
             .size_full()
@@ -850,22 +1265,25 @@ impl Render for Workspace {
         let lt = Lt::get(cx).clone();
         let title_bar = self.title_bar(window, cx);
         let sidebar = self.layout.sidebar_visible.then(|| self.sidebar(cx));
-        let tab_bar = self.tab_bar(cx);
-        let content = self.content(cx);
+        let root = self.panes.root().clone();
+        let editor = self.node(&root, Vec::new(), cx);
         let status_bar = self.status_bar(cx);
         v_flex()
             .size_full()
             .track_focus(&self.focus)
             .key_context("Workspace")
             // Dragging the sidebar's edge: the pointer may be anywhere.
+            // Dragging a pane divider too.
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if !this.resizing {
+                if !this.resizing && this.resizing_split.is_none() {
                     return;
                 }
-                if event.pressed_button == Some(MouseButton::Left) {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.finish_resize(cx);
+                } else if this.resizing {
                     this.set_sidebar_width(f32::from(event.position.x), cx);
                 } else {
-                    this.finish_resize(cx);
+                    this.drag_divider(event.position, cx);
                 }
             }))
             .on_mouse_up(
@@ -875,6 +1293,12 @@ impl Render for Workspace {
             .when(self.resizing, |root| {
                 root.cursor(CursorStyle::ResizeLeftRight)
             })
+            .when_some(self.resizing_split_axis(), |root, axis| {
+                root.cursor(match axis {
+                    Axis::Row => CursorStyle::ResizeLeftRight,
+                    Axis::Column => CursorStyle::ResizeUpDown,
+                })
+            })
             .font_family(text::UI_FONT)
             .text_size(lt.body())
             .line_height(relative(1.4))
@@ -882,16 +1306,11 @@ impl Render for Workspace {
             .text_color(lt.colors.text)
             .child(title_bar)
             .child(
-                h_flex().flex_1().min_h_0().children(sidebar).child(
-                    v_flex().flex_1().min_w_0().h_full().child(tab_bar).child(
-                        div()
-                            .id("content")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .child(content),
-                    ),
-                ),
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(sidebar)
+                    .child(div().flex_1().min_w_0().h_full().child(editor)),
             )
             .child(status_bar)
     }
@@ -908,6 +1327,7 @@ impl Workspace {
 /// A tab being dragged to a new place; also draws itself under the pointer.
 #[derive(Clone)]
 struct DraggedTab {
+    pane: PaneId,
     index: usize,
     title: SharedString,
     icon: &'static str,
@@ -958,6 +1378,48 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<NextTab>(&workspace, cx, |w, cx| w.cycle_tab(true, cx));
     on::<PreviousTab>(&workspace, cx, |w, cx| w.cycle_tab(false, cx));
     on::<ToggleSidebar>(&workspace, cx, |w, cx| w.toggle_sidebar(cx));
+    on::<SplitRight>(&workspace, cx, |w, cx| w.split(Edge::Right, cx));
+    on::<SplitDown>(&workspace, cx, |w, cx| w.split(Edge::Bottom, cx));
+    on::<FocusNextPane>(&workspace, cx, |w, cx| w.focus_next_pane(true, cx));
+    on::<FocusPreviousPane>(&workspace, cx, |w, cx| w.focus_next_pane(false, cx));
+    on::<MoveTabToNextPane>(&workspace, cx, |w, cx| w.move_tab_to_next_pane(true, cx));
+    on::<MoveTabToPreviousPane>(&workspace, cx, |w, cx| w.move_tab_to_next_pane(false, cx));
+    on::<MergePanes>(&workspace, cx, |w, cx| w.merge_panes(cx));
+    // One main window, so Close Window quits, with the same check (#425).
+    on::<Quit>(&workspace, cx, |w, cx| w.request_leave(cx));
+    on::<CloseWindow>(&workspace, cx, |w, cx| w.request_leave(cx));
+    // Deferred: the window may be mid-update while an action dispatches.
+    on::<Minimize>(&workspace, cx, |w, cx| {
+        let window = w.window_handle();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, _| window.minimize_window());
+        });
+    });
+    on::<Zoom>(&workspace, cx, |w, cx| {
+        let window = w.window_handle();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, _| window.zoom_window());
+        });
+    });
+}
+
+/// Where a tab dropped now would land in a pane: the half it would take,
+/// or the whole pane.
+fn drop_preview(zone: Zone, lt: &Lt) -> impl IntoElement {
+    let colors = lt.colors;
+    let d = div()
+        .absolute()
+        .rounded(px(6.))
+        .bg(colors.accent.opacity(0.14))
+        .border_2()
+        .border_color(colors.accent.opacity(0.6));
+    match zone {
+        Zone::Center => d.top_0().bottom_0().left_0().right_0(),
+        Zone::Edge(Edge::Left) => d.top_0().bottom_0().left_0().w(relative(0.5)),
+        Zone::Edge(Edge::Right) => d.top_0().bottom_0().right_0().w(relative(0.5)),
+        Zone::Edge(Edge::Top) => d.left_0().right_0().top_0().h(relative(0.5)),
+        Zone::Edge(Edge::Bottom) => d.left_0().right_0().bottom_0().h(relative(0.5)),
+    }
 }
 
 fn tree_item(node: &Node, expanded: bool) -> TreeItem {
