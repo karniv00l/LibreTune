@@ -76,6 +76,9 @@ impl EventEmitter<TableEvent> for TableView {}
 
 struct Edit {
     input: Entity<InputState>,
+    /// The cells it was opened for: they get the value, even when the
+    /// click that ends the edit has already moved the selection.
+    cells: Selection,
     _events: Subscription,
 }
 
@@ -158,14 +161,29 @@ impl TableView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if e.click_count == 2 && !e.modifiers.shift {
+        self.click_cell(cell, e.modifiers.shift, e.click_count, window, cx);
+    }
+
+    fn click_cell(
+        &mut self,
+        cell: Cell,
+        shift: bool,
+        clicks: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A click elsewhere ends typing first, for the cells it was for.
+        if self.edit.is_some() {
+            self.commit(false, window, cx);
+        }
+        if clicks == 2 && !shift {
             self.selection = Selection::cell(cell);
             self.start_edit(None, window, cx);
             return;
         }
         window.focus(&self.focus, cx);
         // Shift adds a block to what is selected; a drag stretches it.
-        self.selection = if e.modifiers.shift {
+        self.selection = if shift {
             self.selection.clone().add_block(Selection::cell(cell))
         } else {
             Selection::cell(cell)
@@ -215,6 +233,7 @@ impl TableView {
         self.problem = None;
         self.edit = Some(Edit {
             input,
+            cells: self.selection.clone(),
             _events: events,
         });
         cx.notify();
@@ -262,10 +281,11 @@ impl TableView {
                 return;
             }
         };
+        let cells = edit.cells.clone();
         self.edit = None;
         self.problem = None;
         window.focus(&self.focus, cx);
-        self.change(cx, |z, selection, _| {
+        self.change(cells, cx, |z, selection, _| {
             table_grid::set_cells(z, selection, value)
         });
     }
@@ -279,21 +299,26 @@ impl TableView {
         let z = Shown::new(&data.z_format, &Units::get(cx));
         let delta = sign * table_grid::step(z.digits) * if shift { 10.0 } else { 1.0 };
         self.problem = None;
-        self.change(cx, move |values, selection, (lo, hi)| {
-            table_grid::adjust_cells(values, selection, lo, hi, |v| {
-                // Rounded to the shown digits, so steps land on them.
-                let shown = z.value(v) + delta;
-                let scale = 10f64.powi(i32::from(z.digits));
-                z.unvalue((shown * scale).round() / scale)
-            })
-        });
+        self.change(
+            self.selection.clone(),
+            cx,
+            move |values, selection, (lo, hi)| {
+                table_grid::adjust_cells(values, selection, lo, hi, |v| {
+                    // Rounded to the shown digits, so steps land on them.
+                    let shown = z.value(v) + delta;
+                    let scale = 10f64.powi(i32::from(z.digits));
+                    z.unvalue((shown * scale).round() / scale)
+                })
+            },
+        );
     }
 
-    /// Change the selected cells with `edit` (given the values, the
+    /// Change the `selection`'s cells with `edit` (given the values, the
     /// selection and the table's limits), show it at once, then write the
     /// table; a refused write puts the old values back.
     fn change(
         &mut self,
+        selection: Selection,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut [Vec<f64>], &Selection, (f64, f64)),
     ) {
@@ -302,7 +327,7 @@ impl TableView {
         };
         let before = data.z_values.clone();
         let limits = (data.z_format.min, data.z_format.max);
-        edit(&mut data.z_values, &self.selection, limits);
+        edit(&mut data.z_values, &selection, limits);
         if data.z_values == before {
             cx.notify();
             return;
@@ -395,6 +420,9 @@ impl TableView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.edit.is_some() {
+            self.commit(false, window, cx);
+        }
         window.focus(&self.focus, cx);
         self.selection = if e.modifiers.shift {
             self.selection.clone().add_block(pick)
@@ -579,7 +607,7 @@ impl TableView {
                 if let Some(edit) = self
                     .edit
                     .as_ref()
-                    .filter(|_| self.selection.focus == (col, row))
+                    .filter(|edit| edit.cells.focus == (col, row))
                 {
                     return grid_editor(&edit.input, lt)
                         .id(("cell", row * cols + col))
@@ -588,7 +616,11 @@ impl TableView {
                         .into_any_element();
                 }
                 let selected = self.selection.contains((col, row));
-                let pending = typed.as_ref().filter(|_| selected);
+                let pending = typed.as_ref().filter(|_| {
+                    self.edit
+                        .as_ref()
+                        .is_some_and(|edit| edit.cells.contains((col, row)))
+                });
                 let look = CellLook {
                     heat: Some(table_grid::heat_step(value, lo, hi, HEAT_STEPS)),
                     selected,
@@ -733,6 +765,17 @@ impl Render for TableView {
                     }
                     if enter {
                         this.commit(true, window, cx);
+                    }
+                    // LIBRETUNE_DEBUG_TABLE_CLICK=c,r then clicks a cell,
+                    // as a click away from the editor would.
+                    if let Some((c, r)) = std::env::var("LIBRETUNE_DEBUG_TABLE_CLICK")
+                        .ok()
+                        .and_then(|v| {
+                            let (c, r) = v.split_once(',')?;
+                            Some((c.trim().parse().ok()?, r.trim().parse().ok()?))
+                        })
+                    {
+                        this.click_cell((c, r), false, 1, window, cx);
                     }
                     // LIBRETUNE_DEBUG_TABLE_UNDO=n then undoes n changes.
                     let undo: usize = std::env::var("LIBRETUNE_DEBUG_TABLE_UNDO")
