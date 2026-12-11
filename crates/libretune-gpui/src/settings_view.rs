@@ -25,7 +25,7 @@ use crate::status_channels;
 use crate::theme::{text, Colors};
 use crate::ui::{
     button, divided, group_heading, icon_button, keycaps, note, page_heading, search_field,
-    section_box, segmented, tag, Tone,
+    section_box, segmented, setting_row, tag, Tone,
 };
 use crate::units::{self, Units};
 use crate::workspace::Workspace;
@@ -258,7 +258,7 @@ impl SettingsView {
     fn topic_row(&self, topic: &Topic, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
         let Some(setting) = topic.setting else {
             let arrives = topic.section.arrives().unwrap_or("later");
-            return row(
+            return setting_row(
                 lt,
                 topic.title,
                 topic.hint,
@@ -485,7 +485,7 @@ impl SettingsView {
                 )
             }
         };
-        row(lt, topic.title, topic.hint, control, extra).into_any_element()
+        setting_row(lt, topic.title, topic.hint, control, extra).into_any_element()
     }
 }
 
@@ -995,52 +995,6 @@ fn section_icon(section: Section) -> &'static str {
 
 fn close(workspace: &WeakEntity<Workspace>, cx: &mut App) {
     let _ = workspace.update(cx, |w, cx| w.close_settings(cx));
-}
-
-/// A setting: its name and hint on the left, the control on the right, and
-/// optionally something under both (theme previews, the palette). In a
-/// narrow window the control wraps under the name instead of being clipped.
-fn row(
-    lt: &Lt,
-    title: &'static str,
-    hint: &'static str,
-    control: impl IntoElement,
-    extra: Option<AnyElement>,
-) -> impl IntoElement {
-    let colors = lt.colors;
-    v_flex()
-        .w_full()
-        .py(px(12.))
-        .gap(px(12.))
-        .border_b_1()
-        .border_color(colors.border)
-        .child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .justify_between()
-                .gap_x(px(24.))
-                .gap_y(px(10.))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w(px(200.))
-                        .gap(px(2.))
-                        .child(div().text_size(lt.text(text::ROW)).child(title))
-                        .when(!hint.is_empty(), |c| {
-                            c.child(
-                                div()
-                                    .max_w(px(300.))
-                                    .text_size(lt.text(text::SMALL))
-                                    .text_color(colors.muted)
-                                    .line_height(relative(1.4))
-                                    .child(hint),
-                            )
-                        }),
-                )
-                .child(div().flex_shrink_0().child(control)),
-        )
-        .children(extra)
 }
 
 /// One card per theme and time of day, drawn in that theme's own colours.

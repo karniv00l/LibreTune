@@ -1,0 +1,39 @@
+//! LibreTune's UI components: the design system in code.
+//!
+//! Every reusable piece of UI lives here, one file per kind. Views build
+//! from these instead of styling their own controls, so a page looks like
+//! the rest of the app. Each component names its `docs/gpui/lt.css` class in
+//! its doc comment; a new kind of control is added here and to `lt.css`
+//! together. Sizes come from `theme::text`, scaled by the user's text-size
+//! setting through [`Lt`](crate::look::Lt).
+//!
+//! | File | Components | `lt.css` |
+//! |---|---|---|
+//! | `button.rs` | [`button`], [`icon_button`] | `.btn.page`, `.btn.ghost.icon.page` |
+//! | `field.rs` | [`search_field`], [`segmented`] | `.search`, `.seg` |
+//! | `layout.rs` | [`page_heading`], [`group_heading`], [`section_box`], [`divided`], [`setting_row`] | `h1`, `.group-h`, `.sec`, `.sec > .row` |
+//! | `feedback.rs` | [`note`], [`tag`] ([`Tone`]), [`dot`] | `.note`, `.tag.lg` |
+//! | `keycap.rs` | [`keycaps`] | `.kbd-key.lg` |
+//! | `chrome.rs` | [`bar_button`], [`bar_separator`] | the title bar's `.bt` |
+//!
+//! Toasts and the error dialog are in `notify.rs`: they are app services
+//! (placed on a window, timed), not elements.
+//!
+//! Previews: a component gallery (every component in every state, night and
+//! day) is planned as a debug-only page, `LIBRETUNE_DEBUG_OPEN=Components`.
+//! Each file will add a `preview` function, so a component's preview lives
+//! next to it.
+
+mod button;
+mod chrome;
+mod feedback;
+mod field;
+mod keycap;
+mod layout;
+
+pub use button::*;
+pub use chrome::*;
+pub use feedback::*;
+pub use field::*;
+pub use keycap::*;
+pub use layout::*;

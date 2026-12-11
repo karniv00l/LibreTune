@@ -103,9 +103,16 @@ Settings they read as too small. Pages now use page controls: 32 px buttons
 and icon buttons, a 36 px search field with an icon, 15 px semibold group
 headings with a count, rows in a bordered panel with dividers, larger tags and
 26 px keycaps. They are recorded in `lt.css` ("Page controls") and built only
-through `ui.rs`, one function per class; views don't style their own controls,
+through `src/ui/`, one function per class; views don't style their own controls,
 and `.small()` stays for chrome strips (the tab strip). Layouts are checked
 against Mobbin references before they are built.
+
+`crates/libretune-gpui/src/ui/` is the component library: one file per kind
+(`button`, `field`, `layout`, `feedback`, `keycap`, `chrome`), indexed in
+`mod.rs` with each component's `lt.css` class. Anything reusable goes there,
+not into a view. A debug-only gallery page (`LIBRETUNE_DEBUG_OPEN=Components`,
+every component in every state, night and day) can be added later, with each
+file supplying its own `preview`.
 
 ### Units are how values are shown (2026-12-11)
 

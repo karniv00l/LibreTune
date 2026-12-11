@@ -1,0 +1,59 @@
+//! Small signals: notes, tags, status dots.
+
+use gpui_kit::*;
+
+use crate::look::Lt;
+use crate::theme::text;
+
+/// A quiet information box (`.note`). With a hairline edge (as the design's
+/// `.slider` has): by day `raised` is lighter than the page background, so
+/// the fill alone vanishes there.
+pub fn note(body: impl Into<SharedString>, lt: &Lt) -> impl IntoElement {
+    div()
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(8.))
+        .bg(lt.colors.raised)
+        .border_1()
+        .border_color(lt.colors.border)
+        .text_size(lt.text(text::CONTROL))
+        .text_color(lt.colors.muted)
+        .line_height(relative(1.5))
+        .child(body.into())
+}
+
+/// A tag's colour (`.tag`, `.tag.accent`, `.tag.warn`).
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+pub enum Tone {
+    Neutral,
+    Accent,
+    Warn,
+}
+
+/// A tag beside a title (`.tag.lg`): "Changed", "Works in M2".
+pub fn tag(text: impl Into<SharedString>, tone: Tone, lt: &Lt) -> impl IntoElement {
+    let c = lt.colors;
+    let (bg, fg) = match tone {
+        Tone::Neutral => (c.raised, c.muted),
+        Tone::Accent => (c.accent_tint, c.accent),
+        Tone::Warn => (c.warn_tint, c.warn),
+    };
+    div()
+        .flex_shrink_0()
+        .h(px(22.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .bg(bg)
+        .text_color(fg)
+        .text_size(lt.text(text::SMALL))
+        .font_weight(FontWeight::MEDIUM)
+        .child(text.into())
+}
+
+/// A status dot (`7 px`).
+pub fn dot(color: Hsla) -> impl IntoElement {
+    div().size(px(7.)).flex_shrink_0().rounded_full().bg(color)
+}
