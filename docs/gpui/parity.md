@@ -182,25 +182,25 @@ The GPUI migration is done when every box in this file is ticked
 React has two table editors: the tab editor (`components/tuner-ui/TableEditor.tsx`) and the editor embedded in dialogs (`components/tables/TableEditor2D.tsx`, always `embedded`). GPUI should have one editor with the union of both.
 
 ### Grid and display
-- [ ] Grid with an X-axis header row and a Y-axis label column; "Y / X" corner labels; units — `tuner-ui/TableEditor.tsx`, `tables/TableGrid.tsx`
-- [ ] Y-axis zero at bottom/top flip (global setting `table_y_axis_bottom`) — `utils/useTableOrientation.ts`
+- [ ] Grid with an X-axis header row and a Y-axis label column; "Y / X" corner labels; units — `tuner-ui/TableEditor.tsx`, `tables/TableGrid.tsx` *(GPUI: the bins stay put while the values scroll; the corner names both axes, full names and units on hover; built, waiting for the hand test)*
+- [ ] Y-axis zero at bottom/top flip (global setting `table_y_axis_bottom`) — `utils/useTableOrientation.ts` *(GPUI: built, waiting for the hand test)*
 - [ ] Value precision from the INI; bin labels drop noise decimals; dense X labels thinned (>12 bins); numbers hidden or shortened in narrow cells, full precision on hover — `tables/TableGrid.tsx`
 - [ ] Heatmap colouring, toggleable ("Cell Color By Value"); scheme from settings incl. custom stops; contrast text; grey for locked cells — `utils/heatmapColors.ts`, `utils/useHeatmapSettings.ts`
-- [ ] VE tables size their cells to fit the view, with a minimum size and scrolling — `tables/TableGrid.tsx`
-- [ ] Editor status line: table name, "Selected: N cell(s)", units — `tuner-ui/TableEditor.tsx`
-- [ ] Error state "Table Data Error" with Go Back — `tables/TableEditor2D.tsx`
+- [ ] VE tables size their cells to fit the view, with a minimum size and scrolling — `tables/TableGrid.tsx` *(GPUI: every table, cells 52–88 px; built, waiting for the hand test)*
+- [ ] Editor status line: table name, "Selected: N cell(s)", units — `tuner-ui/TableEditor.tsx` *(GPUI: under the grid, with the size, the cell's value and the allowed range; built, waiting for the hand test)*
+- [ ] Error state "Table Data Error" with Go Back — `tables/TableEditor2D.tsx` *(GPUI: the reason and Try again, in the tab; built, waiting for the hand test)*
 - [ ] Open tables reload on `tune:loaded` and when their tab is activated — `hooks/useTableCurveRefresh.ts`
 
 ### Selection and editing
-- [ ] Click; drag a rectangle; Shift+click extends from the anchor — `tables/TableGrid.tsx`
-- [ ] Click a row/column header selects the row/column; drag across headers; Shift+click extends — `tables/TableGrid.tsx`
-- [ ] Arrow keys move; Shift+arrow extends ("up" follows the Y orientation); Ctrl/⌘+A selects all; Esc clears — `tuner-ui/TableEditor.tsx`
-- [ ] Type or Enter / double-click edits a cell in place; Enter/blur commits, Esc cancels — `tuner-ui/TableEditor.tsx`
+- [ ] Click; drag a rectangle; Shift+click extends from the anchor — `tables/TableGrid.tsx` *(GPUI: built, waiting for the hand test)*
+- [ ] Click a row/column header selects the row/column; drag across headers; Shift+click extends — `tables/TableGrid.tsx` *(GPUI: click and Shift+click built, dragging across headers not yet; waiting for the hand test)*
+- [ ] Arrow keys move; Shift+arrow extends ("up" follows the Y orientation); Ctrl/⌘+A selects all; Esc clears — `tuner-ui/TableEditor.tsx` *(GPUI: built, waiting for the hand test)*
+- [ ] Type or Enter / double-click edits a cell in place; Enter/blur commits, Esc cancels — `tuner-ui/TableEditor.tsx` *(GPUI: also F2; the value goes to every selected cell; typed in the preferred units; a refused value stays open on Enter with the reason under the grid; built, waiting for the hand test)*
 - [ ] Cell edit dialog: [col,row], X/Y bin values, −1 / −.1 / +.1 / +1, validation against INI min/max — `components/dialogs/CellEditDialog.tsx`
 - [ ] Axis bin editing: double-click a header, Enter/blur commits, Esc cancels, saved to the ECU *(React: local only, never saved)* — `tables/TableGrid.tsx`
 - [ ] Esc on a selection resets those cells to their values when the editor opened ("Reset to Original") — `tuner-ui/TableEditor.tsx`
-- [ ] Every edit is written to ECU RAM at once (`update_table_data`); failures show a toast — `tables/TableEditor2D.tsx`
-- [ ] Results checked against the INI min/max — `utils/tableAdjustInput.ts`
+- [ ] Every edit is written to ECU RAM at once (`update_table_data`); failures show a toast — `tables/TableEditor2D.tsx` *(GPUI: the cells change at once, a refused write puts them back and says why under the grid; then the table is read back; built, waiting for the hand test)*
+- [ ] Results checked against the INI min/max — `utils/tableAdjustInput.ts` *(GPUI: typed values so far, core `table_grid::check_range`; operations come with the toolbar)*
 - [ ] Large-change warning toast (thresholds from settings) — `tables/TableEditor2D.tsx`
 
 ### Operations (toolbar, keys, context menu) — `tables/TableToolbar.tsx`, `tuner-ui/table-editor/TableToolbar.tsx`, `tables/TableEditor2D.tsx`

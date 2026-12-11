@@ -1,25 +1,29 @@
 //! A table in a tab: the grid of its values over its X and Y bins, in
 //! heat colours, with a selection you make with the mouse or the keys.
 //!
+//! Typing a number, Enter, F2 or a double-click edits the selected cells:
+//! Enter (or clicking away) sets them all to the value, Escape leaves them.
+//!
 //! The view only draws and routes input; what the grid shows (heat steps,
-//! labels, which way Y runs) and how the selection moves are
-//! `libretune_core::table_grid`'s.
+//! labels, which way Y runs), how the selection moves and what a typed value
+//! means are `libretune_core::table_grid`'s.
 
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    div, px, App, Context, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ScrollHandle, SharedString, Window,
+    div, px, App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ScrollHandle, SharedString, Subscription, Window,
 };
 use libretune_backend::table_internals::{TableData, ValueFormat};
 use libretune_core::display_units::{Conversion, UnitPrefs};
-use libretune_core::table_grid::{self, Cell, Selection};
+use libretune_core::table_grid::{self, Cell, EntryError, Selection};
 
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::theme::text;
 use crate::ui::{
-    button, grid_cell, grid_corner, grid_frame, grid_head, grid_row, note, page_heading, CellLook,
-    CELL_MAX_W, CELL_MIN_W, HEAD_W,
+    button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, note,
+    page_heading, CellLook, CELL_MAX_W, CELL_MIN_W, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::tooltip::Tooltip;
@@ -44,6 +48,19 @@ pub struct TableView {
     /// How wide the page was last drawn, to share out over the columns.
     page_w: f32,
     focus: FocusHandle,
+    /// The value being typed, in the selection's focus cell.
+    edit: Option<Edit>,
+    /// Why the last value typed was not taken, or a write failed.
+    problem: Option<String>,
+    /// Debug: LIBRETUNE_DEBUG_TABLE_EDIT=<text> types <text> into the
+    /// first cell once the table loads; a trailing `!` presses Enter.
+    #[cfg(debug_assertions)]
+    debug_edit: Option<String>,
+}
+
+struct Edit {
+    input: Entity<InputState>,
+    _events: Subscription,
 }
 
 impl TableView {
@@ -59,6 +76,10 @@ impl TableView {
             scroll: ScrollHandle::new(),
             page_w: 0.0,
             focus: cx.focus_handle(),
+            edit: None,
+            problem: None,
+            #[cfg(debug_assertions)]
+            debug_edit: std::env::var("LIBRETUNE_DEBUG_TABLE_EDIT").ok(),
         };
         view.load(cx);
         view
@@ -120,6 +141,11 @@ impl TableView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if e.click_count == 2 && !e.modifiers.shift {
+            self.selection = Selection::cell(cell);
+            self.start_edit(None, window, cx);
+            return;
+        }
         window.focus(&self.focus, cx);
         self.selection = if e.modifiers.shift {
             self.selection.extend_to(cell)
@@ -128,6 +154,127 @@ impl TableView {
         };
         self.dragging = true;
         cx.notify();
+    }
+
+    /// Start typing a value: `first` is the key that started it, or `None`
+    /// to begin from the cell's value, selected.
+    fn start_edit(&mut self, first: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(data) = &self.data else {
+            return;
+        };
+        let z = Shown::new(&data.z_format, &Units::get(cx));
+        let (col, row) = self.selection.focus;
+        let Some(value) = data.z_values.get(row).and_then(|r| r.get(col)) else {
+            return;
+        };
+        let replace = first.is_none();
+        let text = first.unwrap_or_else(|| table_grid::format_value(z.value(*value), z.digits));
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
+        input.update(cx, |input, cx| {
+            if replace {
+                input.select_all(window, cx);
+            }
+            input.focus(window, cx);
+        });
+        let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            match event {
+                InputEvent::PressEnter { .. } => this.commit(true, window, cx),
+                // Clicking away keeps what was typed, as a spreadsheet does.
+                InputEvent::Blur => this.commit(false, window, cx),
+                _ => {}
+            }
+        });
+        self.problem = None;
+        self.edit = Some(Edit {
+            input,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit.take().is_some() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// Set the selected cells to the value typed. Enter keeps a value that
+    /// can't be taken open to fix (`keep_on_problem`); clicking away drops
+    /// it. Either way the reason shows under the grid.
+    fn commit(&mut self, keep_on_problem: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(edit), Some(data)) = (&self.edit, &self.data) else {
+            return;
+        };
+        let typed = edit.input.read(cx).value().to_string();
+        let z = Shown::new(&data.z_format, &Units::get(cx));
+        let checked = table_grid::parse_entry(&typed)
+            .map(|shown| z.unvalue(shown))
+            .and_then(|v| table_grid::check_range(v, data.z_format.min, data.z_format.max));
+        let value = match checked {
+            Ok(value) => value,
+            Err(error) => {
+                self.problem = Some(match error {
+                    EntryError::NotANumber => format!("“{}” is not a number", typed.trim()),
+                    EntryError::OutOfRange { lo, hi } => format!(
+                        "Enter a value from {} to {}{}",
+                        table_grid::bin_label(z.value(lo), z.digits),
+                        table_grid::bin_label(z.value(hi), z.digits),
+                        if z.units.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" {}", z.units)
+                        },
+                    ),
+                });
+                if !keep_on_problem {
+                    self.edit = None;
+                }
+                cx.notify();
+                return;
+            }
+        };
+        self.edit = None;
+        self.problem = None;
+        window.focus(&self.focus, cx);
+        self.write(value, cx);
+    }
+
+    /// Show `value` in the selected cells at once, then write the table;
+    /// a refused write puts the old values back.
+    fn write(&mut self, value: f64, cx: &mut Context<Self>) {
+        let Some(data) = &mut self.data else {
+            return;
+        };
+        let before = data.z_values.clone();
+        table_grid::set_cells(&mut data.z_values, &self.selection, value);
+        if data.z_values == before {
+            cx.notify();
+            return;
+        }
+        let name = data.name.clone();
+        let values = data.z_values.clone();
+        cx.notify();
+        let written = self.backend.run(|b| async move {
+            b.update_table_data(name, values)
+                .await
+                .map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = written.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| match result {
+                // Read back what the ECU holds: its steps may round.
+                Ok(()) => this.load(cx),
+                Err(e) => {
+                    if let Some(data) = &mut this.data {
+                        data.z_values = before;
+                    }
+                    this.problem = Some(format!("Couldn't change the table: {e}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn drag_over(&mut self, cell: Cell, e: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -163,12 +310,33 @@ impl TableView {
         cx.notify();
     }
 
-    fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let (cols, rows) = self.cols_rows();
         if cols == 0 {
             return;
         }
         let keys = &e.keystroke;
+        // While typing, the input has the keys; only Escape is ours.
+        if self.edit.is_some() {
+            if keys.key == "escape" {
+                cx.stop_propagation();
+                self.cancel_edit(window, cx);
+            }
+            return;
+        }
+        let plain = !keys.modifiers.secondary(cx) && !keys.modifiers.alt;
+        if plain && matches!(keys.key.as_str(), "enter" | "f2") {
+            cx.stop_propagation();
+            self.start_edit(None, window, cx);
+            return;
+        }
+        if let Some(c) = keys.key_char.as_deref().filter(|_| plain) {
+            if c.len() == 1 && c.chars().all(|c| c.is_ascii_digit() || ".,-".contains(c)) {
+                cx.stop_propagation();
+                self.start_edit(Some(c.to_string()), window, cx);
+                return;
+            }
+        }
         let extend = keys.modifiers.shift;
         // "Up" is towards the top of the screen, whichever way Y runs.
         let up = if self.zero_at_bottom { 1 } else { -1 };
@@ -284,6 +452,17 @@ impl TableView {
         let body_rows = shown_rows.iter().map(|&row| {
             let cells = (0..cols).map(|col| {
                 let value = data.z_values[row][col];
+                if let Some(edit) = self
+                    .edit
+                    .as_ref()
+                    .filter(|_| self.selection.focus == (col, row))
+                {
+                    return grid_editor(&edit.input, lt)
+                        .id(("cell", row * cols + col))
+                        .w(px(cell_w))
+                        .flex_shrink_0()
+                        .into_any_element();
+                }
                 let look = CellLook {
                     heat: Some(table_grid::heat_step(value, lo, hi, HEAT_STEPS)),
                     selected: self.selection.contains((col, row)),
@@ -303,6 +482,7 @@ impl TableView {
                     .on_mouse_move(
                         cx.listener(move |this, e, _, cx| this.drag_over((col, row), e, cx)),
                     )
+                    .into_any_element()
             });
             grid_row(lt).children(cells)
         });
@@ -365,11 +545,20 @@ impl TableView {
             table_grid::bin_label(z.value(data.z_format.min), z.digits),
             table_grid::bin_label(z.value(data.z_format.max), z.digits)
         ));
-        div()
+        let line = div()
             .font_family(text::NUM_FONT)
             .text_size(lt.text(text::SMALL))
             .text_color(lt.colors.muted)
-            .child(parts.join("  ·  "))
+            .child(parts.join("  ·  "));
+        match &self.problem {
+            Some(problem) => div().flex().flex_col().gap(px(4.)).child(line).child(
+                div()
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(lt.colors.danger)
+                    .child(problem.clone()),
+            ),
+            None => div().child(line),
+        }
     }
 }
 
@@ -380,7 +569,19 @@ impl Focusable for TableView {
 }
 
 impl Render for TableView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(debug_assertions)]
+        if self.data.is_some() {
+            if let Some(text) = self.debug_edit.take() {
+                cx.defer_in(window, move |this, window, cx| {
+                    let enter = text.ends_with('!');
+                    this.start_edit(Some(text.trim_end_matches('!').to_string()), window, cx);
+                    if enter {
+                        this.commit(true, window, cx);
+                    }
+                });
+            }
+        }
         let lt = Lt::get(cx).clone();
         let prefs = Units::get(cx);
         let page = div()
@@ -480,6 +681,11 @@ impl Shown {
 
     fn value(&self, value: f64) -> f64 {
         self.conversion.map_or(value, |c| c.apply(value))
+    }
+
+    /// A value typed as shown, back in the INI's units.
+    fn unvalue(&self, shown: f64) -> f64 {
+        self.conversion.map_or(shown, |c| c.unapply(shown))
     }
 }
 

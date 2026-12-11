@@ -165,6 +165,47 @@ impl Selection {
     }
 }
 
+/// Why a typed cell value was not taken.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EntryError {
+    /// Not a number at all.
+    NotANumber,
+    /// A number the table cannot hold: outside its limits, in the units
+    /// they were checked in.
+    OutOfRange { lo: f64, hi: f64 },
+}
+
+/// A typed cell value: a plain number, with a comma accepted as the
+/// decimal point ("12,5"). Blank or anything else is [`EntryError::NotANumber`].
+pub fn parse_entry(text: &str) -> Result<f64, EntryError> {
+    let text = text.trim().replace(',', ".");
+    match text.parse::<f64>() {
+        Ok(v) if v.is_finite() => Ok(v),
+        _ => Err(EntryError::NotANumber),
+    }
+}
+
+/// `value` if it lies within `lo..=hi`, allowing for the rounding of a
+/// value converted from other units.
+pub fn check_range(value: f64, lo: f64, hi: f64) -> Result<f64, EntryError> {
+    let slack = (hi - lo).abs() * 1e-9;
+    if value < lo - slack || value > hi + slack {
+        Err(EntryError::OutOfRange { lo, hi })
+    } else {
+        Ok(value.clamp(lo.min(hi), hi.max(lo)))
+    }
+}
+
+/// Set every selected cell of `z` (row-major, `z[row][col]`) to `value`.
+/// Cells outside `z` are skipped.
+pub fn set_cells(z: &mut [Vec<f64>], selection: &Selection, value: f64) {
+    for (col, row) in selection.cells() {
+        if let Some(cell) = z.get_mut(row).and_then(|r| r.get_mut(col)) {
+            *cell = value;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,5 +267,34 @@ mod tests {
         assert_eq!(s.anchor, (1, 0));
         assert_eq!(s.focus, (3, 2));
         assert_eq!(s.clamped(2, 2).focus, (1, 1));
+    }
+
+    #[test]
+    fn typed_values_parse_with_either_decimal_mark() {
+        assert_eq!(parse_entry("12.5"), Ok(12.5));
+        assert_eq!(parse_entry(" 12,5 "), Ok(12.5));
+        assert_eq!(parse_entry("-3"), Ok(-3.0));
+        assert_eq!(parse_entry(""), Err(EntryError::NotANumber));
+        assert_eq!(parse_entry("abc"), Err(EntryError::NotANumber));
+        assert_eq!(parse_entry("inf"), Err(EntryError::NotANumber));
+    }
+
+    #[test]
+    fn values_outside_the_limits_are_refused_and_rounding_is_forgiven() {
+        assert_eq!(check_range(50.0, 0.0, 100.0), Ok(50.0));
+        assert_eq!(check_range(100.0, 0.0, 100.0), Ok(100.0));
+        assert_eq!(
+            check_range(100.5, 0.0, 100.0),
+            Err(EntryError::OutOfRange { lo: 0.0, hi: 100.0 })
+        );
+        // A value round-tripped through °F lands a hair past the limit.
+        assert_eq!(check_range(100.000_000_01, 0.0, 100.0), Ok(100.0));
+    }
+
+    #[test]
+    fn setting_a_selection_changes_only_its_cells() {
+        let mut z = vec![vec![0.0; 3]; 2];
+        set_cells(&mut z, &Selection::cell((1, 0)).extend_to((2, 1)), 7.0);
+        assert_eq!(z, vec![vec![0.0, 7.0, 7.0], vec![0.0, 7.0, 7.0]]);
     }
 }

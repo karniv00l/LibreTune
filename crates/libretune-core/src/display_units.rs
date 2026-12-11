@@ -248,6 +248,12 @@ impl Conversion {
         value * self.scale + self.offset
     }
 
+    /// The inverse of [`Conversion::apply`]: a value typed in the preferred
+    /// unit back into the INI's.
+    pub fn unapply(&self, value: f64) -> f64 {
+        (value - self.offset) / self.scale
+    }
+
     /// `digits` decimals in the INI's unit → decimals for the converted value.
     pub fn digits(&self, digits: u8) -> u8 {
         (i16::from(digits) + i16::from(self.extra_digits)).clamp(0, 4) as u8
@@ -322,6 +328,18 @@ mod tests {
     fn shown(prefs: UnitPrefs, value: f64, units: &str) -> (f64, &'static str) {
         let c = prefs.conversion(units).expect("a conversion");
         (c.apply(value), c.units)
+    }
+
+    #[test]
+    fn a_converted_value_typed_back_lands_on_the_ini_value() {
+        let prefs = UnitPrefs::imperial();
+        for (value, units) in [(90.0, "C"), (100.0, "kPa"), (14.7, "AFR")] {
+            if let Some(c) = prefs.conversion(units) {
+                assert!(close(c.unapply(c.apply(value)), value), "{units}");
+            }
+        }
+        let f = prefs.conversion("C").expect("°F");
+        assert!(close(f.unapply(212.0), 100.0));
     }
 
     #[test]

@@ -3,8 +3,9 @@
 //! states the design draws on top of it: selected, live, locked, modified,
 //! out of range.
 
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, Div, Hsla, SharedString};
+use gpui_kit::{div, px, Div, Entity, Hsla, SharedString};
 
 use crate::look::Lt;
 use crate::theme::text;
@@ -105,6 +106,28 @@ pub fn grid_corner(x_name: &str, y_name: &str, lt: &Lt) -> Div {
         .text_color(colors.faint)
         .child(line(x_name).text_right())
         .child(line(y_name))
+}
+
+/// A value cell being typed into (`.grid td.editing`): the cell's own
+/// size and number font, on the panel colour with an accent edge.
+pub fn grid_editor(input: &Entity<InputState>, lt: &Lt) -> Div {
+    let colors = lt.colors;
+    div()
+        .h(px(lt.metrics.row))
+        .px(px(6.))
+        .bg(colors.panel)
+        .border_1()
+        .border_color(colors.accent)
+        .child(
+            Input::new(input)
+                .appearance(false)
+                .h_full()
+                .px_0()
+                .font_family(text::NUM_FONT)
+                .text_size(lt.text(text::CELL))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(colors.cell_text),
+        )
 }
 
 /// A value cell (`.grid td`).
