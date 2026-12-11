@@ -129,8 +129,8 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Live channel cells (label, value, units) while connected; INI defaults or the user's selection — `hooks/useIniDefaultsLoader.ts` *(React: INI defaults may overwrite the saved selection)*
 - [ ] "Partial sync (n/total)" warning; tooltip lists the failed pages — `App.tsx`
 - [ ] Paging ‹ › with Alt+< / Alt+> *(React: pages only the static items, so it never does anything useful)*
-- [ ] Logging indicator: "Not logging", or a blinking dot with "Logging mm:ss" (polled every second)
-- [ ] App version, build id in the tooltip
+- [ ] Logging indicator: "Not logging", or a blinking dot with "Logging mm:ss" (polled every second) *(GPUI: built; the recording side shows once M6 can start a log)*
+- [ ] App version, build id in the tooltip *(GPUI: built; the id is the commit's date and hash, so a commit always gets the same one)*
 
 ### Appearance and app-wide settings
 - [ ] Settings dialog shell: tabs General / Appearance / ECU Definitions / Keyboard Shortcuts; Cancel / Apply / OK; footer "Saving… / Settings saved. / Some settings failed (details in tooltip)"; Esc closes — `components/tuner-ui/dialogs/SettingsDialog.tsx` *(changed: PLAN "Settings is a view of the app": a full view with sections General, Appearance, Connection, Units, Data logging, AutoTune, AI Assistant, Keyboard, ECU definitions; changes apply at once, so no Cancel/Apply/OK; Esc, ⌘W, ⌘, or ← close it. Built, waiting for the hand test)*

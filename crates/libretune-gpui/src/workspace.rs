@@ -35,7 +35,8 @@ use crate::look::{AppData, Lt};
 use crate::menu_tree::{self, Kind, Node};
 use crate::panes::{self, drop_zone, Axis, Edge, PaneId, Panes, Zone};
 use crate::readouts::{
-    channel_label, channel_readout, format_auto, gauge_readout, Level, RateMeter, Readout,
+    channel_label, channel_readout, format_auto, gauge_readout, logging_dot_lit, logging_label,
+    Level, RateMeter, Readout,
 };
 use crate::settings_model::Section;
 use crate::settings_view::SettingsView;
@@ -82,6 +83,8 @@ pub struct Workspace {
     tree: Entity<TreeState>,
     filter: Entity<InputState>,
     /// Folders open (the default) or closed, for the expand/collapse-all button.
+    /// Data logging: (recording, how long in ms), from `poll_logging`.
+    logging: Option<(bool, u64)>,
     /// Open sidebar folders (saved per project).
     open_folders: BTreeSet<String>,
     /// A layout save waiting for the window to stop moving.
@@ -162,6 +165,7 @@ impl Workspace {
         .detach();
         Self::listen(events, cx);
         Self::tick(cx);
+        Self::poll_logging(backend.clone(), cx);
         Self::start_demo(backend.clone(), cx);
         // The close button asks first, like Quit (#425).
         let this = cx.entity().downgrade();
@@ -191,6 +195,7 @@ impl Workspace {
             tree,
             filter,
             open_folders: BTreeSet::new(),
+            logging: None,
             layout_save: None,
             panes: Panes::default(),
             project_key: None,
@@ -233,6 +238,30 @@ impl Workspace {
                 .timer(Duration::from_millis(500))
                 .await;
             if this.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// Whether a data log is recording, and for how long: asked once a
+    /// second for the status bar.
+    fn poll_logging(backend: BackendHandle, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let logging = backend
+                .run(|b| async move { b.get_logging_status().await })
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .map(|s| (s.is_recording, s.duration_ms));
+            let updated = this.update(cx, |w, cx| {
+                if w.logging != logging {
+                    w.logging = logging;
+                    cx.notify();
+                }
+            });
+            if updated.is_err() {
                 break;
             }
         })
@@ -1586,7 +1615,35 @@ impl Workspace {
                     .font_family(text::NUM_FONT)
                     .child(format!("{rate} Hz")),
             )
-            .child(concat!("v", env!("CARGO_PKG_VERSION")))
+            .child({
+                let (recording, ms) = self.logging.unwrap_or((false, 0));
+                h_flex()
+                    .gap(px(6.))
+                    .when(recording, |l| {
+                        l.text_color(colors.text)
+                            .child(dot(if logging_dot_lit(recording, ms) {
+                                colors.danger
+                            } else {
+                                colors.danger.opacity(0.25)
+                            }))
+                    })
+                    .child(logging_label(recording, ms))
+            })
+            .child(
+                div()
+                    .id("app-version")
+                    .child(concat!("v", env!("CARGO_PKG_VERSION")))
+                    .tooltip(|window, cx| {
+                        Tooltip::new(concat!(
+                            "LibreTune v",
+                            env!("CARGO_PKG_VERSION"),
+                            " (build ",
+                            env!("LIBRETUNE_BUILD_ID"),
+                            ")"
+                        ))
+                        .build(window, cx)
+                    }),
+            )
     }
 }
 
