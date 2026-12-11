@@ -37,6 +37,9 @@ data folder, `LibreTuneProjects-gpui` in Documents), never the Tauri app's.
   `lt.css` (tested against it), backend bridge with coalesced realtime
   updates, the INI front page's gauges live from the demo ECU (INI titles,
   units, decimals, warning/danger colours), stream rate in the status bar.
+  After the first hand test: ⌘Q quits (native app menu), closing the
+  window quits, and text is one step larger (body 14, labels 13). M1 adds a
+  text-size setting on top.
 
 ## Look
 
@@ -52,7 +55,7 @@ system menu bar, or in the custom title bar on Windows and Linux.
 | # | What | Done when |
 |---|---|---|
 | M0 | Skeleton: window, theme from the design tokens, backend bridge (`Host` events become UI updates, coalesced to one per frame) | A window shows the project name and live RPM from the simulator |
-| M1 | App frame: native macOS menu bar / title-bar menus elsewhere, toolbar, sidebar tree from the INI with icons, tabs, status bar, theme settings | Every sidebar item opens something, even a placeholder |
+| M1 | App frame: native macOS menu bar / title-bar menus elsewhere, toolbar, sidebar tree from the INI with icons, tabs, status bar, theme settings (incl. text size) | Every sidebar item opens something, even a placeholder |
 | M2 | Table editor (VE first): heatmap, Set Equal / Scale / Interpolate / Smooth / Re-bin, copy/paste, keyboard, live cursor and trail, undo, burn, `.table` import/export, 2D curves | VE table edited against the simulator and burned |
 | M3 | INI dialogs: every field type, enable conditions, panels, indicator panels, synthesized `std_*` panels | Most of the sidebar tree works |
 | M4 | Dashboard: all 13 gauge types, `.dash` import, designer mode | The three default dashboards match today's |

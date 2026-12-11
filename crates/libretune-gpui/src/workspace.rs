@@ -12,7 +12,7 @@ use libretune_backend::types::ConnectionStatus;
 
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
 use crate::readouts::{channel_readout, gauge_readout, Level, RateMeter, Readout};
-use crate::theme::{Lt, Palette};
+use crate::theme::{text, Lt, Palette};
 
 /// Realtime stream interval asked of the backend, in milliseconds.
 const STREAM_INTERVAL_MS: u64 = 50;
@@ -120,15 +120,16 @@ impl Workspace {
             .bg(cx.theme().title_bar)
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("LibreTune"))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(ecu))
+            .text_size(px(text::BODY))
+            .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).child("LibreTune"))
+            .child(div().text_color(cx.theme().muted_foreground).child(ecu))
             .when(demo, |row| {
                 row.child(
                     div()
                         .px_2()
                         .py_0p5()
                         .rounded(px(5.))
-                        .text_xs()
+                        .text_size(px(text::CAPTION))
                         .bg(Palette::color(&format!("{}29", p.accent)))
                         .text_color(Palette::color(p.accent))
                         .child("Demo"),
@@ -156,7 +157,7 @@ impl Workspace {
                     .bg(Palette::color(p.panel))
                     .border_1()
                     .border_color(cx.theme().border)
-                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child(r.label))
+                    .child(div().text_size(px(text::LABEL)).text_color(cx.theme().muted_foreground).child(r.label))
                     .child(
                         h_flex()
                             .items_end()
@@ -173,7 +174,7 @@ impl Workspace {
                             .child(
                                 div()
                                     .pb(px(6.))
-                                    .text_sm()
+                                    .text_size(px(text::BODY))
                                     .text_color(cx.theme().muted_foreground)
                                     .child(r.units),
                             ),
@@ -190,13 +191,13 @@ impl Workspace {
             (None, false) => (p.faint, "Waiting for data".to_string()),
         };
         h_flex()
-            .h(px(26.))
+            .h(px(28.))
             .px_3()
             .gap_2()
             .bg(cx.theme().status_bar)
             .border_t_1()
             .border_color(cx.theme().border)
-            .text_xs()
+            .text_size(px(text::CAPTION))
             .text_color(cx.theme().muted_foreground)
             .child(div().size(px(7.)).rounded_full().bg(Palette::color(dot)))
             .child(text)

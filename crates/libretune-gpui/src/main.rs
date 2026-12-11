@@ -14,6 +14,8 @@ use crate::bridge::{BackendHandle, GpuiHost, Paths};
 use crate::theme::Appearance;
 use crate::workspace::Workspace;
 
+actions!(libretune, [Quit]);
+
 fn main() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -36,6 +38,18 @@ fn main() {
             },
         };
         theme::install(appearance, cx);
+
+        // M1 replaces this with the full app menus (File, Edit, View, Tools, Help).
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.set_menus(vec![Menu::new("LibreTune").items([MenuItem::action("Quit LibreTune", Quit)])]);
+        // One main window: closing it quits, as the Tauri app does.
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
 
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(720.)), cx)),

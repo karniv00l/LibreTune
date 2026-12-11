@@ -254,7 +254,7 @@ impl Palette {
             "themes": [{
                 "name": name,
                 "mode": if p.dark { "dark" } else { "light" },
-                "font.size": 13,
+                "font.size": text::BODY,
                 "mono_font.size": 13,
                 "radius": 6,
                 "radius.lg": 8,
@@ -265,6 +265,19 @@ impl Palette {
             serde_json::from_value(set).expect("the generated theme matches gpui-kit's schema");
         set.themes.remove(0)
     }
+}
+
+/// Text sizes in pixels, from `lt.css` (`--fs-body`, `.t-label`, ...).
+/// Use these, not gpui's rem helpers (`text_xs` is 12 px: too small).
+pub mod text {
+    /// Body text and controls (`--fs-body`).
+    pub const BODY: f32 = 14.0;
+    /// Field and readout labels (`.t-label`).
+    pub const LABEL: f32 = 13.0;
+    /// Captions, status bar, hints (`.t-caption`).
+    pub const CAPTION: f32 = 12.5;
+    /// Panel titles (`.t-title`).
+    pub const TITLE: f32 = 15.0;
 }
 
 /// The palette LibreTune's own views draw with. Set by [`install`].
@@ -369,7 +382,24 @@ mod tests {
         let day = GRAPHITE_DAY.theme_config("d");
         assert!(night.mode.is_dark());
         assert!(!day.mode.is_dark());
-        assert_eq!(night.font_size, Some(13.0));
+        assert_eq!(night.font_size, Some(text::BODY));
+    }
+
+    /// `property` (e.g. `font-size`) of the rule or token `selector` in lt.css, in px.
+    fn css_px(selector: &str, property: &str) -> f32 {
+        let css = include_str!("../../../docs/gpui/lt.css");
+        let start = css.find(selector).unwrap_or_else(|| panic!("{selector} in lt.css"));
+        let rest = &css[start..];
+        let at = rest.find(&format!("{property}:")).unwrap() + property.len() + 1;
+        rest[at..rest[at..].find("px").unwrap() + at].trim().parse().unwrap()
+    }
+
+    #[test]
+    fn text_sizes_are_lt_css() {
+        assert_eq!(text::BODY, css_px("--fs-body:", "--fs-body"));
+        assert_eq!(text::LABEL, css_px(".t-label{", "font-size"));
+        assert_eq!(text::CAPTION, css_px(".t-caption{", "font-size"));
+        assert_eq!(text::TITLE, css_px(".t-title{", "font-size"));
     }
 
     #[test]
