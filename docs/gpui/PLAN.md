@@ -70,6 +70,9 @@ data folder, `LibreTuneProjects-gpui` in Documents), never the Tauri app's.
   dragging its edge (180–420 px, double-click resets to 240), width and
   visibility are kept in `layout.json`, and the window's commands are
   app-level so ⌘\ / ⌃⌘S, ⌘W, ⌘, and Ctrl+Tab work wherever focus is.
+  Tabs scroll sideways when they overflow (the active one is brought into
+  view), reorder by drag and drop (drop on a tab to take its place, on the
+  empty end to move last), and close on middle-click.
 
 ## Look
 
