@@ -629,40 +629,52 @@ impl SettingsView {
                 )
         });
 
-        let groups = Group::ALL.into_iter().filter_map(|group| {
-            let rows: Vec<AnyElement> = keys::in_group(group)
-                .filter(|s| {
-                    let shown = hotkeys::keys(s, &custom)
-                        .iter()
-                        .map(|k| keys::display(k, os).to_lowercase())
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    let text = format!("{} {} {shown}", s.label.to_lowercase(), s.id);
-                    words.iter().all(|w| text.contains(w))
-                })
-                .map(|s| self.shortcut_row(s, &custom, os, lt, cx))
-                .collect();
-            (!rows.is_empty()).then(|| {
-                v_flex()
-                    .gap(px(2.))
-                    .child(
+        let groups: Vec<_> = Group::ALL
+            .into_iter()
+            .filter_map(|group| {
+                let rows: Vec<AnyElement> = keys::in_group(group)
+                    .filter(|s| {
+                        let shown = hotkeys::keys(s, &custom)
+                            .iter()
+                            .map(|k| keys::display(k, os).to_lowercase())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        let text = format!("{} {} {shown}", s.label.to_lowercase(), s.id);
+                        words.iter().all(|w| text.contains(w))
+                    })
+                    .enumerate()
+                    .map(|(n, s)| {
                         div()
-                            .pt(px(10.))
-                            .pb(px(4.))
-                            .text_size(lt.text(text::SMALL))
-                            .text_color(colors.muted)
-                            .child(group.label()),
-                    )
-                    .children(rows)
+                            .when(n > 0, |d| d.border_t_1().border_color(colors.border))
+                            .child(self.shortcut_row(s, &custom, os, lt, cx))
+                            .into_any_element()
+                    })
+                    .collect();
+                (!rows.is_empty()).then(|| {
+                    v_flex()
+                        .gap(px(8.))
+                        .pt(px(10.))
+                        .child(heading(group.label(), None, lt))
+                        .child(card(lt).children(rows))
+                })
             })
-        });
+            .collect();
+        let nothing_found = groups.is_empty();
         v_flex()
             .w_full()
-            .gap(px(8.))
+            .gap(px(10.))
             .children(clash)
             .children(clashes_note)
-            .child(Input::new(&self.key_filter).small().cleanable(true))
+            .child(search_field(&self.key_filter, lt))
             .children(groups)
+            .when(nothing_found, |page| {
+                page.child(
+                    div()
+                        .py(px(16.))
+                        .text_color(colors.muted)
+                        .child("No shortcut matches the search."),
+                )
+            })
     }
 
     fn shortcut_row(
@@ -678,74 +690,67 @@ impl SettingsView {
         let recording = self.recording == Some(id);
         let changed = hotkeys::is_changed(shortcut, custom);
         let keys_now = hotkeys::keys(shortcut, custom);
-        let shown = if recording {
-            "Press keys… (Esc cancels, ⌫ none)".to_string()
+        let faint = |t: &str| div().text_color(colors.faint).child(t.to_string());
+        let shown: AnyElement = if recording {
+            div()
+                .text_color(colors.accent)
+                .child("Press the new keys…")
+                .into_any_element()
         } else if keys_now.is_empty() {
-            "None".to_string()
+            faint("Not set").into_any_element()
         } else {
-            keys_now
-                .iter()
-                .map(|k| keys::display(k, os))
-                .collect::<Vec<_>>()
-                .join("  or  ")
+            let mut alternatives = h_flex().gap(px(6.));
+            for (n, k) in keys_now.iter().enumerate() {
+                if n > 0 {
+                    alternatives = alternatives.child(faint("or"));
+                }
+                alternatives = alternatives.child(keycaps(&keys::caps(k, os), lt));
+            }
+            alternatives.into_any_element()
         };
         h_flex()
-            .h(px(34.))
-            .px(px(8.))
-            .gap(px(10.))
-            .rounded(px(6.))
-            .hover(|s| s.bg(colors.raised))
+            .id(("shortcut", id_hash(id)))
+            .min_h(px(46.))
+            .px(px(14.))
+            .gap(px(12.))
+            .text_size(lt.text(text::BODY))
             .child(
                 h_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(8.))
+                    .gap(px(10.))
                     .child(div().truncate().child(shortcut.label))
-                    .when(changed, |r| {
-                        r.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(lt.text(text::SMALL))
-                                .text_color(colors.accent)
-                                .child("changed"),
-                        )
-                    })
-                    .children(shortcut.arrives.map(|m| {
-                        div()
-                            .flex_shrink_0()
-                            .text_size(lt.text(text::SMALL))
-                            .text_color(colors.faint)
-                            .child(format!("works {m}"))
-                    })),
+                    .when(changed, |r| r.child(tag("Changed", colors.accent, lt)))
+                    .children(
+                        shortcut
+                            .arrives
+                            .map(|m| tag(format!("Works {m}"), colors.faint, lt)),
+                    ),
             )
             .child(
-                div()
+                h_flex()
                     .id(("keys", id_hash(id)))
                     .flex_shrink_0()
+                    .min_h(px(32.))
                     .px(px(8.))
-                    .py(px(3.))
-                    .rounded(px(5.))
+                    .rounded(px(6.))
                     .border_1()
                     .border_color(if recording {
                         colors.accent
                     } else {
-                        colors.border
+                        gpui_kit::transparent_black()
                     })
-                    .bg(if recording {
-                        colors.accent_tint
-                    } else {
-                        colors.panel
-                    })
-                    .text_size(lt.text(text::CONTROL))
-                    .text_color(if keys_now.is_empty() && !recording {
-                        colors.faint
-                    } else {
-                        colors.text
-                    })
+                    .when(recording, |k| k.bg(colors.accent_tint))
+                    .hover(|k| k.bg(colors.raised))
                     .cursor_pointer()
                     .child(shown)
-                    .tooltip(|window, cx| {
-                        Tooltip::new("Click, then press the new keys").build(window, cx)
+                    .tooltip(move |window, cx| {
+                        let tip = if recording {
+                            "Esc cancels, Backspace clears"
+                        } else {
+                            "Click to change"
+                        };
+                        Tooltip::new(tip).build(window, cx)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.clash = None;
@@ -760,7 +765,7 @@ impl SettingsView {
             .child(
                 Button::new(("key-reset", id_hash(id)))
                     .ghost()
-                    .xsmall()
+                    .small()
                     .icon(Icon::new(IconName::Undo2))
                     .tooltip("Back to the default")
                     .disabled(!changed)
@@ -812,24 +817,17 @@ impl SettingsView {
                 let _ = workspace.update(cx, |w, cx| w.set_status_channels(list, cx));
             }
         };
-        let column = |title: String| {
-            v_flex().flex_1().min_w(px(240.)).gap(px(6.)).child(
-                div()
-                    .text_size(lt.text(text::SMALL))
-                    .text_color(colors.muted)
-                    .child(title),
-            )
+        let column = |title: &'static str, count: usize| {
+            v_flex().flex_1().min_w(px(260.)).gap(px(8.)).child(heading(
+                title,
+                Some(count.to_string()),
+                lt,
+            ))
         };
-        let list_box = |id: &'static str| {
-            v_flex()
-                .id(id)
-                .max_h(px(260.))
-                .overflow_y_scroll()
-                .p(px(4.))
-                .rounded(px(8.))
-                .bg(colors.panel)
-                .border_1()
-                .border_color(colors.border)
+        // The shown list also spans the search box's height, so both lists
+        // end level.
+        let list_box = |id: &'static str, height: f32| {
+            card(lt).id(id).h(px(height)).overflow_y_scroll().p(px(4.))
         };
         let name_cell = |title: String, name: Option<String>| {
             h_flex()
@@ -849,11 +847,11 @@ impl SettingsView {
             h_flex()
                 .id(id)
                 .flex_shrink_0()
-                .h(px(30.))
-                .px(px(8.))
+                .h(px(36.))
+                .px(px(10.))
                 .gap(px(4.))
-                .rounded(px(5.))
-                .text_size(lt.text(text::CONTROL))
+                .rounded(px(6.))
+                .text_size(lt.text(text::BODY))
                 .hover(|s| s.bg(colors.raised))
         };
 
@@ -870,7 +868,7 @@ impl SettingsView {
                 let set = set.clone();
                 Button::new((id, i))
                     .ghost()
-                    .xsmall()
+                    .small()
                     .icon(Icon::new(icon))
                     .tooltip(tip)
                     .disabled(!enabled)
@@ -912,7 +910,7 @@ impl SettingsView {
                 .child(
                     Button::new(("add", i))
                         .ghost()
-                        .xsmall()
+                        .small()
                         .icon(Icon::new(IconName::Plus))
                         .tooltip("Add to the status bar")
                         .disabled(full)
@@ -925,30 +923,54 @@ impl SettingsView {
             .items_start()
             .gap(px(16.))
             .child(
-                column(format!("Shown ({})", chosen.len())).child(
-                    list_box("chosen-channels").children(chosen_rows).when(
-                        chosen.is_empty(),
-                        |l| {
+                column("Shown", chosen.len()).child(
+                    list_box("chosen-channels", 364.)
+                        .children(chosen_rows)
+                        .when(chosen.is_empty(), |l| {
                             l.child(
                                 div()
-                                    .p(px(8.))
+                                    .p(px(10.))
                                     .text_color(colors.muted)
-                                    .child("None yet: add some on the right."),
+                                    .child("None yet: add some from the list beside."),
                             )
-                        },
-                    ),
+                        }),
                 ),
             )
             .child(
-                column(if full {
-                    format!("The status bar is full ({} channels)", status_channels::MAX)
-                } else if listed < addable_count {
-                    format!("{addable_count} available, {listed} listed: search to find the rest")
-                } else {
-                    format!("{addable_count} available")
-                })
-                .child(Input::new(&self.channel_search).small().cleanable(true))
-                .child(list_box("addable-channels").children(addable_rows)),
+                column("Available", addable_count)
+                    .child(search_field(&self.channel_search, lt))
+                    .child(
+                        list_box("addable-channels", 320.)
+                            .children(addable_rows)
+                            .when(listed == 0, |l| {
+                                l.child(
+                                    div()
+                                        .p(px(10.))
+                                        .text_color(colors.muted)
+                                        .child("No channel matches the search."),
+                                )
+                            }),
+                    )
+                    .children(
+                        if full {
+                            Some(format!(
+                                "The status bar is full: it shows at most {} channels.",
+                                status_channels::MAX
+                            ))
+                        } else if listed < addable_count {
+                            Some(format!(
+                                "Showing the first {listed}: search to find the rest."
+                            ))
+                        } else {
+                            None
+                        }
+                        .map(|t| {
+                            div()
+                                .text_size(lt.text(text::CAPTION))
+                                .text_color(colors.muted)
+                                .child(t)
+                        }),
+                    ),
             )
     }
 }
@@ -1289,6 +1311,104 @@ fn hex(color: Hsla) -> String {
     let c: Rgba = color.into();
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     format!("#{:02X}{:02X}{:02X}", byte(c.r), byte(c.g), byte(c.b))
+}
+
+/// A filter box: a full-size field with a search icon.
+fn search_field(state: &Entity<InputState>, lt: &Lt) -> impl IntoElement {
+    let colors = lt.colors;
+    h_flex()
+        .w_full()
+        .h(px(36.))
+        .pl(px(12.))
+        .pr(px(4.))
+        .gap(px(8.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.bg)
+        .text_size(lt.text(text::BODY))
+        .child(
+            Icon::empty()
+                .path(icon::SEARCH)
+                .size(px(15.))
+                .text_color(colors.faint),
+        )
+        .child(
+            Input::new(state)
+                .appearance(false)
+                .cleanable(true)
+                .h(px(34.))
+                .flex_1(),
+        )
+}
+
+/// A heading over a group of rows, with an optional count beside it.
+fn heading(title: impl Into<SharedString>, count: Option<String>, lt: &Lt) -> impl IntoElement {
+    h_flex()
+        .gap(px(8.))
+        .items_baseline()
+        .child(
+            div()
+                .text_size(lt.text(text::TITLE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(lt.colors.text)
+                .child(title.into()),
+        )
+        .children(count.map(|c| {
+            div()
+                .text_size(lt.text(text::BODY))
+                .text_color(lt.colors.faint)
+                .child(c)
+        }))
+}
+
+/// A bordered card holding rows; rows after the first get a divider.
+fn card(lt: &Lt) -> Div {
+    v_flex()
+        .w_full()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(lt.colors.border)
+        .bg(lt.colors.panel)
+        .overflow_hidden()
+}
+
+/// A small label beside a row's title ("Changed", "Works in M2").
+fn tag(text: impl Into<SharedString>, color: Hsla, lt: &Lt) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .px(px(7.))
+        .py(px(1.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(lt.colors.border)
+        .text_size(lt.text(text::SMALL))
+        .text_color(color)
+        .child(text.into())
+}
+
+/// Keys as keycaps; keystrokes of a sequence are spaced apart.
+fn keycaps(strokes: &[Vec<String>], lt: &Lt) -> impl IntoElement {
+    let colors = lt.colors;
+    h_flex().gap(px(8.)).children(strokes.iter().map(|caps| {
+        h_flex().gap(px(4.)).children(caps.iter().map(|cap| {
+            div()
+                .min_w(px(26.))
+                .h(px(26.))
+                .px(px(7.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .border_1()
+                .border_b_2()
+                .border_color(colors.border)
+                .bg(colors.raised)
+                .text_size(lt.text(text::CONTROL))
+                .text_color(colors.text)
+                .child(cap.clone())
+        }))
+    }))
 }
 
 /// A number for a shortcut id, for element ids.

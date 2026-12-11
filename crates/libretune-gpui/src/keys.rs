@@ -170,6 +170,63 @@ pub fn display(keys: &str, os: OperatingSystem) -> String {
         .join(" ")
 }
 
+/// Keys as keycaps, one list per keystroke: `["⌘", "⇧", "S"]` on macOS,
+/// `["Ctrl", "Shift", "S"]` elsewhere.
+pub fn caps(keys: &str, os: OperatingSystem) -> Vec<Vec<String>> {
+    let mac = os == OperatingSystem::Mac;
+    keys.split_whitespace()
+        .map(|stroke| {
+            let Ok(k) = Keystroke::parse_with_os(stroke, os) else {
+                return vec![stroke.to_string()];
+            };
+            let m = &k.modifiers;
+            let mut caps: Vec<String> = [
+                (m.control, "⌃", "Ctrl"),
+                (m.alt, "⌥", "Alt"),
+                (m.shift, "⇧", "Shift"),
+                (m.platform, "⌘", "Super"),
+                (m.function, "fn", "Fn"),
+            ]
+            .into_iter()
+            .filter(|(on, ..)| *on)
+            .map(|(_, mac_cap, other)| if mac { mac_cap } else { other }.to_string())
+            .collect();
+            caps.push(key_cap(&k.key, mac));
+            caps
+        })
+        .collect()
+}
+
+fn key_cap(key: &str, mac: bool) -> String {
+    let named = match key {
+        "tab" => Some(("⇥", "Tab")),
+        "enter" => Some(("↩", "Enter")),
+        "escape" => Some(("Esc", "Esc")),
+        "backspace" => Some(("⌫", "Backspace")),
+        "delete" => Some(("⌦", "Delete")),
+        "space" => Some(("Space", "Space")),
+        "left" => Some(("←", "←")),
+        "right" => Some(("→", "→")),
+        "up" => Some(("↑", "↑")),
+        "down" => Some(("↓", "↓")),
+        "pageup" => Some(("PgUp", "PgUp")),
+        "pagedown" => Some(("PgDn", "PgDn")),
+        "home" => Some(("Home", "Home")),
+        "end" => Some(("End", "End")),
+        _ => None,
+    };
+    match named {
+        Some((m, o)) => if mac { m } else { o }.to_string(),
+        None => {
+            let mut c = key.chars();
+            match c.next() {
+                Some(first) => first.to_uppercase().chain(c).collect(),
+                None => String::new(),
+            }
+        }
+    }
+}
+
 /// A pressed key, written the platform-neutral way the settings keep:
 /// ⌘ on macOS (Ctrl elsewhere) becomes `secondary`.
 pub fn recorded(keystroke: &Keystroke, os: OperatingSystem) -> String {
@@ -201,5 +258,10 @@ mod tests {
         assert_eq!(recorded(&stroke, linux), "secondary-tab");
         assert_eq!(display("secondary-shift-s", mac), "⌘⇧S");
         assert_eq!(display("secondary-b", linux), "ctrl-B");
+        assert_eq!(caps("secondary-shift-s", mac), [["⇧", "⌘", "S"]]);
+        assert_eq!(caps("secondary-shift-s", linux), [["Ctrl", "Shift", "S"]]);
+        assert_eq!(caps("ctrl-tab", mac), [["⌃", "⇥"]]);
+        assert_eq!(caps("/", linux), [["/"]]);
+        assert_eq!(caps("secondary-k secondary-s", linux).len(), 2);
     }
 }
