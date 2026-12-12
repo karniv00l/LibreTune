@@ -100,6 +100,9 @@ pub enum Setting {
     LiveColor,
     TrailColor,
     TrailFade,
+    LargeChange,
+    LargeAbs,
+    LargePercent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +233,27 @@ pub const TOPICS: &[Topic] = &[
         "How long each point of the trail stays.",
         "fade seconds history time",
         Some(T::TrailFade),
+    ),
+    topic(
+        S::Tables,
+        "Warn on large changes",
+        "Say so under the table when a change moves cells a lot, to catch a mistyped amount.",
+        "alert large change threshold warning confirm",
+        Some(T::LargeChange),
+    ),
+    topic(
+        S::Tables,
+        "Large change: by at least",
+        "In the table's own units.",
+        "alert threshold absolute delta",
+        Some(T::LargeAbs),
+    ),
+    topic(
+        S::Tables,
+        "Large change: or by at least",
+        "Of what the cell was.",
+        "alert threshold percent",
+        Some(T::LargePercent),
     ),
     topic(
         S::Connection,

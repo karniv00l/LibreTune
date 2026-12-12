@@ -202,7 +202,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Esc on a selection resets those cells to their values when the editor opened ("Reset to Original") — `tuner-ui/TableEditor.tsx`
 - [ ] Every edit is written to ECU RAM at once (`update_table_data`); failures show a toast — `tables/TableEditor2D.tsx` *(GPUI: the cells change at once, a refused write puts them back and says why under the grid; then the table is read back; built, waiting for the hand test)*
 - [ ] Results checked against the INI min/max — `utils/tableAdjustInput.ts` *(GPUI: typed values are refused outside them (core `table_grid::check_range`); steps and operations stop at them and say how many cells did; built, waiting for the hand test)*
-- [ ] Large-change warning toast (thresholds from settings) — `tables/TableEditor2D.tsx`
+- [ ] Large-change warning toast (thresholds from settings) — `tables/TableEditor2D.tsx` *(GPUI: not a toast: a warning line under the grid ("Large change in 12 cells: up to 20.88 % (50 % of the value)"), core `large_change` with React's rule (either threshold); not for Generate; built, waiting for the hand test)*
 
 ### Operations (toolbar, keys, context menu) — `tables/TableToolbar.tsx`, `tuner-ui/table-editor/TableToolbar.tsx`, `tables/TableEditor2D.tsx`
 - [ ] Set Equal (=): average of the selection (`set_cells_equal`); also "Set Value…" to type a value *(GPUI: `=` or the toolbar's Set Equal opens the cell editor on the selection's average, Enter sets every selected cell to it or to what is typed over it; built, waiting for the hand test)*
@@ -246,9 +246,9 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Live cursor colour (`table_cursor_color`, #00ff00) *(GPUI: six swatches (the theme's, green, yellow, cyan, magenta, orange) instead of a free colour picker; curves use it too; built, waiting for the hand test)*
 - [ ] Trail colour (`table_trail_color`, #4A90E2) *(GPUI: the same swatches; built, waiting for the hand test)*
 - [ ] Trail fade time in seconds, 0 = never (`table_trail_fade_sec`, 8) *(GPUI: 4 s / 8 s / 15 s / 30 s / Never instead of a number; built, waiting for the hand test)*
-- [ ] Warn on large table changes (`alert_large_change_enabled`)
-- [ ] Absolute change threshold (`alert_large_change_abs`, 5)
-- [ ] Percent change threshold (`alert_large_change_percent`, 10)
+- [ ] Warn on large table changes (`alert_large_change_enabled`) *(GPUI: Settings › Tables, Off / On; built, waiting for the hand test)*
+- [ ] Absolute change threshold (`alert_large_change_abs`, 5) *(GPUI: presets 1 / 2 / 5 / 10 / 20; built, waiting for the hand test)*
+- [ ] Percent change threshold (`alert_large_change_percent`, 10) *(GPUI: presets 5 / 10 / 20 / 50 %; built, waiting for the hand test)*
 
 ### Burn
 - [ ] Burn dialog: not-connected warning or explanation; pin-conflict check (`check_pin_conflicts`) listing pins with an "I understand — burn anyway" checkbox; success / error text (`burn_to_ecu`) — `components/tuner-ui/dialogs/BurnDialog.tsx` *(GPUI: no dialog: Burn (title bar, ⌘B, Edit menu) burns at once, dimmed with no ECU; pins used twice ask first, listing them, Cancel / Burn Anyway; a toast when done, a dialog with the reason when not. The demo's false pin conflict is fixed in #431; built, waiting for the hand test)*

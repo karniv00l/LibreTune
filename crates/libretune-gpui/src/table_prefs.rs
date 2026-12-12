@@ -17,6 +17,11 @@ pub struct TablePrefs {
     pub trail: String,
     /// Seconds a trail point lasts; 0 keeps them all.
     pub fade: f64,
+    /// Warn when a change moves cells by `alert_abs` (the table's units)
+    /// or `alert_percent` % or more.
+    pub alert: bool,
+    pub alert_abs: f64,
+    pub alert_percent: f64,
 }
 
 impl Default for TablePrefs {
@@ -26,6 +31,9 @@ impl Default for TablePrefs {
             cursor: String::new(),
             trail: String::new(),
             fade: 8.0,
+            alert: true,
+            alert_abs: 5.0,
+            alert_percent: 10.0,
         }
     }
 }
@@ -40,6 +48,18 @@ pub const FADES: [(&str, f64); 5] = [
     ("30 s", 30.0),
     ("Never", 0.0),
 ];
+
+/// The large-change thresholds offered: absolute (in the table's own
+/// units) and percent.
+pub const ALERT_ABS: [(&str, f64); 5] = [
+    ("1", 1.0),
+    ("2", 2.0),
+    ("5", 5.0),
+    ("10", 10.0),
+    ("20", 20.0),
+];
+pub const ALERT_PERCENT: [(&str, f64); 4] =
+    [("5 %", 5.0), ("10 %", 10.0), ("20 %", 20.0), ("50 %", 50.0)];
 
 /// The colours offered for the live cell and the trail; `None` is the
 /// theme's.
@@ -63,6 +83,9 @@ impl TablePrefs {
             cursor: s.table_cursor_color.trim().to_string(),
             trail: s.table_trail_color.trim().to_string(),
             fade: s.table_trail_fade_sec.max(0.0),
+            alert: s.alert_large_change_enabled,
+            alert_abs: s.alert_large_change_abs,
+            alert_percent: s.alert_large_change_percent,
         }
     }
 

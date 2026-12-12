@@ -142,6 +142,8 @@ pub struct TableView {
     problem: Option<String>,
     /// What the last file action did (saved, loaded), under the grid.
     notice: Option<String>,
+    /// The last change moved cells a lot (Settings › Tables).
+    warning: Option<String>,
     /// The generator the table can be seeded with (⋯ › Generate…).
     generator: Option<crate::table_dialogs::Generator>,
     /// Debug: LIBRETUNE_DEBUG_TABLE_EDIT=<text> types <text> into the
@@ -271,6 +273,7 @@ impl TableView {
             last_amounts: ("1".into(), "0".into()),
             problem: None,
             notice: None,
+            warning: None,
             generator: None,
             #[cfg(debug_assertions)]
             debug_edit: std::env::var("LIBRETUNE_DEBUG_TABLE_EDIT").ok(),
@@ -1484,6 +1487,8 @@ impl TableView {
                         }
                         stopped
                     });
+                    // A full reseed: meant to move everything.
+                    this.warning = None;
                     this.notice = Some("Generated".into());
                     cx.notify();
                 }
@@ -1771,6 +1776,30 @@ impl TableView {
             cx.notify();
             return;
         }
+        let prefs = crate::table_prefs::TablePrefs::get(cx);
+        self.warning =
+            prefs
+                .alert
+                .then(|| {
+                    table_grid::large_change(
+                        &before,
+                        &data.z_values,
+                        prefs.alert_abs,
+                        prefs.alert_percent,
+                    )
+                })
+                .flatten()
+                .map(|l| {
+                    let z = Shown::new(&data.z_format, &Units::get(cx));
+                    format!(
+                    "Large change in {} {}: up to {}{} ({:.0} % of the value). Undo takes it back.",
+                    l.cells,
+                    if l.cells == 1 { "cell" } else { "cells" },
+                    table_grid::bin_label(z.value(l.max_abs) - z.value(0.0), z.digits),
+                    if z.units.is_empty() { String::new() } else { format!(" {}", z.units) },
+                    l.max_percent.min(9999.0),
+                )
+                });
         if record || !self.history.can_undo() {
             self.history.record(before);
         }
@@ -1802,6 +1831,7 @@ impl TableView {
         };
         data.z_values = values;
         self.problem = None;
+        self.warning = None;
         self.last_step = None;
         self.write(cx);
     }
@@ -2540,10 +2570,11 @@ impl TableView {
             .text_size(lt.text(text::SMALL))
             .text_color(lt.colors.muted)
             .child(parts.join("  ·  "));
-        let (message, color) = match (&self.problem, &self.notice) {
-            (Some(problem), _) => (Some(problem.clone()), lt.colors.danger),
-            (None, Some(notice)) => (Some(notice.clone()), lt.colors.muted),
-            (None, None) => (None, lt.colors.muted),
+        let (message, color) = match (&self.problem, &self.warning, &self.notice) {
+            (Some(problem), _, _) => (Some(problem.clone()), lt.colors.danger),
+            (None, Some(warning), _) => (Some(warning.clone()), lt.colors.warn),
+            (None, None, Some(notice)) => (Some(notice.clone()), lt.colors.muted),
+            (None, None, None) => (None, lt.colors.muted),
         };
         match message {
             Some(message) => div().flex().flex_col().gap(px(4.)).child(line).child(

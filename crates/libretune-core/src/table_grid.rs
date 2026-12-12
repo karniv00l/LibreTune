@@ -657,6 +657,42 @@ pub fn even_bins(first: f64, last: f64, count: usize, digits: u8) -> Vec<f64> {
     }
 }
 
+/// Cells a change moved a lot: by `abs` or more, or by `percent` or more
+/// of what they were (a value of 0 counts as a tiny one, so any move from 0
+/// is large in percent).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LargeChange {
+    pub cells: usize,
+    /// The largest move, and the largest in percent.
+    pub max_abs: f64,
+    pub max_percent: f64,
+}
+
+pub fn large_change(
+    before: &[Vec<f64>],
+    after: &[Vec<f64>],
+    abs: f64,
+    percent: f64,
+) -> Option<LargeChange> {
+    let mut found = LargeChange {
+        cells: 0,
+        max_abs: 0.0,
+        max_percent: 0.0,
+    };
+    for (was_row, now_row) in before.iter().zip(after) {
+        for (&was, &now) in was_row.iter().zip(now_row) {
+            let moved = (now - was).abs();
+            let pct = moved / was.abs().max(1e-6) * 100.0;
+            if moved > 0.0 && (moved >= abs || pct >= percent) {
+                found.cells += 1;
+                found.max_abs = found.max_abs.max(moved);
+                found.max_percent = found.max_percent.max(pct);
+            }
+        }
+    }
+    (found.cells > 0).then_some(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1025,5 +1061,17 @@ mod tests {
         assert_eq!(even_bins(0.0, 1.0, 4, 2), vec![0.0, 0.33, 0.67, 1.0]);
         assert_eq!(even_bins(7.0, 9.0, 1, 0), vec![7.0]);
         assert!(even_bins(0.0, 1.0, 0, 0).is_empty());
+    }
+
+    #[test]
+    fn large_changes_trip_either_threshold() {
+        let before = vec![vec![50.0, 50.0, 0.0]];
+        assert_eq!(large_change(&before, &before, 5.0, 10.0), None);
+        let small = vec![vec![52.0, 50.0, 0.0]];
+        assert_eq!(large_change(&before, &small, 5.0, 10.0), None);
+        let big = vec![vec![56.0, 50.0, 0.5]];
+        let found = large_change(&before, &big, 5.0, 10.0).unwrap();
+        assert_eq!(found.cells, 2, "6 over 5 absolute, and any move from 0");
+        assert_eq!(found.max_abs, 6.0);
     }
 }

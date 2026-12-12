@@ -571,6 +571,71 @@ impl SettingsView {
                     None,
                 )
             }
+            Setting::LargeChange => {
+                let backend = self.backend(cx);
+                (
+                    segmented(
+                        "large-change",
+                        vec![("Off", false), ("On", true)],
+                        TablePrefs::get(cx).alert,
+                        lt,
+                        move |on, cx| {
+                            if let Some(b) = &backend {
+                                table_prefs::change(
+                                    b,
+                                    "alert_large_change_enabled",
+                                    on.to_string(),
+                                    cx,
+                                    |p| p.alert = on,
+                                );
+                            }
+                        },
+                    )
+                    .into_any_element(),
+                    None,
+                )
+            }
+            Setting::LargeAbs | Setting::LargePercent => {
+                let backend = self.backend(cx);
+                let abs = topic.setting == Some(Setting::LargeAbs);
+                let prefs = TablePrefs::get(cx);
+                let (choices, now): (&[(&'static str, f64)], f64) = if abs {
+                    (&table_prefs::ALERT_ABS, prefs.alert_abs)
+                } else {
+                    (&table_prefs::ALERT_PERCENT, prefs.alert_percent)
+                };
+                let picked = choices
+                    .iter()
+                    .map(|(_, v)| *v)
+                    .min_by(|a, b| (a - now).abs().total_cmp(&(b - now).abs()))
+                    .unwrap_or(now);
+                (
+                    segmented(
+                        if abs { "large-abs" } else { "large-percent" },
+                        choices.iter().map(|(l, v)| (*l, Fade(*v))).collect(),
+                        Fade(picked),
+                        lt,
+                        move |Fade(v), cx| {
+                            if let Some(b) = &backend {
+                                let key = if abs {
+                                    "alert_large_change_abs"
+                                } else {
+                                    "alert_large_change_percent"
+                                };
+                                table_prefs::change(b, key, v.to_string(), cx, |p| {
+                                    if abs {
+                                        p.alert_abs = v
+                                    } else {
+                                        p.alert_percent = v
+                                    }
+                                });
+                            }
+                        },
+                    )
+                    .into_any_element(),
+                    None,
+                )
+            }
             Setting::Sidebar => {
                 let side = self
                     .workspace
@@ -1104,7 +1169,8 @@ impl Render for SettingsView {
     }
 }
 
-/// A trail fade in seconds, as a segmented control's value.
+/// A number (a trail fade in seconds, a threshold) as a segmented
+/// control's value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Fade(f64);
 
