@@ -89,7 +89,7 @@ pub fn load(backend: &BackendHandle, cx: &mut App) {
     let read = backend.run(|b| async move { b.get_settings().await.ok() });
     cx.spawn(async move |cx| {
         if let Ok(Some(settings)) = read.await {
-            let _ = cx.update(|cx| cx.set_global(TablePrefs::from_settings(&settings)));
+            cx.update(|cx| cx.set_global(TablePrefs::from_settings(&settings)));
         }
     })
     .detach();
