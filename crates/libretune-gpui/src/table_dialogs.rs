@@ -584,3 +584,120 @@ impl Render for GenerateForm {
         }))
     }
 }
+
+/// Set table size: the columns and rows of a table the INI lets resize,
+/// within its limits and cell budget.
+pub struct SizeForm {
+    info: libretune_core::dynamic_table::TableSizeInfo,
+    cols: Entity<InputState>,
+    rows: Entity<InputState>,
+    problem: Option<String>,
+}
+
+impl SizeForm {
+    pub fn new(
+        dto: &libretune_backend::table_internals::TableSizeInfoDto,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut field = |n: usize| {
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value(n.to_string())
+                    .validate(|text, _| text.chars().all(|c| c.is_ascii_digit()))
+            })
+        };
+        Self {
+            cols: field(dto.active_cols),
+            rows: field(dto.active_rows),
+            info: libretune_core::dynamic_table::TableSizeInfo {
+                cols_const: dto.cols_const.clone(),
+                rows_const: dto.rows_const.clone(),
+                min_cols: dto.min_cols,
+                max_cols: dto.max_cols,
+                min_rows: dto.min_rows,
+                max_rows: dto.max_rows,
+                max_elements: dto.max_elements,
+                active_cols: dto.active_cols,
+                active_rows: dto.active_rows,
+            },
+            problem: None,
+        }
+    }
+
+    /// The (columns, rows) typed, if the table can take them.
+    pub fn checked(&mut self, cx: &mut Context<Self>) -> Option<(usize, usize)> {
+        let read = |i: &Entity<InputState>| i.read(cx).value().trim().parse::<usize>().ok();
+        let result = match (read(&self.cols), read(&self.rows)) {
+            (Some(c), Some(r)) => self.info.allows(c, r).map(|_| (c, r)),
+            _ => Err("Enter whole numbers of columns and rows".to_string()),
+        };
+        match result {
+            Ok(size) => Some(size),
+            Err(p) => {
+                self.problem = Some(p);
+                cx.notify();
+                None
+            }
+        }
+    }
+}
+
+impl Render for SizeForm {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let lt = Lt::get(cx).clone();
+        let colors = lt.colors;
+        let i = &self.info;
+        let field = |label: &'static str, input: &Entity<InputState>, range: String| {
+            let focused = input.read(cx).focus_handle(cx).is_focused(window);
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.))
+                .child(div().w(px(90.)).text_color(colors.muted).child(label))
+                .child(div().w(px(120.)).child(number_field(
+                    input,
+                    SharedString::default(),
+                    focused,
+                    &lt,
+                )))
+                .child(
+                    div()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.muted)
+                        .child(range),
+                )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(field(
+                "Columns",
+                &self.cols,
+                format!("{} to {}", i.min_cols, i.max_cols),
+            ))
+            .child(field(
+                "Rows",
+                &self.rows,
+                format!("{} to {}", i.min_rows, i.max_rows),
+            ))
+            .child(
+                div()
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.muted)
+                    .child(format!(
+                        "At most {} cells in all. Tables that share this size change with it. \
+                         Resizing can't be undone.",
+                        i.max_elements
+                    )),
+            )
+            .children(self.problem.clone().map(|p| {
+                div()
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.danger)
+                    .child(p)
+            }))
+    }
+}

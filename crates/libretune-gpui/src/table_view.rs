@@ -1496,6 +1496,85 @@ impl TableView {
         .detach();
     }
 
+    /// Set table size…: new columns and rows, for a table the INI lets
+    /// resize.
+    fn open_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::component::WindowExt as _;
+        let Some(data) = &self.data else {
+            return;
+        };
+        let Some(info) = data.size_info.clone().filter(|i| i.resizable) else {
+            return;
+        };
+        let title = format!("Size of {}", data.title);
+        let form = cx.new(|cx| crate::table_dialogs::SizeForm::new(&info, window, cx));
+        let this = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (form, this) = (form.clone(), this.clone());
+            dialog
+                .w(px(480.))
+                .title(title.clone())
+                .child(form.clone())
+                .footer(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(
+                            button("size-cancel", "Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(primary_button("size-apply", "Apply").on_click(
+                            move |_, window, cx| {
+                                let Some((cols, rows)) = form.update(cx, |f, cx| f.checked(cx))
+                                else {
+                                    return;
+                                };
+                                let _ = this.update(cx, |this, cx| this.resize(cols, rows, cx));
+                                window.close_dialog(cx);
+                            },
+                        )),
+                )
+        });
+    }
+
+    /// Resize the table (and those sharing its size). Not undoable.
+    fn resize(&mut self, cols: usize, rows: usize, cx: &mut Context<Self>) {
+        let Some(data) = &self.data else {
+            return;
+        };
+        let name = data.name.clone();
+        let done = self.backend.run(move |b| async move {
+            b.resize_table_size(name, cols, rows)
+                .await
+                .map_err(|e| e.to_string())
+        });
+        self.generation += 1;
+        cx.spawn(async move |this, cx| {
+            let result = done.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(data) => {
+                        this.history = History::default();
+                        this.confirmed = Some((data.z_values.clone(), this.history.clone()));
+                        let (c, r) = size(&data);
+                        this.selection = this.selection.clone().clamped(c, r);
+                        this.data = Some(data);
+                        this.generation += 1;
+                        this.problem = None;
+                        this.notice = Some(format!("Now {cols} × {rows}"));
+                        cx.emit(TableEvent::History);
+                        cx.emit(TableEvent::Written);
+                    }
+                    Err(e) => this.problem = Some(format!("Couldn't resize the table: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Give the table new bins (and its values moved onto them, or kept).
     /// Not undoable: the history starts again.
     fn rebin(&mut self, rebin: crate::table_dialogs::Rebin, cx: &mut Context<Self>) {
@@ -2368,6 +2447,7 @@ impl TableView {
                 let this = cx.entity().downgrade();
                 let lt = lt.clone();
                 let can_generate = self.generator.is_some();
+                let can_resize = data.size_info.as_ref().is_some_and(|i| i.resizable);
                 crate::ui::icon_button(
                     "table-more",
                     gpui_kit::component::IconName::Ellipsis,
@@ -2393,6 +2473,14 @@ impl TableView {
                             menu_row_keyed("Re-bin…", None, &lt).on_click(move |_, window, cx| {
                                 let _ = this.update(cx, |view, cx| view.open_rebin(window, cx));
                             })
+                        })
+                        .when(can_resize, |popup| {
+                            let this = this.clone();
+                            popup.item(menu_row_keyed("Set Table Size…", None, &lt).on_click(
+                                move |_, window, cx| {
+                                    let _ = this.update(cx, |view, cx| view.open_size(window, cx));
+                                },
+                            ))
                         })
                         .when(can_generate, |popup| {
                             let this = this.clone();
