@@ -22,6 +22,9 @@ pub struct DialogPage {
     /// A help link from the dialog's `topicHelp`.
     pub topic_help: Option<String>,
     pub body: Panel,
+    /// The constants the page's lights read, with their values (the live
+    /// channels come from the stream).
+    pub constants: HashMap<String, f64>,
 }
 
 /// A dialog or a panel inside one.
@@ -53,15 +56,23 @@ pub enum Item {
         name: String,
         title: String,
     },
-    /// A live output channel (`runtimeValue`).
+    /// A live output channel (`runtimeValue`), in the channel's units.
     Live {
         label: String,
         channel: String,
+        units: String,
     },
-    Indicator {
-        expression: String,
-        off: String,
-        on: String,
+    /// One light (`indicator`).
+    Indicator(Light),
+    /// An `indicatorPanel`: lights in `columns` columns.
+    Lights {
+        columns: u8,
+        lights: Vec<Light>,
+    },
+    /// A `readoutPanel`: live values in `columns` columns.
+    Readouts {
+        columns: u8,
+        readouts: Vec<Readout>,
     },
     Command {
         label: String,
@@ -74,6 +85,49 @@ pub enum Item {
         what: String,
         name: String,
     },
+}
+
+/// An on/off light: lit while `expression` (over live channels and the
+/// page's constants) holds.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Light {
+    pub expression: String,
+    pub off: String,
+    pub on: String,
+    pub off_tone: Tone,
+    pub on_tone: Tone,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Readout {
+    pub channel: String,
+    pub title: String,
+    pub units: String,
+    pub digits: u8,
+}
+
+/// What an INI colour means on a light, in the theme's terms.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub enum Tone {
+    Plain,
+    Ok,
+    Warn,
+    Danger,
+    Accent,
+}
+
+impl Tone {
+    /// An INI colour name (`red`, `green`, …) as a tone; `fallback` when
+    /// none is given or the colour says nothing (white, black, grey).
+    pub fn of(color: Option<&str>, fallback: Tone) -> Tone {
+        match color.map(|c| c.trim().to_ascii_lowercase()).as_deref() {
+            Some("red") | Some("darkred") | Some("magenta") => Tone::Danger,
+            Some("green") | Some("darkgreen") | Some("lime") => Tone::Ok,
+            Some("yellow") | Some("orange") => Tone::Warn,
+            Some("blue") | Some("cyan") | Some("lightblue") => Tone::Accent,
+            _ => fallback,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -270,6 +324,8 @@ struct Walk<'a, J: Judge> {
     values: Option<Values<'a>>,
     /// String fields, read after the locks are let go.
     strings: Vec<String>,
+    /// The lights' expressions, for the constants they read.
+    expressions: Vec<String>,
 }
 
 impl<J: Judge> Walk<'_, J> {
@@ -395,6 +451,12 @@ impl<J: Judge> Walk<'_, J> {
                 Some(Item::Live {
                     label: self.judge.display(label),
                     channel: name.clone(),
+                    units: self
+                        .def
+                        .output_channels
+                        .get(name)
+                        .map(|c| c.units.clone())
+                        .unwrap_or_default(),
                 })
             }
             C::LiveGraph { name, .. } => Some(Item::Other {
@@ -406,11 +468,16 @@ impl<J: Judge> Walk<'_, J> {
                 expression,
                 label_off,
                 label_on,
-            } => Some(Item::Indicator {
-                expression: expression.clone(),
-                off: self.judge.display(label_off),
-                on: self.judge.display(label_on),
-            }),
+            } => {
+                self.expressions.push(expression.clone());
+                Some(Item::Indicator(Light {
+                    expression: expression.clone(),
+                    off: self.judge.display(label_off),
+                    on: self.judge.display(label_on),
+                    off_tone: Tone::Plain,
+                    on_tone: Tone::Ok,
+                }))
+            }
             C::CommandButton {
                 label,
                 command,
@@ -434,16 +501,39 @@ impl<J: Judge> Walk<'_, J> {
     /// A panel by name: a dialog (or `std_*` panel), a table, a curve, or
     /// something not drawn yet.
     fn named_panel(&mut self, name: &str, position: Option<String>, depth: usize) -> Item {
-        if self.def.indicator_panels.contains_key(name) {
-            return Item::Other {
-                what: "indicatorPanel".into(),
-                name: name.into(),
+        if let Some(panel) = self.def.indicator_panels.get(name) {
+            let lights = panel
+                .indicators
+                .iter()
+                .map(|i| {
+                    self.expressions.push(i.expression.clone());
+                    Light {
+                        expression: i.expression.clone(),
+                        off: self.judge.display(&i.label_off),
+                        on: self.judge.display(&i.label_on),
+                        off_tone: Tone::of(i.color_off_bg.as_deref(), Tone::Plain),
+                        on_tone: Tone::of(i.color_on_bg.as_deref(), Tone::Ok),
+                    }
+                })
+                .collect();
+            return Item::Lights {
+                columns: panel.columns,
+                lights,
             };
         }
-        if self.def.readout_panels.contains_key(name) {
-            return Item::Other {
-                what: "readoutPanel".into(),
-                name: name.into(),
+        if let Some(panel) = self.def.readout_panels.get(name) {
+            return Item::Readouts {
+                columns: panel.columns,
+                readouts: panel
+                    .readouts
+                    .iter()
+                    .map(|r| Readout {
+                        channel: r.channel.clone(),
+                        title: self.judge.display(&r.title),
+                        units: self.judge.display(&r.units),
+                        digits: r.digits,
+                    })
+                    .collect(),
             };
         }
         if let Some(dialog) = self.dialog(name) {
@@ -589,6 +679,7 @@ impl Backend {
                 judge: Names::default(),
                 values: None,
                 strings: Vec::new(),
+                expressions: Vec::new(),
             };
             let dialog = walk
                 .dialog(&name)
@@ -617,12 +708,20 @@ impl Backend {
                     cache: cache.as_ref(),
                 }),
                 strings: Vec::new(),
+                expressions: Vec::new(),
             };
             let dialog = walk
                 .dialog(&name)
                 .ok_or_else(|| format!("Dialog {name} not found"))?;
             let body = walk.panel(&dialog, None, 0);
             let title = walk.judge.display(&dialog.title);
+            let constants = walk
+                .expressions
+                .iter()
+                .flat_map(|e| crate::string_context::referenced_identifiers(e))
+                .filter(|n| def.constants.contains_key(n))
+                .filter_map(|n| values.get(&n).map(|v| (n, *v)))
+                .collect();
             (
                 DialogPage {
                     name: dialog.name.clone(),
@@ -633,6 +732,7 @@ impl Backend {
                     },
                     topic_help: dialog.topic_help.clone(),
                     body,
+                    constants,
                 },
                 walk.strings,
             )
@@ -716,6 +816,14 @@ dialog = outer, "Outer"
                 (3, "Not Assigned".into())
             ]
         );
+    }
+
+    #[test]
+    fn ini_colours_become_tones() {
+        assert_eq!(Tone::of(Some("red"), Tone::Ok), Tone::Danger);
+        assert_eq!(Tone::of(Some(" Yellow "), Tone::Ok), Tone::Warn);
+        assert_eq!(Tone::of(Some("white"), Tone::Ok), Tone::Ok, "says nothing");
+        assert_eq!(Tone::of(None, Tone::Plain), Tone::Plain);
     }
 
     #[test]

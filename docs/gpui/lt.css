@@ -257,3 +257,7 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
   --accent:#138a7d; --accent-hover:#0f766b; --accent-tint:rgba(19,138,125,.12); --ok:#1f9a63; --warn:#a86f16; --series-1:#138a7d; --series-6:#2f6fe4;
 }
 /* Dialog pages (dialog_view.rs): first-level panels are .sec with a header; rows are .fr (ui::field_row; a switch row's control column is as wide as the switch); West/East or xAxis panels sit side by side; a disabled row is .fr.dim */
+.light{display:flex;align-items:center;gap:8px;min-height:30px;padding:4px 10px;border-radius:var(--r-md);background:var(--raised);color:var(--muted);font-size:12px}
+.light::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--faint)}
+.light.on{background:var(--ok-tint);color:var(--ok)} .light.on::before{background:currentColor}
+.light.on.warn{background:var(--warn-tint);color:var(--warn)} .light.on.danger{background:var(--danger-tint);color:var(--danger)} .light.on.accent{background:var(--accent-tint);color:var(--accent)}

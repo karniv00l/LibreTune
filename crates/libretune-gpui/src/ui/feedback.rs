@@ -57,3 +57,29 @@ pub fn tag(text: impl Into<SharedString>, tone: Tone, lt: &Lt) -> impl IntoEleme
 pub fn dot(color: Hsla) -> impl IntoElement {
     div().size(px(7.)).flex_shrink_0().rounded_full().bg(color)
 }
+
+/// An on/off light (`.light`): a tile with a dot and its label. Lit, it
+/// takes `fill` (text, background); unlit, it is raised and muted.
+pub fn light(label: impl Into<SharedString>, fill: Option<(Hsla, Hsla)>, lt: &Lt) -> Div {
+    let c = lt.colors;
+    let (fg, bg) = fill.unwrap_or((c.muted, c.raised));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .min_h(px(30.))
+        .px(px(10.))
+        .py(px(4.))
+        .rounded(px(6.))
+        .bg(bg)
+        .text_color(fg)
+        .text_size(lt.text(text::SMALL))
+        .child(
+            div()
+                .size(px(7.))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(if fill.is_some() { fg } else { c.faint }),
+        )
+        .child(div().min_w(px(0.)).child(label.into()))
+}

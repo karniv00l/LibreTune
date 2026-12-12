@@ -294,10 +294,10 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Array constants (`update_constant_array`) *(React: no renderer, falls back to one scalar input)*
 - [ ] Display-only field: bits text, number + units, or string; text lines with "#" header and "!" note styles — `DisplayOnlyField.tsx`
 - [ ] Label: URLs as links, "#" section header, "!" note — `PanelComponents.tsx`
-- [ ] Runtime value: live channel readout with a visibility condition — `RuntimeValueReadout.tsx`
-- [ ] Single indicator: LED and on/off label, `{expr}` labels — `Indicator.tsx`
-- [ ] indicatorPanel: INI-coloured tiles or LED rows, columns, live channels and constants, dynamic labels (`get_indicator_panel`) — `IndicatorPanelRenderer.tsx`
-- [ ] readoutPanel: live rows "Title (units)", two columns at ≥4 (`get_readout_panel`) — `ReadoutPanelRenderer.tsx`
+- [ ] Runtime value: live channel readout with a visibility condition — `RuntimeValueReadout.tsx` *(GPUI: a row with the live number in the preferred units (never animated); its visibility condition is evaluated against the tune; built, waiting for the hand test)*
+- [ ] Single indicator: LED and on/off label, `{expr}` labels — `Indicator.tsx` *(GPUI: a light (`ui::light`), lit while its expression holds over live channels and the constants it names (sent with the page); `{expr}` labels evaluated; built, waiting for the hand test)*
+- [ ] indicatorPanel: INI-coloured tiles or LED rows, columns, live channels and constants, dynamic labels (`get_indicator_panel`) — `IndicatorPanelRenderer.tsx` *(GPUI: lights in the INI's columns, INI colours mapped to theme tones (red → danger, green → ok, yellow/orange → warn, blue/cyan → accent; white/black/grey say nothing); lit ones not seen yet: the demo stream doesn't carry those bits; built, waiting for the hand test)*
+- [ ] readoutPanel: live rows "Title (units)", two columns at ≥4 (`get_readout_panel`) — `ReadoutPanelRenderer.tsx` *(GPUI: live rows in the INI's columns, "Title" and value with units; built, waiting for the hand test)*
 - [ ] Gauge in a dialog (`get_gauge_config`) — `DialogGauge.tsx`
 - [ ] commandButton: `execute_controller_command`; first-use warning Cancel / Execute Once / Always Allow (remembered); enable condition on live data; `{expr}` label; "Executing…", 20 s timeout, toast; abort buttons full-width — `CommandButton.tsx`
 - [ ] Setting selector: preset dropdown that writes several constants, synthetic "Custom" entry — `SettingSelectorField.tsx`

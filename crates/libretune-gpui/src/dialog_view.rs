@@ -14,7 +14,10 @@ use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use libretune_backend::dialog_page::{Control, DialogPage, Field, Item, Panel, TextStyle};
+use libretune_backend::dialog_page::{
+    Control, DialogPage, Field, Item, Light, Panel, TextStyle, Tone as LightTone,
+};
+use libretune_core::ini::expression::{evaluate, identifiers, Expr, Parser};
 use libretune_core::table_grid;
 
 use crate::bridge::BackendHandle;
@@ -55,6 +58,14 @@ pub struct DialogView {
     /// The field the description is about.
     picked: Option<String>,
     loads: u64,
+    /// The live channels the page shows or its lights read, and their
+    /// values now.
+    watch: std::collections::HashSet<String>,
+    live: HashMap<String, f64>,
+    /// Each light's expression, parsed once (None if it doesn't parse).
+    exprs: HashMap<String, Option<Expr>>,
+    /// What the live parts show, to redraw only when that changes.
+    shown_live: Vec<String>,
     #[cfg(debug_assertions)]
     debug_op: Option<String>,
 }
@@ -78,6 +89,10 @@ impl DialogView {
             stale: HashMap::new(),
             picked: None,
             loads: 0,
+            watch: Default::default(),
+            live: HashMap::new(),
+            exprs: HashMap::new(),
+            shown_live: Vec::new(),
             #[cfg(debug_assertions)]
             debug_op: std::env::var("LIBRETUNE_DEBUG_DIALOG_OP").ok(),
         };
@@ -110,6 +125,7 @@ impl DialogView {
                 match result {
                     Ok(page) => {
                         this.stale = texts(&page, cx);
+                        this.watch_live(&page);
                         this.page = Some(page);
                         this.error = None;
                         #[cfg(debug_assertions)]
@@ -121,6 +137,117 @@ impl DialogView {
             });
         })
         .detach();
+    }
+
+    /// Note which live channels the page uses, and parse its lights.
+    fn watch_live(&mut self, page: &DialogPage) {
+        self.watch.clear();
+        self.exprs.clear();
+        let mut lights = Vec::new();
+        each_item(&page.body, &mut |item| match item {
+            Item::Live { channel, .. } => {
+                self.watch.insert(channel.clone());
+            }
+            Item::Readouts { readouts, .. } => {
+                self.watch
+                    .extend(readouts.iter().map(|r| r.channel.clone()));
+            }
+            Item::Indicator(light) => lights.push(light.expression.clone()),
+            Item::Lights { lights: l, .. } => lights.extend(l.iter().map(|l| l.expression.clone())),
+            _ => {}
+        });
+        for expression in lights {
+            self.watch.extend(
+                identifiers(&expression)
+                    .into_iter()
+                    .filter(|n| !page.constants.contains_key(n)),
+            );
+            let parsed = Parser::new(&expression).parse().ok();
+            self.exprs.insert(expression, parsed);
+        }
+    }
+
+    /// New live values: redraw only if what the page shows changed.
+    pub fn set_live(&mut self, values: &HashMap<String, f64>, cx: &mut Context<Self>) {
+        if self.watch.is_empty() {
+            return;
+        }
+        for name in &self.watch {
+            match values.get(name) {
+                Some(v) => self.live.insert(name.clone(), *v),
+                None => self.live.remove(name),
+            };
+        }
+        let shown = self.live_texts(cx);
+        if shown != self.shown_live {
+            self.shown_live = shown;
+            cx.notify();
+        }
+    }
+
+    /// Every live value and light as shown, in page order.
+    fn live_texts(&self, cx: &App) -> Vec<String> {
+        let Some(page) = &self.page else {
+            return Vec::new();
+        };
+        let prefs = Units::get(cx);
+        let mut out = Vec::new();
+        each_item(&page.body, &mut |item| match item {
+            Item::Live { channel, units, .. } => out.push(
+                crate::readouts::shown(self.live.get(channel).copied(), units, None, &prefs).0,
+            ),
+            Item::Readouts { readouts, .. } => out.extend(readouts.iter().map(|r| {
+                crate::readouts::shown(
+                    self.live.get(&r.channel).copied(),
+                    &r.units,
+                    Some(r.digits),
+                    &prefs,
+                )
+                .0
+            })),
+            Item::Indicator(l) => out.push(self.lit(l).to_string()),
+            Item::Lights { lights, .. } => {
+                out.extend(lights.iter().map(|l| self.lit(l).to_string()))
+            }
+            _ => {}
+        });
+        out
+    }
+
+    /// Whether a light is lit now (unlit while its channels aren't known).
+    fn lit(&self, light: &Light) -> bool {
+        let Some(Some(expr)) = self.exprs.get(&light.expression) else {
+            return false;
+        };
+        let mut context = self
+            .page
+            .as_ref()
+            .map(|p| p.constants.clone())
+            .unwrap_or_default();
+        context.extend(self.live.iter().map(|(k, v)| (k.clone(), *v)));
+        evaluate(expr, &context, None).is_ok_and(|v| v.as_bool())
+    }
+
+    fn light(&self, light: &Light, lt: &Lt) -> Div {
+        let c = lt.colors;
+        let lit = self.lit(light);
+        let tone = if lit { light.on_tone } else { light.off_tone };
+        let fill = match tone {
+            LightTone::Plain if !lit => None,
+            LightTone::Plain | LightTone::Ok => Some((c.ok, c.ok_tint)),
+            LightTone::Warn => Some((c.warn, c.warn_tint)),
+            LightTone::Danger => Some((c.danger, c.danger_tint)),
+            LightTone::Accent => Some((c.accent, c.accent_tint)),
+        };
+        crate::ui::light(
+            if lit {
+                light.on.clone()
+            } else {
+                light.off.clone()
+            },
+            fill,
+            lt,
+        )
     }
 
     fn field(&self, name: &str) -> Option<&Field> {
@@ -432,27 +559,57 @@ impl DialogView {
                 )
                 .into_any_element()
             }
-            Item::Live { label, .. } => field_row(
-                label.clone(),
-                div()
-                    .text_color(colors.faint)
-                    .font_family(text::NUM_FONT)
-                    .child("—"),
-                true,
-                false,
-                false,
-                lt,
-            )
-            .into_any_element(),
-            Item::Indicator { off, .. } => field_row(
-                off.clone(),
-                tag("Live", Tone::Neutral, lt),
-                true,
-                false,
-                false,
-                lt,
-            )
-            .into_any_element(),
+            Item::Live {
+                label,
+                channel,
+                units,
+            } => {
+                let (value, units) = crate::readouts::shown(
+                    self.live.get(channel).copied(),
+                    units,
+                    None,
+                    &Units::get(cx),
+                );
+                self.live_row(label.clone(), value, units, lt)
+            }
+            Item::Readouts { columns, readouts } => {
+                let prefs = Units::get(cx);
+                let rows: Vec<AnyElement> = readouts
+                    .iter()
+                    .map(|r| {
+                        let (value, units) = crate::readouts::shown(
+                            self.live.get(&r.channel).copied(),
+                            &r.units,
+                            Some(r.digits),
+                            &prefs,
+                        );
+                        let title = if r.title.is_empty() {
+                            r.channel.clone()
+                        } else {
+                            r.title.clone()
+                        };
+                        self.live_row(title, value, units, lt)
+                    })
+                    .collect();
+                in_columns(rows, (*columns).max(1) as usize, 0.)
+            }
+            Item::Indicator(light) => div()
+                .px(px(16.))
+                .py(px(4.))
+                .child(self.light(light, lt))
+                .into_any_element(),
+            Item::Lights { columns, lights } => div()
+                .px(px(16.))
+                .py(px(6.))
+                .child(in_columns(
+                    lights
+                        .iter()
+                        .map(|l| self.light(l, lt).into_any_element())
+                        .collect(),
+                    (*columns).max(1) as usize,
+                    6.,
+                ))
+                .into_any_element(),
             Item::Command { label, command, .. } => field_row(
                 label.clone(),
                 button(SharedString::from(format!("cmd-{command}")), "Run")
@@ -576,6 +733,35 @@ impl DialogView {
             .into_any_element()
     }
 
+    /// A live value's row: its label, the number (never animated) and units.
+    fn live_row(&self, label: String, value: String, units: String, lt: &Lt) -> AnyElement {
+        field_row(
+            label,
+            h_flex()
+                .gap(px(6.))
+                .items_baseline()
+                .child(
+                    div()
+                        .font_family(text::NUM_FONT)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(value),
+                )
+                .when(!units.is_empty(), |r| {
+                    r.child(
+                        div()
+                            .text_size(lt.text(text::SMALL))
+                            .text_color(lt.colors.muted)
+                            .child(units),
+                    )
+                }),
+            true,
+            false,
+            false,
+            lt,
+        )
+        .into_any_element()
+    }
+
     /// The picked field's label and help, under the page.
     fn description(&self, lt: &Lt) -> impl IntoElement {
         let field = self.picked.as_deref().and_then(|n| self.field(n));
@@ -632,6 +818,42 @@ fn summary(panel: &Panel) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Every item of a panel and the panels inside it.
+fn each_item(panel: &Panel, f: &mut impl FnMut(&Item)) {
+    for item in &panel.items {
+        match item {
+            Item::Panel(p) => each_item(p, f),
+            other => f(other),
+        }
+    }
+}
+
+/// Elements in `columns` equal columns, filled row by row.
+fn in_columns(items: Vec<AnyElement>, columns: usize, gap: f32) -> AnyElement {
+    let mut rows = Vec::new();
+    let mut items = items.into_iter().peekable();
+    while items.peek().is_some() {
+        let row: Vec<AnyElement> = items.by_ref().take(columns).collect();
+        let missing = columns - row.len();
+        rows.push(
+            h_flex()
+                .w_full()
+                .gap(px(gap))
+                .children(
+                    row.into_iter()
+                        .map(|e| div().flex_1().min_w(px(0.)).child(e)),
+                )
+                .children((0..missing).map(|_| div().flex_1()))
+                .into_any_element(),
+        );
+    }
+    v_flex()
+        .w_full()
+        .gap(px(gap))
+        .children(rows)
+        .into_any_element()
 }
 
 /// Each number and text field's value as shown.

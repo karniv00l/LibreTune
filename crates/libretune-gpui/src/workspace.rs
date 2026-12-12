@@ -365,6 +365,9 @@ impl Workspace {
                     if let Some(curve) = self.pane_curve(pane) {
                         curve.update(cx, |c, cx| c.set_live(&self.values, cx));
                     }
+                    if let Some(dialog) = self.pane_dialog(pane) {
+                        dialog.update(cx, |d, cx| d.set_live(&self.values, cx));
+                    }
                 }
                 return;
             }
@@ -1186,6 +1189,21 @@ impl Workspace {
             if key.0 == from.0 && key != from {
                 view.update(cx, |view, cx| view.load(cx));
             }
+        }
+    }
+
+    /// The dialog page `pane` shows, if any.
+    fn pane_dialog(&self, pane: PaneId) -> Option<Entity<DialogView>> {
+        let tab = self.panes.tabs(pane)?.active()?;
+        match &tab.content {
+            Content::Ini {
+                kind: Kind::Dialog,
+                target,
+            } => self
+                .dialog_views
+                .get(&(target.clone(), tab.copy))
+                .map(|(view, _)| view.clone()),
+            _ => None,
         }
     }
 

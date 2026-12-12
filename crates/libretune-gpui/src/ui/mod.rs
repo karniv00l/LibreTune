@@ -12,7 +12,7 @@
 //! | `button.rs` | [`button()`], [`primary_button`], [`icon_button`] | `.btn.page`, `.btn.primary.page`, `.btn.ghost.icon.page` |
 //! | `field.rs` | [`search_field`], [`number_field`], [`segmented`], [`switch`], [`select_button`] | `.search`, `.field`, `.seg`, `.switch`, `.select` |
 //! | `layout.rs` | [`page_heading`], [`group_heading`], [`section_box`], [`divided`], [`setting_row`], [`section_header`], [`field_row`] | `h1`, `.group-h`, `.sec`, `.sec > .row`, `.sec > header`, `.fr` |
-//! | `feedback.rs` | [`note`], [`tag`] ([`Tone`]), [`dot`] | `.note`, `.tag.lg` |
+//! | `feedback.rs` | [`note`], [`tag`] ([`Tone`]), [`dot`], [`light`] | `.note`, `.tag.lg`, `.light` |
 //! | `keycap.rs` | [`keycaps`] | `.kbd-key.lg` |
 //! | `grid.rs` | [`grid_frame`], [`grid_row`], [`grid_head`], [`grid_corner`], [`grid_cell`] ([`CellLook`]), [`grid_editor`], [`grid_trail`] | `.grid`, `.trail`, `th`, `td.sel/.live/.lock/.mod/.bad/.pending/.editing`, `.h0`–`.h7` |
 //! | `plot.rs` | [`curve_plot`] ([`PlotData`]) | `.plot` |
