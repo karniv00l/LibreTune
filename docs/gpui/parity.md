@@ -262,7 +262,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] X/Y value table with heatmap; double-click to edit (clamped); Enter/blur commits, Esc cancels *(GPUI: a strip under the plot, a column per point; X bins edit too (kept in order); built, waiting for the hand test)*
 - [ ] Row selection: click, Ctrl/⌘+click toggles, Shift+click range, Ctrl/⌘+A, Esc *(GPUI: click, Shift+click, ⌘/Ctrl+click, ←/→ (Shift extends), ⌘/Ctrl+A, Esc; built, waiting for the hand test)*
 - [ ] Keys: = set equal, > / < nudge 1% of the span, * scale, / interpolate, s smooth *(GPUI: =, / and s as in tables; Increase/Decrease step the last digit shown, not 1% of the span (as tables do); no Multiply yet; built, waiting for the hand test)*
-- [ ] Context menu: Set Equal…, Increase, Decrease, Scale…, Interpolate, Smooth, Clear Selection; Y and X axis Set Min/Max…, Auto Scale
+- [ ] Context menu: Set Equal…, Increase, Decrease, Scale…, Interpolate, Smooth, Clear Selection; Y and X axis Set Min/Max…, Auto Scale *(GPUI: right-click on the plot or the strip: Set Equal, Increase, Decrease, Interpolate, Smooth, Select All, Clear Selection, with their keys; no Scale and no axis Set Min/Max / Auto Scale (the plot fits the INI range or the values); built, waiting for the hand test)*
 - [ ] Undo / Redo (Ctrl/⌘+Z / Y) *(GPUI: also the title bar's buttons and Edit menu; built, waiting for the hand test)*
 - [ ] Burn button (no Save: edits are kept as they happen) *(changed: PLAN "Autosave and history")*
 - [ ] Gauge next to the curve (INI `gauge`) — `components/gauges/GaugeLiveReadout.tsx` *(M4, with the gauges)*

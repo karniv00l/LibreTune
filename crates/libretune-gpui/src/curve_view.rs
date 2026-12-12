@@ -20,6 +20,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, InputState, Redo, Undo};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     div, px, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
@@ -35,8 +36,8 @@ use crate::look::Lt;
 use crate::table_view::{axis_title, pressed, Shown};
 use crate::theme::text;
 use crate::ui::{
-    button, curve_plot, grid_cell, grid_editor, grid_frame, grid_head, grid_row, note,
-    page_heading, CellLook, PlotData, CELL_MIN_W, HEAD_W,
+    button, curve_plot, grid_cell, grid_editor, grid_frame, grid_head, grid_row, menu_heading,
+    menu_row_keyed, note, page_heading, CellLook, PlotData, CELL_MIN_W, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::Disableable as _;
@@ -989,6 +990,70 @@ impl CurveView {
             .children(self.problem.clone().map(|p| small(p, lt.colors.danger)))
     }
 
+    /// The right-click menu: what the keys and toolbar do, by name.
+    fn menu(
+        this: &gpui_kit::WeakEntity<Self>,
+        popup: gpui_kit::component::menu::PopupMenu,
+        lt: &Lt,
+        cx: &App,
+    ) -> gpui_kit::component::menu::PopupMenu {
+        let Some(view) = this.upgrade() else {
+            return popup;
+        };
+        let picked = view.read(cx).selection.count();
+        let custom = crate::keys::custom(cx);
+        let os = cx.platform_info().os;
+        let key = |id: &str| {
+            hotkeys::find(id)
+                .and_then(|s| hotkeys::keys(s, &custom).into_iter().next())
+                .map(|k| crate::keys::display(&k, os))
+        };
+        let item =
+            |label: &'static str,
+             id: Option<&str>,
+             run: fn(&mut CurveView, &mut Window, &mut Context<CurveView>)| {
+                let this = this.clone();
+                menu_row_keyed(label, id.and_then(key), lt).on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |view, cx| run(view, window, cx));
+                })
+            };
+        popup
+            .min_w(px(220.))
+            .item(menu_heading(
+                format!("{picked} {}", if picked == 1 { "point" } else { "points" }),
+                lt,
+            ))
+            .separator()
+            .item(item("Set Equal", Some("table.set_equal"), |v, w, cx| {
+                v.set_equal(w, cx)
+            }))
+            .item(item("Increase", Some("table.increase"), |v, _, cx| {
+                v.step(1.0, false, cx)
+            }))
+            .item(item("Decrease", Some("table.decrease"), |v, _, cx| {
+                v.step(-1.0, false, cx)
+            }))
+            .separator()
+            .item(item(
+                "Interpolate",
+                Some("table.interpolate"),
+                |v, w, cx| v.operate(Operation::Interpolate, w, cx),
+            ))
+            .item(item("Smooth", Some("table.smooth"), |v, w, cx| {
+                v.operate(Operation::Smooth, w, cx)
+            }))
+            .separator()
+            .item(item("Select All", None, |v, _, cx| {
+                v.selection = Selection::all(v.count().max(1), 1);
+                v.selected = true;
+                cx.notify();
+            }))
+            .item(item("Clear Selection", None, |v, _, cx| {
+                v.selected = false;
+                cx.notify();
+            }))
+    }
+
     #[cfg(debug_assertions)]
     fn run_debug_ops(&mut self, ops: String, window: &mut Window, cx: &mut Context<Self>) {
         // LIBRETUNE_DEBUG_CURVE_OP=select:a,b|interpolate|smooth|set:<v>|
@@ -1117,8 +1182,18 @@ impl Render for CurveView {
             &lt,
         ))
         .child(self.toolbar(&lt, cx))
-        .child(self.plot(&data, &lt, cx))
-        .child(self.strip(&data, &lt, cx))
+        .child({
+            let this = cx.entity().downgrade();
+            let menu_lt = lt.clone();
+            div()
+                .id("curve-body")
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(self.plot(&data, &lt, cx))
+                .child(self.strip(&data, &lt, cx))
+                .context_menu(move |popup, _, cx| Self::menu(&this, popup, &menu_lt, cx))
+        })
         .child(self.status(&data, &lt, cx))
         .into_any_element()
     }
