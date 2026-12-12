@@ -9,6 +9,7 @@ use gpui_kit::component::{h_flex, v_flex, IconName};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use libretune_backend::channels::ChannelInfo;
+use libretune_backend::ini_meta::GaugeInfo;
 use libretune_core::dash::GaugeConfig;
 
 use super::edit::{set_kind, set_tile};
@@ -27,6 +28,9 @@ pub enum PanelEvent {
     Picked(GaugeConfig),
     /// A channel was picked: the dashboard fills in the INI's range for it.
     ChannelPicked(GaugeConfig),
+    /// One of the INI's gauges was picked: the card takes its channel,
+    /// title, units, range, limits and decimals.
+    IniGauge(GaugeInfo, GaugeConfig),
     /// Use the INI's range for the card's channel.
     UseIniRange,
     Delete,
@@ -44,6 +48,8 @@ struct Line {
 pub struct CardPanel {
     gauge: GaugeConfig,
     channels: Rc<Vec<ChannelInfo>>,
+    /// The INI's gauges, offered in the search before the channels.
+    ini_gauges: Rc<Vec<GaugeInfo>>,
     title: Entity<InputState>,
     units: Entity<InputState>,
     digits: Entity<InputState>,
@@ -81,6 +87,7 @@ impl CardPanel {
     pub fn new(
         gauge: GaugeConfig,
         channels: Rc<Vec<ChannelInfo>>,
+        ini_gauges: Rc<Vec<GaugeInfo>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -119,7 +126,14 @@ impl CardPanel {
             window,
             cx,
         );
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a channel"));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find a gauge or channel"));
+        // Debug runs: LIBRETUNE_DEBUG_DASH_SEARCH="temp" opens with that
+        // search (screenshots).
+        #[cfg(debug_assertions)]
+        if let Ok(query) = std::env::var("LIBRETUNE_DEBUG_DASH_SEARCH") {
+            search.update(cx, |s, cx| s.set_value(query, window, cx));
+        }
         subs.push(cx.subscribe(&search, |_, _, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
                 cx.notify();
@@ -128,6 +142,7 @@ impl CardPanel {
         let mut this = Self {
             gauge,
             channels,
+            ini_gauges,
             title,
             units,
             digits,
@@ -313,6 +328,28 @@ impl CardPanel {
         cx.notify();
     }
 
+    /// New lists to search (a new INI).
+    pub fn set_sources(
+        &mut self,
+        channels: Rc<Vec<ChannelInfo>>,
+        ini_gauges: Rc<Vec<GaugeInfo>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.channels = channels;
+        self.ini_gauges = ini_gauges;
+        cx.notify();
+    }
+
+    fn pick_ini_gauge(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(info) = self.ini_gauges.get(index).cloned() else {
+            return;
+        };
+        let g = self.read(cx);
+        self.search.update(cx, |i, cx| i.set_value("", window, cx));
+        cx.emit(PanelEvent::IniGauge(info, g));
+        cx.notify();
+    }
+
     fn channel_title(&self, name: &str) -> String {
         self.channels
             .iter()
@@ -361,17 +398,67 @@ impl Render for CardPanel {
         } else {
             status_channels::available(&self.channels, &[], &query)
                 .into_iter()
-                .take(8)
+                .take(6)
                 .map(|c| (c.name.clone(), self.channel_title(&c.name)))
                 .collect()
         };
+        let gauges = ini_gauge_matches(&self.ini_gauges, &query, 6);
         let current = if g.output_channel.is_empty() {
             "None".to_string()
         } else {
             self.channel_title(&g.output_channel)
         };
+        let heading = |t: &'static str| {
+            div()
+                .pt(px(4.))
+                .px(px(8.))
+                .text_size(lt.text(text::SMALL))
+                .text_color(colors.muted)
+                .child(t)
+        };
+        let prefs = crate::units::Units::get(cx);
+        let gauge_rows = gauges.iter().map(|&i| {
+            let entity = entity.clone();
+            let info = &self.ini_gauges[i];
+            let title = if info.title.trim().is_empty() {
+                info.name.clone()
+            } else {
+                info.title.clone()
+            };
+            h_flex()
+                .id(("dash-ini-gauge", i))
+                .h(px(30.))
+                .px(px(8.))
+                .gap(px(8.))
+                .rounded(px(6.))
+                .text_size(lt.text(text::BODY))
+                .hover(|s| s.bg(colors.raised))
+                .child(div().flex_1().min_w_0().truncate().child(title))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.muted)
+                        .child(
+                            prefs
+                                .conversion(&info.units)
+                                .filter(|_| !info.units.is_empty())
+                                .map(|c| c.units.to_string())
+                                .unwrap_or_else(|| info.units.clone()),
+                        ),
+                )
+                .on_click(move |_, window, cx| {
+                    let _ = entity.update(cx, |p, cx| p.pick_ini_gauge(i, window, cx));
+                })
+        });
         let results = v_flex()
             .gap(px(2.))
+            .when(!gauges.is_empty(), |c| {
+                c.child(heading("The INI's gauges")).children(gauge_rows)
+            })
+            .when(!matches.is_empty() && !gauges.is_empty(), |c| {
+                c.child(heading("Channels"))
+            })
             .children(matches.into_iter().enumerate().map(|(i, (name, title))| {
                 let entity = entity.clone();
                 h_flex()
@@ -616,5 +703,60 @@ impl Render for CardPanel {
                     })
                     .child(delete),
             )
+    }
+}
+
+/// The INI's gauges whose title, name or channel holds `query` (ignoring
+/// case), titles first, at most `n`.
+fn ini_gauge_matches(gauges: &[GaugeInfo], query: &str, n: usize) -> Vec<usize> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let has = |s: &str| s.to_lowercase().contains(&q);
+    let mut by_title: Vec<usize> = (0..gauges.len())
+        .filter(|&i| has(&gauges[i].title))
+        .collect();
+    by_title.sort_by_key(|&i| gauges[i].title.to_lowercase());
+    let mut rest: Vec<usize> = (0..gauges.len())
+        .filter(|&i| !has(&gauges[i].title) && (has(&gauges[i].name) || has(&gauges[i].channel)))
+        .collect();
+    rest.sort_by_key(|&i| gauges[i].name.to_lowercase());
+    by_title.extend(rest);
+    by_title.truncate(n);
+    by_title
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ini_gauge_matches, GaugeInfo};
+
+    fn info(name: &str, channel: &str, title: &str) -> GaugeInfo {
+        GaugeInfo {
+            name: name.into(),
+            channel: channel.into(),
+            title: title.into(),
+            units: String::new(),
+            lo: 0.,
+            hi: 100.,
+            low_warning: f64::NAN,
+            high_warning: f64::NAN,
+            low_danger: f64::NAN,
+            high_danger: f64::NAN,
+            digits: 0,
+        }
+    }
+
+    #[test]
+    fn ini_gauges_match_titles_first() {
+        let gauges = [
+            info("cltGauge", "coolant", "Coolant Temp"),
+            info("tempGauge", "iat", "Air Temp"),
+            info("x", "coolantRaw", "Raw sensor"),
+        ];
+        assert_eq!(ini_gauge_matches(&gauges, "temp", 9), vec![1, 0]);
+        assert_eq!(ini_gauge_matches(&gauges, "COOLANT", 9), vec![0, 2]);
+        assert_eq!(ini_gauge_matches(&gauges, "coolant", 1), vec![0]);
+        assert!(ini_gauge_matches(&gauges, "  ", 9).is_empty());
     }
 }

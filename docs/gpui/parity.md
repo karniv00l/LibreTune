@@ -356,7 +356,7 @@ dropped.
 
 ### Gauge context menu — `components/dashboards/GaugeContextMenu.tsx`
 - [ ] Reload Default Gauges *(GPUI: Reload Dashboard (reads the file again); built, waiting for the hand test)*
-- [ ] Replace gauge from INI gauge categories (designer mode) *(React: calls the unregistered `get_gauge_categories`, so only a hardcoded fallback list works)*
+- [ ] Replace gauge from INI gauge categories (designer mode) *(React: calls the unregistered `get_gauge_categories`, so only a hardcoded fallback list works)* *(GPUI: changed: the card's search offers the INI's gauges (by title, name or channel) before the channels; picking one gives the card its channel, title, units, range, limits and decimals. No categories: core doesn't read `gaugeCategory`; built, waiting for the hand test)*
 - [ ] Reset Value (peak) *(React: logs only)* *(GPUI: Reset Peak, on cards that hold one; built, waiting for the hand test)*
 - [ ] Designer Mode toggle *(GPUI: Edit Layout, in the ⋯ menu and a card's right-click menu; the cards stay live while editing, and every card shows whatever its condition; built, waiting for the hand test)*
 - [ ] Gauge Demo / Stop Gauge Demo *(built, waiting for the hand test)*
@@ -381,7 +381,7 @@ dropped.
 - [ ] Drop a channel to create a readout (range from INI scale/translate) — `useDesignerDrop.ts` *(GPUI: changed: a channel search in the card's settings; picking one fills in the INI's title, units, range and limits; built, waiting for the hand test)*
 - [ ] Card list: order, select, ▲/▼, hide/show, delete — `LayerPanel.tsx` *(changed: no stacking, cards don't overlap)* *(GPUI: not built: the grid is the list (each card's toolbar selects, duplicates and deletes; drag to reorder); no hide/show)*
 - [ ] Card properties: title, channel, min, max, reset range, units, warning, critical, kind, tile size, digits, enabled condition, peak hold, hysteresis; trend lines 2–12 (channel, label, min, max) — `PropertyEditor.tsx` *(changed: no X/Y/W/H, aspect or line colours)* *(GPUI: all but hysteresis, in a side panel; ranges and limits in the preferred units (an untouched field keeps the file's exact value); “Use the INI's Range”; a field that isn't a number is named under the form and keeps the last value; built, waiting for the hand test)*
-- [ ] Indicator properties: channel, on/off labels, colour (plain / warning / fault), enabled condition — `PropertyEditor.tsx` *(changed: one light style, no position)* *(GPUI: not built yet: indicators are kept as they are)*
+- [ ] Indicator properties: channel, on/off labels, colour (plain / warning / fault), enabled condition — `PropertyEditor.tsx` *(changed: one light style, no position)* *(GPUI: channel (search), labels on and off, Plain / Warning / Fault when on, delete; Add Light after the lights; lights share the cards' undo. No per-light condition: the file format has none (a light follows its cluster); built, waiting for the hand test)*
 
 ### Import `.dash` — `components/dialogs/ImportDashboardDialog.tsx`
 - [ ] Pick several `.dash`/`.xml` files; status per file (checking / conflict / ready / importing / done / error); remove from list *(GPUI: changed: no list dialog; the picker takes several files and each is imported in turn, a toast says how many and names the failures; built, waiting for the hand test)*

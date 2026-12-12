@@ -8,6 +8,7 @@
 
 mod edit;
 pub mod geom;
+mod light_panel;
 mod manage;
 pub mod model;
 mod panel;
@@ -23,6 +24,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use libretune_backend::channels::ChannelInfo;
 use libretune_backend::dash_layout::DashFileInfo;
+use libretune_backend::ini_meta::GaugeInfo;
 use libretune_core::dash::{DashFile, GaugeConfig, IndicatorConfig, TsColor};
 use libretune_core::display_units::UnitPrefs;
 
@@ -110,12 +112,14 @@ pub struct DashView {
     width: Rc<Cell<f32>>,
     /// The INI's channels, for the designer's channel search.
     channels: Rc<Vec<ChannelInfo>>,
+    /// The INI's gauges, for the designer.
+    ini_gauges: Rc<Vec<GaugeInfo>>,
     /// The designer, while the layout is being edited.
     editing: Option<Editing>,
     focus: FocusHandle,
     /// Debug runs: open the designer once the dashboard is read, with
     /// this card's settings (screenshots).
-    debug_edit: Option<Option<usize>>,
+    debug_edit: Option<String>,
 }
 
 /// The designer's state.
@@ -125,6 +129,9 @@ struct Editing {
     base: Rc<DashFile>,
     selected: Option<usize>,
     panel: Option<(Entity<panel::CardPanel>, Subscription)>,
+    /// The chosen light, and its settings (only one panel is open).
+    light: Option<usize>,
+    light_panel: Option<(Entity<light_panel::LightPanel>, Subscription)>,
 }
 
 /// A card being dragged to a new place.
@@ -191,6 +198,7 @@ impl DashView {
             prefs: None,
             width: Rc::new(Cell::new(0.)),
             channels: Rc::new(Vec::new()),
+            ini_gauges: Rc::new(Vec::new()),
             editing: None,
             focus: cx.focus_handle(),
             debug_edit: None,
@@ -238,7 +246,7 @@ impl DashView {
                     }
                     if cfg!(debug_assertions) {
                         if let Ok(card) = std::env::var("LIBRETUNE_DEBUG_DASH_EDIT") {
-                            this.debug_edit = Some(card.parse().ok());
+                            this.debug_edit = Some(card);
                         }
                     }
                     this.list = list;
@@ -363,10 +371,18 @@ impl DashView {
                 }
             })
             .collect();
-        let indicators = model::indicator_order(&file)
-            .into_iter()
-            .map(|p| (p.item.clone(), p.conditions))
-            .collect();
+        let indicators = match &self.editing {
+            Some(e) => e
+                .layout
+                .lights
+                .iter()
+                .map(|l| (l.indicator.clone(), Vec::new()))
+                .collect(),
+            None => model::indicator_order(&file)
+                .into_iter()
+                .map(|p| (p.item.clone(), p.conditions))
+                .collect(),
+        };
         self.indicators = indicators;
         self.last_frame = None;
         let values = std::mem::take(&mut self.values);
@@ -711,6 +727,19 @@ impl DashView {
             .map(|c| (c.name.clone(), c.units.clone()))
             .collect();
         self.channels = Rc::new(channels);
+        self.panel_sources(cx);
+        let read = self
+            .backend
+            .run(|b| async move { b.get_gauge_configs().await.unwrap_or_default() });
+        cx.spawn(async move |this, cx| {
+            if let Ok(gauges) = read.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.ini_gauges = Rc::new(gauges);
+                    this.panel_sources(cx);
+                });
+            }
+        })
+        .detach();
         self.rebuild(cx);
         if DashPrefs::get(cx).auto_sync {
             self.sync_ranges(None, cx);
@@ -790,6 +819,8 @@ impl DashView {
             base,
             selected: None,
             panel: None,
+            light: None,
+            light_panel: None,
         });
         window.focus(&self.focus, cx);
         self.rebuild(cx);
@@ -863,13 +894,29 @@ impl DashView {
                 e.selected = None;
                 e.panel = None;
             }
+            if e.light.is_some_and(|i| i >= e.layout.lights.len()) {
+                e.light = None;
+                e.light_panel = None;
+            }
             self.rebuild(cx);
+        }
+    }
+
+    /// The open card panel searches the current channels and gauges.
+    fn panel_sources(&mut self, cx: &mut Context<Self>) {
+        let (channels, gauges) = (self.channels.clone(), self.ini_gauges.clone());
+        if let Some((panel, _)) = self.editing.as_ref().and_then(|e| e.panel.as_ref()) {
+            panel.update(cx, |p, cx| p.set_sources(channels.clone(), gauges, cx));
+        }
+        if let Some((panel, _)) = self.editing.as_ref().and_then(|e| e.light_panel.as_ref()) {
+            panel.update(cx, |p, cx| p.set_channels(channels, cx));
         }
     }
 
     /// Show card `i`'s settings in the side panel (`None`: close it).
     fn select(&mut self, i: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let channels = self.channels.clone();
+        let ini_gauges = self.ini_gauges.clone();
         let Some(e) = &mut self.editing else {
             return;
         };
@@ -878,6 +925,10 @@ impl DashView {
             return;
         }
         e.selected = i;
+        if i.is_some() {
+            e.light = None;
+            e.light_panel = None;
+        }
         let gauge = i
             .and_then(|i| e.layout.cards.get(i))
             .map(|c| c.gauge.clone());
@@ -887,12 +938,80 @@ impl DashView {
         };
         e.panel = gauge.map(|gauge| {
             let gauge = convert(&gauge, &prefs);
-            let panel = cx.new(|cx| panel::CardPanel::new(gauge, channels, window, cx));
+            let panel = cx.new(|cx| panel::CardPanel::new(gauge, channels, ini_gauges, window, cx));
             let sub = cx.subscribe_in(&panel, window, Self::panel_event);
             (panel, sub)
         });
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Show light `i`'s settings in the side panel (`None`: close it).
+    fn select_light(&mut self, i: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let channels = self.channels.clone();
+        let Some(e) = &mut self.editing else {
+            return;
+        };
+        e.layout.stop_typing();
+        if e.light == i && e.light_panel.is_some() {
+            return;
+        }
+        e.light = i;
+        if i.is_some() {
+            e.selected = None;
+            e.panel = None;
+        }
+        let indicator = i
+            .and_then(|i| e.layout.lights.get(i))
+            .map(|l| l.indicator.clone());
+        e.light_panel = indicator.map(|indicator| {
+            let panel = cx.new(|cx| light_panel::LightPanel::new(indicator, channels, window, cx));
+            let sub = cx.subscribe_in(&panel, window, Self::light_event);
+            (panel, sub)
+        });
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn light_event(
+        &mut self,
+        _: &Entity<light_panel::LightPanel>,
+        event: &light_panel::LightEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use light_panel::LightEvent as L;
+        let Some(i) = self.editing.as_ref().and_then(|e| e.light) else {
+            return;
+        };
+        match event {
+            L::Changed(l) => {
+                let l = l.clone();
+                self.edit_layout(cx, |e| e.layout.type_into_light(i, l));
+            }
+            L::Picked(l) => {
+                let l = l.clone();
+                self.edit_layout(cx, |e| e.layout.set_light(i, l));
+            }
+            L::Delete => {
+                self.edit_layout(cx, |e| e.layout.remove_light(i));
+                self.select_light(None, window, cx);
+            }
+            L::Close => self.select_light(None, window, cx),
+        }
+    }
+
+    /// A new light at the end, its settings open.
+    fn add_light(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let indicator = libretune_core::dash::IndicatorConfig {
+            on_text: "New light".into(),
+            off_text: String::new(),
+            on_background_color: light_panel::level_color(ui::Level::Normal),
+            ..Default::default()
+        };
+        let mut added = None;
+        self.edit_layout(cx, |e| added = Some(e.layout.add_light(indicator)));
+        self.select_light(added, window, cx);
     }
 
     fn panel_event(
@@ -930,6 +1049,27 @@ impl DashView {
                 let g = back(g);
                 self.edit_layout(cx, |e| e.layout.set(i, g.clone()));
                 self.ini_range(i, g, panel.clone(), None, cx);
+            }
+            P::IniGauge(info, shown) => {
+                let mut g = back(shown);
+                g.output_channel = info.channel.clone();
+                let mut file = DashFile::default();
+                file.gauge_cluster
+                    .components
+                    .push(libretune_core::dash::DashComponent::Gauge(Box::new(g)));
+                libretune_backend::dash_files::apply_gauge_infos(
+                    &mut file,
+                    std::slice::from_ref(info),
+                );
+                let Some(libretune_core::dash::DashComponent::Gauge(g)) =
+                    file.gauge_cluster.components.pop()
+                else {
+                    return;
+                };
+                let g = *g;
+                self.edit_layout(cx, |e| e.layout.set(i, g.clone()));
+                let shown = convert(&g, &prefs);
+                panel.update(cx, |p, cx| p.show(shown, window, cx));
             }
             P::UseIniRange => {
                 self.ini_range(i, raw, panel.clone(), Some(window.window_handle()), cx);
@@ -1031,10 +1171,16 @@ impl DashView {
         let Some(e) = &mut self.editing else {
             return;
         };
-        let selected = e.selected;
+        let (selected, light) = (e.selected, e.light);
         e.panel = None;
         e.selected = None;
-        self.select(selected, window, cx);
+        e.light_panel = None;
+        e.light = None;
+        if light.is_some() {
+            self.select_light(light, window, cx);
+        } else {
+            self.select(selected, window, cx);
+        }
     }
 
     /// The designer's keys: ⌘S saves anywhere; with no field focused, ⌘Z
@@ -1055,6 +1201,7 @@ impl DashView {
             return;
         }
         let selected = self.editing.as_ref().and_then(|e| e.selected);
+        let light = self.editing.as_ref().and_then(|e| e.light);
         match k.key.as_str() {
             "z" if cmd && k.modifiers.shift => self.redo(window, cx),
             "z" if cmd => self.undo(window, cx),
@@ -1064,7 +1211,13 @@ impl DashView {
                 self.edit_layout(cx, |e| e.layout.remove(i));
                 self.select(None, window, cx);
             }
+            "backspace" | "delete" if light.is_some() => {
+                let i = light.unwrap_or(0);
+                self.edit_layout(cx, |e| e.layout.remove_light(i));
+                self.select_light(None, window, cx);
+            }
             "escape" if selected.is_some() => self.select(None, window, cx),
+            "escape" if light.is_some() => self.select_light(None, window, cx),
             "escape" => self.cancel_edit(window, cx),
             _ => return,
         }
@@ -1455,17 +1608,21 @@ impl DashView {
     }
 
     /// The indicators as a strip of lights.
-    fn lights(&self, lt: &Lt) -> Option<AnyElement> {
-        let shown: Vec<&IndicatorConfig> = self
+    fn lights(&self, lt: &Lt, this: &WeakEntity<Self>) -> Option<AnyElement> {
+        let editing = self.editing.is_some();
+        let chosen = self.editing.as_ref().and_then(|e| e.light);
+        let shown: Vec<(usize, &IndicatorConfig)> = self
             .indicators
             .iter()
-            .filter(|(_, c)| self.enabled(c))
-            .map(|(i, _)| i)
+            .enumerate()
+            .filter(|(_, (_, c))| self.enabled(c))
+            .map(|(n, (i, _))| (n, i))
             .collect();
-        if shown.is_empty() {
+        if shown.is_empty() && !editing {
             return None;
         }
-        let lights = shown.into_iter().map(|i| {
+        let colors = lt.colors;
+        let lights = shown.into_iter().map(|(n, i)| {
             let on = find_key(&self.values, &i.output_channel)
                 .and_then(|k| self.values.get(&k))
                 .is_some_and(|v| *v != 0.);
@@ -1479,12 +1636,56 @@ impl DashView {
             } else {
                 label
             };
-            ui::indicator(
+            let light = ui::indicator(
                 label.to_string().into(),
                 on,
                 light_level(&i.on_background_color),
                 lt,
-            )
+            );
+            if !editing {
+                return light.into_any_element();
+            }
+            let this = this.clone();
+            div()
+                .id(("dash-light", n))
+                .rounded_full()
+                .border_2()
+                .border_color(if chosen == Some(n) {
+                    colors.accent
+                } else {
+                    gpui_kit::transparent_black()
+                })
+                .cursor_pointer()
+                .child(light)
+                .on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |v, cx| v.select_light(Some(n), window, cx));
+                })
+                .into_any_element()
+        });
+        let add = editing.then(|| {
+            let this = this.clone();
+            h_flex()
+                .id("dash-add-light")
+                .h(px(30.))
+                .px(px(10.))
+                .gap(px(6.))
+                .rounded_full()
+                .border_1()
+                .border_dashed()
+                .border_color(colors.border_strong)
+                .text_size(lt.text(text::SMALL))
+                .text_color(colors.muted)
+                .cursor_pointer()
+                .hover(|s| s.bg(colors.panel).text_color(colors.text))
+                .child(
+                    gpui_kit::component::Icon::empty()
+                        .path(icon::ADD)
+                        .size(px(13.)),
+                )
+                .child("Add Light")
+                .on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |v, cx| v.add_light(window, cx));
+                })
         });
         Some(
             h_flex()
@@ -1492,7 +1693,9 @@ impl DashView {
                 .gap(px(8.))
                 .px(px(PAD))
                 .pb(px(4.))
+                .items_center()
                 .children(lights)
+                .children(add)
                 .into_any_element(),
         )
     }
@@ -1909,7 +2112,7 @@ impl DashView {
                     .w_full()
                     .gap(px(8.))
                     .pb(px(PAD))
-                    .children(self.lights(lt))
+                    .children(self.lights(lt, &this))
                     .child(
                         div()
                             .relative()
@@ -1928,10 +2131,18 @@ impl Render for DashView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
         if self.file.is_some() && self.debug_edit.is_some() {
-            let card = self.debug_edit.take().flatten();
+            // A card's index, `L` and a light's, or `+L` to add one.
+            let asked = self.debug_edit.take().unwrap_or_default();
             cx.defer_in(window, move |this, window, cx| {
                 this.start_edit(window, cx);
-                this.select(card, window, cx);
+                if asked == "+L" {
+                    this.add_light(window, cx);
+                    return;
+                }
+                match asked.strip_prefix('L') {
+                    Some(n) => this.select_light(n.parse().ok(), window, cx),
+                    None => this.select(asked.parse().ok(), window, cx),
+                }
             });
         }
         let body = if let Some(problem) = &self.problem {
@@ -1943,7 +2154,7 @@ impl Render for DashView {
                 window.request_animation_frame();
             }
             let prefs = self.prefs.unwrap_or_else(|| Units::get(cx));
-            if self.gauges.is_empty() && self.indicators.is_empty() {
+            if self.gauges.is_empty() && self.indicators.is_empty() && self.editing.is_none() {
                 self.message("This dashboard is empty", String::new(), &lt)
             } else {
                 self.grid(&prefs, &lt, cx.entity().downgrade())
@@ -1955,11 +2166,16 @@ impl Render for DashView {
                 &lt,
             )
         };
-        let panel = self
-            .editing
-            .as_ref()
-            .and_then(|e| e.panel.as_ref())
-            .map(|(p, _)| p.clone());
+        let panel = self.editing.as_ref().and_then(|e| {
+            e.panel
+                .as_ref()
+                .map(|(p, _)| p.clone().into_any_element())
+                .or_else(|| {
+                    e.light_panel
+                        .as_ref()
+                        .map(|(p, _)| p.clone().into_any_element())
+                })
+        });
         h_flex()
             .size_full()
             .bg(lt.colors.bg)
@@ -2048,7 +2264,7 @@ fn digits_for(span: f64) -> i32 {
 
 /// What a lit indicator means, from the colour the file lights it with:
 /// red is a fault, amber a warning, anything else plain on.
-fn light_level(c: &TsColor) -> ui::Level {
+pub(super) fn light_level(c: &TsColor) -> ui::Level {
     let (r, g, b) = (c.red as f32, c.green as f32, c.blue as f32);
     if r > 150. && g < 110. && b < 110. {
         ui::Level::Danger
@@ -2127,8 +2343,10 @@ fn unconvert(shown: &GaugeConfig, raw: &GaugeConfig, prefs: &UnitPrefs) -> Gauge
     };
     let mut g = shown.clone();
     g.units = raw.units.clone();
+    // The panel shows six decimals at most: within that, it's untouched.
+    let same = |a: f64, b: f64| (a - b).abs() <= 1e-6 * b.abs().max(1.);
     let back = |now: f64, shown_was: f64, raw: f64| {
-        if now == shown_was {
+        if same(now, shown_was) {
             raw
         } else {
             c.unapply(now)
@@ -2144,7 +2362,7 @@ fn unconvert(shown: &GaugeConfig, raw: &GaugeConfig, prefs: &UnitPrefs) -> Gauge
     ];
     for (now, shown_was, raw) in limits {
         *now = match (*now, shown_was) {
-            (Some(v), Some(w)) if v == w => raw,
+            (Some(v), Some(w)) if same(v, w) => raw,
             (v, _) => v.map(|v| c.unapply(v)),
         };
     }
@@ -2253,6 +2471,10 @@ mod tests {
         assert!((back.max - 100.).abs() < 1e-9);
         assert_eq!(back.units, "C");
         assert_eq!(back.high_warning, Some(100.));
+        // Shown rounded (as the panel does): still untouched.
+        let mut rounded = convert(&raw, &prefs);
+        rounded.max = (rounded.max * 1e6).round() / 1e6 + 1e-9;
+        assert_eq!(unconvert(&rounded, &raw, &prefs).max, 120.);
         // New units typed in: the numbers are in those.
         shown.units = "K".into();
         assert_eq!(unconvert(&shown, &raw, &prefs).units, "K");

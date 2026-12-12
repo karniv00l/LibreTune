@@ -1,14 +1,17 @@
-//! The designer's model: the cards being edited, in order, with undo, and
-//! how they go back into the dashboard file.
+//! The designer's model: the cards and lights being edited, in order, with
+//! undo, and how they go back into the dashboard file.
 //!
-//! Each card keeps the cluster it came from, so a saved file keeps its
-//! clusters (and their conditions); within each, the gauges are written in
-//! the cards' order and the cluster is marked as laid out by the app
-//! (`lt_grid`), so the order is read back as the grid's.
+//! Each card and light keeps the cluster it came from, so a saved file
+//! keeps its clusters (and their conditions); within each, the gauges are
+//! written in the cards' order, then the lights, and the cluster is marked
+//! as laid out by the app (`lt_grid`), so the order is read back as the
+//! grid's.
 
-use libretune_core::dash::{DashComponent, DashFile, GaugeCluster, GaugeConfig, GaugePainter};
+use libretune_core::dash::{
+    DashComponent, DashFile, GaugeCluster, GaugeConfig, GaugePainter, IndicatorConfig,
+};
 
-use super::model::{gauge_order, Kind, Tile};
+use super::model::{gauge_order, indicator_order, Kind, Tile};
 
 #[derive(Clone, Debug)]
 pub struct Card {
@@ -16,16 +19,40 @@ pub struct Card {
     pub gauge: GaugeConfig,
 }
 
+#[derive(Clone, Debug)]
+pub struct Light {
+    pub cluster: usize,
+    pub indicator: IndicatorConfig,
+}
+
 /// How many steps Undo keeps.
 const UNDO: usize = 100;
 
+/// What is being typed into.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Typing {
+    Card(usize),
+    Light(usize),
+}
+
+type Snapshot = (Vec<Card>, Vec<Light>);
+
 pub struct Layout {
     pub cards: Vec<Card>,
-    undo: Vec<Vec<Card>>,
-    redo: Vec<Vec<Card>>,
-    /// The card whose settings are being typed into: further changes to
-    /// it join the last step instead of making new ones.
-    typing: Option<usize>,
+    pub lights: Vec<Light>,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    /// The card or light whose settings are being typed into: further
+    /// changes to it join the last step instead of making new ones.
+    typing: Option<Typing>,
+}
+
+/// The cluster (by index) that holds this very component.
+fn cluster_of(clusters: &[&GaugeCluster], is: impl Fn(&DashComponent) -> bool) -> usize {
+    clusters
+        .iter()
+        .position(|c| c.components.iter().any(&is))
+        .unwrap_or(0)
 }
 
 impl Layout {
@@ -34,31 +61,35 @@ impl Layout {
         let cards = gauge_order(file)
             .into_iter()
             .map(|p| Card {
-                // The cluster that holds this very gauge.
-                cluster: clusters
-                    .iter()
-                    .position(|c| {
-                        c.components.iter().any(|comp| match comp {
-                            DashComponent::Gauge(g) => std::ptr::eq(g.as_ref(), p.item),
-                            DashComponent::Indicator(_) => false,
-                        })
-                    })
-                    .unwrap_or(0),
+                cluster: cluster_of(
+                    &clusters,
+                    |c| matches!(c, DashComponent::Gauge(g) if std::ptr::eq(g.as_ref(), p.item)),
+                ),
                 gauge: p.item.clone(),
+            })
+            .collect();
+        let lights = indicator_order(file)
+            .into_iter()
+            .map(|p| Light {
+                cluster: cluster_of(&clusters, |c| {
+                    matches!(c, DashComponent::Indicator(i) if std::ptr::eq(i.as_ref(), p.item))
+                }),
+                indicator: p.item.clone(),
             })
             .collect();
         Self {
             cards,
+            lights,
             undo: Vec::new(),
             redo: Vec::new(),
             typing: None,
         }
     }
 
-    /// Change the cards as one step to undo.
-    pub fn change(&mut self, f: impl FnOnce(&mut Vec<Card>)) {
-        let before = self.cards.clone();
-        f(&mut self.cards);
+    /// Change the cards and lights as one step to undo.
+    pub fn change(&mut self, f: impl FnOnce(&mut Vec<Card>, &mut Vec<Light>)) {
+        let before = (self.cards.clone(), self.lights.clone());
+        f(&mut self.cards, &mut self.lights);
         self.undo.push(before);
         if self.undo.len() > UNDO {
             self.undo.remove(0);
@@ -75,11 +106,20 @@ impl Layout {
         !self.redo.is_empty()
     }
 
+    fn now(&mut self) -> Snapshot {
+        (
+            std::mem::take(&mut self.cards),
+            std::mem::take(&mut self.lights),
+        )
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(before) = self.undo.pop() else {
             return false;
         };
-        self.redo.push(std::mem::replace(&mut self.cards, before));
+        let now = self.now();
+        self.redo.push(now);
+        (self.cards, self.lights) = before;
         self.typing = None;
         true
     }
@@ -88,7 +128,9 @@ impl Layout {
         let Some(after) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(std::mem::replace(&mut self.cards, after));
+        let now = self.now();
+        self.undo.push(now);
+        (self.cards, self.lights) = after;
         self.typing = None;
         true
     }
@@ -104,7 +146,7 @@ impl Layout {
         if from == to || from >= n || to >= n {
             return;
         }
-        self.change(|cards| {
+        self.change(|cards, _| {
             let card = cards.remove(from);
             cards.insert(to, card);
         });
@@ -114,13 +156,13 @@ impl Layout {
     pub fn duplicate(&mut self, i: usize) -> Option<usize> {
         let mut card = self.cards.get(i)?.clone();
         card.gauge.id = self.new_id();
-        self.change(|cards| cards.insert(i + 1, card));
+        self.change(|cards, _| cards.insert(i + 1, card));
         Some(i + 1)
     }
 
     pub fn remove(&mut self, i: usize) {
         if i < self.cards.len() {
-            self.change(|cards| {
+            self.change(|cards, _| {
                 cards.remove(i);
             });
         }
@@ -130,7 +172,7 @@ impl Layout {
     pub fn add(&mut self, mut gauge: GaugeConfig) -> usize {
         gauge.id = self.new_id();
         let card = Card { cluster: 0, gauge };
-        self.change(|cards| cards.push(card));
+        self.change(|cards, _| cards.push(card));
         self.cards.len() - 1
     }
 
@@ -138,7 +180,7 @@ impl Layout {
     /// same).
     pub fn set(&mut self, i: usize, gauge: GaugeConfig) {
         if self.cards.get(i).is_some_and(|c| !same(&c.gauge, &gauge)) {
-            self.change(|cards| cards[i].gauge = gauge);
+            self.change(|cards, _| cards[i].gauge = gauge);
         }
     }
 
@@ -148,43 +190,95 @@ impl Layout {
         if self.cards.get(i).is_none_or(|c| same(&c.gauge, &gauge)) {
             return;
         }
-        if self.typing == Some(i) {
+        if self.typing == Some(Typing::Card(i)) {
             self.cards[i].gauge = gauge;
         } else {
-            self.change(|cards| cards[i].gauge = gauge);
-            self.typing = Some(i);
+            self.change(|cards, _| cards[i].gauge = gauge);
+            self.typing = Some(Typing::Card(i));
         }
     }
 
-    /// Typing into a card is over (another card or field was picked).
+    /// A new light at the end; its index.
+    pub fn add_light(&mut self, mut indicator: IndicatorConfig) -> usize {
+        indicator.id = self.new_id();
+        let light = Light {
+            cluster: 0,
+            indicator,
+        };
+        self.change(|_, lights| lights.push(light));
+        self.lights.len() - 1
+    }
+
+    pub fn remove_light(&mut self, i: usize) {
+        if i < self.lights.len() {
+            self.change(|_, lights| {
+                lights.remove(i);
+            });
+        }
+    }
+
+    /// Change light `i` as one step.
+    pub fn set_light(&mut self, i: usize, indicator: IndicatorConfig) {
+        if self
+            .lights
+            .get(i)
+            .is_some_and(|l| !same(&l.indicator, &indicator))
+        {
+            self.change(|_, lights| lights[i].indicator = indicator);
+        }
+    }
+
+    /// Light `i` as typed (see [`Layout::type_into`]).
+    pub fn type_into_light(&mut self, i: usize, indicator: IndicatorConfig) {
+        if self
+            .lights
+            .get(i)
+            .is_none_or(|l| same(&l.indicator, &indicator))
+        {
+            return;
+        }
+        if self.typing == Some(Typing::Light(i)) {
+            self.lights[i].indicator = indicator;
+        } else {
+            self.change(|_, lights| lights[i].indicator = indicator);
+            self.typing = Some(Typing::Light(i));
+        }
+    }
+
+    /// Typing is over (another card or field was picked).
     pub fn stop_typing(&mut self) {
         self.typing = None;
     }
 
+    /// An id no card or light has.
     fn new_id(&self) -> String {
         (1..)
             .map(|n| format!("card_{n}"))
-            .find(|id| !self.cards.iter().any(|c| &c.gauge.id == id))
+            .find(|id| {
+                !self.cards.iter().any(|c| &c.gauge.id == id)
+                    && !self.lights.iter().any(|l| &l.indicator.id == id)
+            })
             .unwrap_or_default()
     }
 
-    /// The file with these cards: each cluster's gauges in the cards'
-    /// order, its indicators after them, marked as laid out on the grid.
+    /// The file with these cards and lights: each cluster's gauges in the
+    /// cards' order, then its lights, marked as laid out on the grid.
     pub fn apply(&self, file: &DashFile) -> DashFile {
         let mut out = file.clone();
         let count = 1 + out.additional_clusters.len();
         for (index, cluster) in out.clusters_mut().enumerate() {
-            let indicators: Vec<DashComponent> = cluster
-                .components
-                .drain(..)
-                .filter(|c| matches!(c, DashComponent::Indicator(_)))
-                .collect();
+            let here = |c: usize| c.min(count - 1) == index;
             cluster.components = self
                 .cards
                 .iter()
-                .filter(|c| c.cluster.min(count - 1) == index)
+                .filter(|c| here(c.cluster))
                 .map(|c| DashComponent::Gauge(Box::new(c.gauge.clone())))
-                .chain(indicators)
+                .chain(
+                    self.lights
+                        .iter()
+                        .filter(|l| here(l.cluster))
+                        .map(|l| DashComponent::Indicator(Box::new(l.indicator.clone()))),
+                )
                 .collect();
             cluster.extra_attrs.insert("lt_grid".into(), "1".into());
         }
@@ -192,9 +286,9 @@ impl Layout {
     }
 }
 
-/// Whether two gauges' settings are the same (`GaugeConfig` has no
-/// equality; its serialised form does).
-fn same(a: &GaugeConfig, b: &GaugeConfig) -> bool {
+/// Whether two settings are the same (the dash types have no equality;
+/// their serialised forms do).
+fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
     serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
 }
 
@@ -328,5 +422,47 @@ mod tests {
         assert!(l.undo());
         assert_eq!(l.cards[0].gauge.title, "");
         assert!(!l.can_undo());
+    }
+
+    #[test]
+    fn lights_share_the_history_and_stay_in_their_cluster() {
+        use libretune_core::dash::IndicatorConfig;
+        let mut f = file();
+        f.additional_clusters[0]
+            .components
+            .push(DashComponent::Indicator(Box::new(IndicatorConfig {
+                id: "fan".into(),
+                ..IndicatorConfig::default()
+            })));
+        let mut l = Layout::from_file(&f);
+        assert_eq!(l.lights.len(), 2);
+        let fan = l
+            .lights
+            .iter()
+            .position(|x| x.indicator.id == "fan")
+            .unwrap();
+        assert_eq!(l.lights[fan].cluster, 1);
+        let new = l.add_light(IndicatorConfig::default());
+        assert_eq!(
+            l.lights[new].indicator.id, "card_1",
+            "ids don't clash with cards"
+        );
+        let mut typed = l.lights[new].indicator.clone();
+        let was = typed.on_text.clone();
+        for t in ["F", "Fan"] {
+            typed.on_text = t.into();
+            l.type_into_light(new, typed.clone());
+        }
+        l.remove(0);
+        assert!(l.undo(), "the card comes back");
+        assert!(l.undo(), "the typing is one step");
+        assert_eq!(l.lights[new].indicator.on_text, was);
+        assert!(l.undo());
+        assert_eq!(l.lights.len(), 2);
+        let out = l.apply(&f);
+        assert!(out.additional_clusters[0]
+            .components
+            .iter()
+            .any(|c| matches!(c, DashComponent::Indicator(i) if i.id == "fan")));
     }
 }
