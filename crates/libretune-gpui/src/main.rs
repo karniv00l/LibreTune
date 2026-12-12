@@ -4,6 +4,7 @@ mod afr_cal_view;
 mod app_menus;
 mod assets;
 mod bridge;
+mod connect;
 mod crash;
 mod curve_view;
 mod dash;

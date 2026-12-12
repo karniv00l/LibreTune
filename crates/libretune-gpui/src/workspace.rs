@@ -19,18 +19,19 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::channels::ChannelInfo;
 use libretune_backend::ini_meta::GaugeInfo;
-use libretune_backend::types::{ConnectionStatus, CurrentProjectInfo};
+use libretune_backend::types::{ConnectionStatus, CurrentProjectInfo, SignatureMatchType};
 use libretune_core::protocol::ConnectionState;
 
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
-    CloseProject, CloseTab, CloseWindow, FocusNextPane, FocusPreviousPane, MergePanes, Minimize,
-    MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NextTab, OpenProject, OpenSettings,
-    OpenTool, PreviousTab, Quit, SearchSidebar, SidebarOnLeft, SidebarOnRight, SplitDown,
-    SplitRight, ToggleFullScreen, ToggleSidebar, Zoom,
+    CloseProject, CloseTab, CloseWindow, Connect, Disconnect, FocusNextPane, FocusPreviousPane,
+    MergePanes, Minimize, MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NextTab,
+    OpenProject, OpenSettings, OpenTool, PreviousTab, Quit, SearchSidebar, SidebarOnLeft,
+    SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen, ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
+use crate::connect::{ConnectRequest, LinkPrefs, Via};
 use crate::curve_view::{CurveEvent, CurveView};
 use crate::dash::DashView;
 use crate::dialog_view::{DialogEvent, DialogView};
@@ -153,6 +154,13 @@ pub struct Workspace {
     project: Option<CurrentProjectInfo>,
     /// The welcome screen, while nothing is open.
     welcome: Option<(Entity<WelcomeView>, Subscription)>,
+    /// A connect under way, and how far its tune read has got.
+    link: Link,
+    /// The last tune read left pages out: (read, of).
+    partial_sync: Option<(u8, u8)>,
+    /// The loaded INI's capabilities (the Tools menu follows them and the
+    /// connection).
+    caps: Option<libretune_core::ini::IniCapabilities>,
     /// Each pane's tab-strip scroll, and the (active tab, tab count) it last
     /// scrolled into view for.
     tab_scroll: HashMap<PaneId, ScrollHandle>,
@@ -288,6 +296,9 @@ impl Workspace {
             project_key: None,
             project: None,
             welcome: None,
+            link: Link::Idle,
+            partial_sync: None,
+            caps: None,
             tab_scroll: HashMap::new(),
             tab_scrolled_to: HashMap::new(),
             drop_target: None,
@@ -405,6 +416,11 @@ impl Workspace {
             }
             UiEvent::Backend(libretune_backend::Event::RealtimeError(message)) => {
                 self.error = Some(message)
+            }
+            UiEvent::Backend(libretune_backend::Event::SyncProgress(p)) => {
+                if !p.complete && self.link != Link::Idle {
+                    self.link = Link::Syncing(sync_percent(p.bytes_read, p.total_bytes));
+                }
             }
             UiEvent::Backend(
                 libretune_backend::Event::TuneLoaded(_)
@@ -580,6 +596,326 @@ impl Workspace {
         });
     }
 
+    /// ECU › Connect…: the Connect dialog, set up from the project.
+    pub fn open_connect(&mut self, cx: &mut Context<Self>) {
+        let w = self.window;
+        if self.link != Link::Idle {
+            return;
+        }
+        if self.status.as_ref().is_some_and(|s| s.demo_mode) {
+            notify::toast(
+                w,
+                Toast::Info,
+                "The demo ECU is simulated. Open a project to connect to a real ECU.",
+                cx,
+            );
+            return;
+        }
+        let Some(project) = &self.project else {
+            notify::toast(w, Toast::Info, "Open or create a project first.", cx);
+            return;
+        };
+        if self.ecu_connected() {
+            notify::toast(w, Toast::Info, "Already connected.", cx);
+            return;
+        }
+        let key = self.project_key.clone().unwrap_or_default();
+        let link = cx
+            .try_global::<AppData>()
+            .map(|AppData(dir)| crate::connect::load_link(dir, &key))
+            .unwrap_or_default();
+        let (project_port, project_baud) = (
+            project.connection.port.clone(),
+            project.connection.baud_rate,
+        );
+        let backend = self.backend.clone();
+        let this = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let settings = backend.run(|b| async move { b.load_settings() }).await.ok();
+            let start = crate::connect::Start {
+                project_port,
+                project_baud,
+                last_port: settings.as_ref().and_then(|s| s.last_serial_port.clone()),
+                packet_mode: settings
+                    .map(|s| s.runtime_packet_mode)
+                    .unwrap_or_else(|| "Auto".into()),
+                link,
+            };
+            let _ = w.update(cx, |_, window, cx| {
+                crate::connect::open(backend, this, start, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// Connect, check the ECU's signature, read its tune and start the live
+    /// data; `done` hears how it went (the Connect dialog closes or says
+    /// why). `link` is remembered for the project once connected.
+    pub fn connect(
+        &mut self,
+        req: ConnectRequest,
+        link: Option<LinkPrefs>,
+        done: ConnectDone,
+        cx: &mut Context<Self>,
+    ) {
+        if self.link != Link::Idle {
+            done(Err("A connect is already under way.".into()), cx);
+            return;
+        }
+        self.link = Link::Connecting;
+        self.partial_sync = None;
+        cx.notify();
+        let backend = self.backend.clone();
+        let window = self.window;
+        let shake = req.clone();
+        cx.spawn(async move |this, cx| {
+            let r = shake;
+            let connected = backend
+                .run(move |b| async move {
+                    let tcp = r.via == Via::Tcp;
+                    b.connect_to_ecu(
+                        if tcp { String::new() } else { r.port },
+                        r.baud,
+                        Some(r.timeout_ms),
+                        Some(r.packet_mode),
+                        Some(if tcp { "tcp" } else { "serial" }.into()),
+                        tcp.then_some(r.host),
+                        tcp.then_some(r.tcp_port),
+                    )
+                    .await
+                })
+                .await
+                .and_then(|r| r.map_err(String::from));
+            let result = match connected {
+                Err(e) => Err(connect_error(&e)),
+                Ok(result) => {
+                    // A different ECU: ask before reading its tune.
+                    let go = match &result.mismatch_info {
+                        Some(m) if m.match_type == SignatureMatchType::Mismatch => {
+                            let detail = format!(
+                                "The ECU reports “{}”; the project's definition is for “{}”. \
+                                 Reading the tune with the wrong definition would show \
+                                 wrong values.",
+                                m.ecu_signature, m.ini_signature
+                            );
+                            let asked = window.update(cx, |_, window, cx| {
+                                window.prompt(
+                                    PromptLevel::Warning,
+                                    "This ECU runs different firmware",
+                                    Some(&detail),
+                                    &["Disconnect", "Continue Anyway"],
+                                    cx,
+                                )
+                            });
+                            match asked {
+                                Ok(answer) => answer.await == Ok(1),
+                                Err(_) => false,
+                            }
+                        }
+                        Some(m) => {
+                            let message = format!(
+                                "The ECU's firmware ({}) is close to the project's definition, \
+                                 not the same.",
+                                m.ecu_signature
+                            );
+                            let _ = this.update(cx, |this, cx| {
+                                notify::toast(this.window, Toast::Warning, message, cx)
+                            });
+                            true
+                        }
+                        None => true,
+                    };
+                    if go {
+                        Ok(result.signature)
+                    } else {
+                        let _ = backend
+                            .run(|b| async move { b.disconnect_ecu().await })
+                            .await;
+                        Err("Disconnected: the ECU's firmware doesn't match the project.".into())
+                    }
+                }
+            };
+            let signature = match result {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.link = Link::Idle;
+                        this.refresh_status(cx);
+                        done(Err(e), cx);
+                    });
+                    return;
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.link = Link::Syncing(0);
+                cx.notify();
+            });
+            let r = req;
+            let synced = backend
+                .run(move |b| async move {
+                    let sync = b.sync_ecu_data().await;
+                    if r.via == Via::Serial {
+                        let _ = b
+                            .update_project_connection(Some(r.port.clone()), r.baud)
+                            .await;
+                        let _ = b.update_setting("last_serial_port".into(), r.port).await;
+                    }
+                    b.start_realtime_stream(Some(STREAM_INTERVAL_MS)).await?;
+                    Ok::<_, libretune_backend::BackendError>((
+                        sync.map_err(String::from),
+                        b.get_current_project().await.ok().flatten(),
+                    ))
+                })
+                .await
+                .and_then(|r| r.map_err(String::from));
+            let _ = this.update(cx, |this, cx| {
+                this.link = Link::Idle;
+                match synced {
+                    Ok((sync, project)) => {
+                        if let (Some(link), Some(key)) = (&link, &this.project_key) {
+                            crate::connect::remember(key, link, cx);
+                        }
+                        if project.is_some() {
+                            this.project = project;
+                        }
+                        let w = this.window;
+                        match sync {
+                            Ok(s) if s.pages_failed == 0 => notify::toast(
+                                w,
+                                Toast::Success,
+                                format!("Connected to {signature}"),
+                                cx,
+                            ),
+                            Ok(s) => {
+                                this.partial_sync = Some((s.pages_synced, s.total_pages));
+                                notify::toast(
+                                    w,
+                                    Toast::Warning,
+                                    format!(
+                                        "Connected, but {} of {} tune pages couldn't be read.",
+                                        s.pages_failed, s.total_pages
+                                    ),
+                                    cx,
+                                );
+                            }
+                            Err(e) => notify::toast(
+                                w,
+                                Toast::Warning,
+                                format!("Connected, but the tune couldn't be read: {e}"),
+                                cx,
+                            ),
+                        }
+                        this.refresh_status(cx);
+                        this.reload_all(cx);
+                        done(Ok(()), cx);
+                    }
+                    Err(e) => {
+                        this.refresh_status(cx);
+                        done(Err(e), cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// ECU › Disconnect: ask about an unburned tune first.
+    pub fn disconnect(&mut self, cx: &mut Context<Self>) {
+        if !self.ecu_connected() || self.link != Link::Idle {
+            return;
+        }
+        let backend = self.backend.clone();
+        let window = self.window;
+        cx.spawn(async move |this, cx| {
+            let unburned = backend
+                .run(|b| async move { b.get_tune_info().await.map(|i| i.modified) })
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or(false);
+            if unburned {
+                let asked = window.update(cx, |_, window, cx| {
+                    window.prompt(
+                        PromptLevel::Warning,
+                        "Burn before disconnecting?",
+                        Some(
+                            "The ECU runs changes it hasn't saved to its flash. They are lost \
+                             when it turns off unless burned.",
+                        ),
+                        &["Burn and Disconnect", "Disconnect", "Cancel"],
+                        cx,
+                    )
+                });
+                let answer = match asked {
+                    Ok(a) => a.await.unwrap_or(2),
+                    Err(_) => 2,
+                };
+                if answer == 2 {
+                    return;
+                }
+                if answer == 0 {
+                    let burned = backend
+                        .run(|b| async move { b.burn_to_ecu(None).await })
+                        .await
+                        .and_then(|r| r.map_err(String::from));
+                    if let Err(e) = burned {
+                        let _ = this.update(cx, |this, cx| {
+                            notify::error_dialog(
+                                this.window,
+                                "Burn failed",
+                                "The ECU is still connected.",
+                                Some(e),
+                                cx,
+                            )
+                        });
+                        return;
+                    }
+                }
+            }
+            let _ = backend
+                .run(|b| async move {
+                    let _ = b.stop_realtime_stream().await;
+                    b.disconnect_ecu().await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.values.clear();
+                this.dash.update(cx, |d, cx| d.clear_live(cx));
+                this.partial_sync = None;
+                this.refresh_status(cx);
+                notify::toast(this.window, Toast::Info, "Disconnected", cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Ask the backend how the connection is, and follow it: the title
+    /// bar, the Burn button, the Tools menu.
+    fn refresh_status(&mut self, cx: &mut Context<Self>) {
+        let status = self
+            .backend
+            .run(|b| async move { b.get_connection_status().await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(status)) = status.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.status = Some(status);
+                    if let Some(caps) = this.caps.clone() {
+                        this.set_tools_menu(&caps, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// A real ECU is connected (not the demo).
+    fn ecu_connected(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_some_and(|s| !s.demo_mode && s.state == ConnectionState::Connected)
+    }
+
     fn welcome_event(&mut self, event: &WelcomeEvent, cx: &mut Context<Self>) {
         match event {
             WelcomeEvent::Open(path) => self.open(Opening::Project(path.clone()), cx),
@@ -678,6 +1014,8 @@ impl Workspace {
         self.values.clear();
         self.error = None;
         self.unburned = false;
+        self.partial_sync = None;
+        self.caps = None;
         self.open_folders.clear();
         self.refresh_tree(cx);
         cx.notify();
@@ -694,12 +1032,62 @@ impl Workspace {
         self.nodes = menu_tree::build(&loaded.menus, &loaded.curves);
         self.search_index = loaded.index;
         self.set_tools_menu(&loaded.caps, cx);
+        self.caps = Some(loaded.caps);
         self.restore_panes(cx);
         self.restore_folders(cx);
         self.refresh_tree(cx);
         self.set_title(cx);
         #[cfg(debug_assertions)]
         self.debug_open(cx);
+        #[cfg(debug_assertions)]
+        self.debug_connect(cx);
+    }
+
+    /// Debug: `LIBRETUNE_DEBUG_CONNECT=dialog` opens the Connect dialog once a
+    /// project is open; `LIBRETUNE_DEBUG_CONNECT=tcp:<host>:<port>` connects
+    /// there (`…,disconnect:<seconds>` disconnects that long after). Prints
+    /// `[connect]` lines.
+    #[cfg(debug_assertions)]
+    fn debug_connect(&mut self, cx: &mut Context<Self>) {
+        let Ok(how) = std::env::var("LIBRETUNE_DEBUG_CONNECT") else {
+            return;
+        };
+        if self.project.is_none() {
+            return;
+        }
+        if how == "dialog" {
+            self.open_connect(cx);
+            return;
+        }
+        let mut parts = how.split(',');
+        let Some(addr) = parts.next().and_then(|a| a.strip_prefix("tcp:")) else {
+            return;
+        };
+        let Some((host, port)) = addr.rsplit_once(':') else {
+            return;
+        };
+        let later = parts
+            .find_map(|p| p.strip_prefix("disconnect:"))
+            .and_then(|s| s.parse::<u64>().ok());
+        let req = ConnectRequest {
+            via: Via::Tcp,
+            port: String::new(),
+            baud: 115_200,
+            host: host.to_string(),
+            tcp_port: port.parse().unwrap_or(29000),
+            timeout_ms: 2000,
+            packet_mode: "Auto".into(),
+        };
+        self.connect(req, None, Box::new(|r, _| eprintln!("[connect] {r:?}")), cx);
+        if let Some(secs) = later {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_secs(secs))
+                    .await;
+                let _ = this.update(cx, |this, cx| this.disconnect(cx));
+            })
+            .detach();
+        }
     }
 
     /// The Tools menu for the loaded INI and the connection. M5 brings
@@ -2918,9 +3306,22 @@ impl Workspace {
         let rate = self.rate.per_second(Instant::now());
         let demo = self.status.as_ref().is_some_and(|s| s.demo_mode);
         let (color, state) = match (&self.error, rate > 0) {
+            _ if self.link == Link::Connecting => (colors.warn, "Connecting…".to_string()),
+            _ if matches!(self.link, Link::Syncing(_)) => {
+                let Link::Syncing(p) = self.link else {
+                    unreachable!()
+                };
+                (colors.warn, format!("Reading the tune… {p}%"))
+            }
             (Some(e), _) => (colors.danger, e.clone()),
             (None, true) if demo => (colors.ok, "Demo ECU".to_string()),
-            (None, true) => (colors.ok, "Connected".to_string()),
+            (None, true) => match self.partial_sync {
+                Some((read, of)) => (
+                    colors.warn,
+                    format!("Connected · {read} of {of} pages read"),
+                ),
+                None => (colors.ok, "Connected".to_string()),
+            },
             (None, false) => (colors.faint, "Not connected".to_string()),
         };
         let prefs = Units::get(cx);
@@ -3154,6 +3555,40 @@ impl Workspace {
     }
 }
 
+/// Told how a connect went: connected, or why not.
+pub type ConnectDone = Box<dyn FnOnce(Result<(), String>, &mut App)>;
+
+/// A connect under way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    Idle,
+    Connecting,
+    /// Reading the tune, this far (percent).
+    Syncing(u8),
+}
+
+fn sync_percent(read: usize, total: usize) -> u8 {
+    if total == 0 {
+        return 0;
+    }
+    ((read.min(total) * 100) / total) as u8
+}
+
+/// A connect error as the user should read it, with what to try.
+fn connect_error(e: &str) -> String {
+    let lower = e.to_lowercase();
+    if lower.contains("access is denied") || lower.contains("access denied") {
+        format!(
+            "{e}\n\nThe port is held by another program (often a firmware updater). \
+             Unplug the ECU, wait five seconds, plug it back in and connect again."
+        )
+    } else if lower.contains("busy") || lower.contains("resource busy") {
+        format!("{e}\n\nAnother program has the port open. Close it and connect again.")
+    } else {
+        e.to_string()
+    }
+}
+
 /// What to open: the demo ECU, or the project in a folder.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Opening {
@@ -3350,6 +3785,8 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<NewProject>(&workspace, cx, |w, cx| w.new_project(cx));
     on::<OpenProject>(&workspace, cx, |w, cx| w.open_project_folder(cx));
     on::<CloseProject>(&workspace, cx, |w, cx| w.close_project(cx));
+    on::<Connect>(&workspace, cx, |w, cx| w.open_connect(cx));
+    on::<Disconnect>(&workspace, cx, |w, cx| w.disconnect(cx));
     on::<CloseTab>(&workspace, cx, |w, cx| w.close_tab(cx));
     on::<NextTab>(&workspace, cx, |w, cx| w.cycle_tab(true, cx));
     on::<PreviousTab>(&workspace, cx, |w, cx| w.cycle_tab(false, cx));

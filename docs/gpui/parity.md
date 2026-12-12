@@ -417,17 +417,17 @@ dropped.
   - [ ] Connect: reads and cleans the signature, "✓ ECU detected" or error + Retry
   - [ ] Resolve INI: local match (exact, then partial), derived rusEFI/FOME/Speeduino download with Retry, online search (8, "Download & use"), "Choose .ini manually…"
   - [ ] Name step (offline: INI dropdown and Browse); Finish creates the project and connects
-- [ ] ECU Connection dialog — `components/tuner-ui/dialogs/ConnectionDialog.tsx`
-  - [ ] Mode Serial/USB or TCP/WiFi (locked while connected) *(React: TCP needs a serial port to be selected)*
-  - [ ] Serial port list labelled with product or "Bluetooth", Refresh, Bluetooth latency hint, last successful port note
-  - [ ] Baud 115200 / 57600 / 38400 / 19200 / 9600
-  - [ ] TCP host and port
-  - [ ] Timeout 1000 / 2000 / 3000 / 5000 ms
-  - [ ] Runtime packet mode Auto / Force Burst / Force OCH / Disabled
-  - [ ] INI defaults (baud, timeout, interWriteDelay, delay after open) with "Apply INI defaults"
-  - [ ] Status line (Connected / Connecting / Syncing N% / Waiting / Auto-connecting / Disconnected); Connect / Disconnect / Close; closes after connecting
-- [ ] Connect pipeline: falls back to the first port with a warning; saves port and baud; "Access denied" releases port blockers and hints to replug; sync with progress; partial sync feeds the status bar — `App.tsx` (`connect`, `doSync`)
-- [ ] Disconnect stops the stream and logging (`disconnect_ecu`)
+- [ ] ECU Connection dialog — `components/tuner-ui/dialogs/ConnectionDialog.tsx` — *built, waiting for the hand test: ECU › Connect… (`connect.rs`), needs an open project*
+  - [ ] Mode Serial/USB or TCP/WiFi (locked while connected) *(React: TCP needs a serial port to be selected)* — *built, waiting for the hand test; TCP connected to the simulator; the dialog only opens while disconnected*
+  - [ ] Serial port list labelled with product or "Bluetooth", Refresh, Bluetooth latency hint, last successful port note — *built, waiting for the hand test: the project's port, else the last that worked, else the first USB port is picked*
+  - [ ] Baud 115200 / 57600 / 38400 / 19200 / 9600 — *built, waiting for the hand test*
+  - [ ] TCP host and port — *built, waiting for the hand test: remembered per project (`links.json`)*
+  - [ ] Timeout 1000 / 2000 / 3000 / 5000 ms — *built, waiting for the hand test: the definition's unless picked*
+  - [ ] Runtime packet mode Auto / Force Burst / Force OCH / Disabled — *built, waiting for the hand test (Auto / Burst / OCH / Off)*
+  - [ ] INI defaults (baud, timeout, interWriteDelay, delay after open) with "Apply INI defaults" — *built, waiting for the hand test: "The definition suggests …" with Use These, for the baud rate and timeout (the delays aren't settings)*
+  - [ ] Status line (Connected / Connecting / Syncing N% / Waiting / Auto-connecting / Disconnected); Connect / Disconnect / Close; closes after connecting — *built, waiting for the hand test: the status bar says Connecting… / Reading the tune… N% / Connected (· n of m pages read); the dialog shows Connecting… and why it failed, and closes once connected; Disconnect is in the ECU menu*
+- [ ] Connect pipeline: falls back to the first port with a warning; saves port and baud; "Access denied" releases port blockers and hints to replug; sync with progress; partial sync feeds the status bar — `App.tsx` (`connect`, `doSync`) — *built, waiting for the hand test: no silent fallback to another port (the dialog picks one you see); "access denied" hints to replug; a different firmware asks Disconnect / Continue Anyway before the tune is read (the full mismatch dialog is below)*
+- [ ] Disconnect stops the stream and logging (`disconnect_ecu`) — *built, waiting for the hand test: asks Burn and Disconnect / Disconnect / Cancel when unburned; the cards show "—" again*
 - [ ] Auto-connect when the project's port appears (polled every 400 ms; serial only; "Auto-connected" toast) — `hooks/useAutoConnect.ts`
 - [ ] Reconnect after controller commands / firmware (8 s × 10 or 2 s × 4 tries; toasts) — `hooks/useReconnectHandler.ts`
 - [ ] Signature mismatch dialog: ECU vs INI signature, partial/full text — `components/dialogs/SignatureMismatchDialog.tsx`

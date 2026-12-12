@@ -1255,6 +1255,17 @@ impl DashView {
         self.take_live(values, cx);
     }
 
+    /// The data stopped (a disconnect): every card shows "—" again, as
+    /// offline, until values come back.
+    pub fn clear_live(&mut self, cx: &mut Context<Self>) {
+        for gauge in &mut self.gauges {
+            gauge.live = false;
+        }
+        self.values.clear();
+        self.last_live = None;
+        cx.notify();
+    }
+
     fn take_live(&mut self, values: &HashMap<String, f64>, cx: &mut Context<Self>) {
         if self.prefs.is_none() {
             self.prefs = Some(Units::get(cx));

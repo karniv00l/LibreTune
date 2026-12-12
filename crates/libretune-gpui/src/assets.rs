@@ -100,6 +100,10 @@ const EXTRA: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/file-plus.svg"),
     ),
     (
+        "icons/refresh-cw.svg",
+        include_bytes!("../assets/icons/refresh-cw.svg"),
+    ),
+    (
         "icons/circle-play.svg",
         include_bytes!("../assets/icons/circle-play.svg"),
     ),
@@ -148,6 +152,7 @@ pub mod icon {
     pub const OPEN: &str = "icons/folder-open.svg";
     pub const NEW_PROJECT: &str = "icons/file-plus.svg";
     pub const DEMO: &str = "icons/circle-play.svg";
+    pub const REFRESH: &str = "icons/refresh-cw.svg";
 }
 
 /// The design's fonts (`lt.css`: Inter for text, JetBrains Mono for numbers),
@@ -237,6 +242,7 @@ mod tests {
             icon::OPEN,
             icon::NEW_PROJECT,
             icon::DEMO,
+            icon::REFRESH,
         ] {
             let svg = AppAssets
                 .load(path)

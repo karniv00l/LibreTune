@@ -69,6 +69,10 @@ projects in `<folder>/projects`.
 `LIBRETUNE_DEBUG_NEW_PROJECT=1` opens New Project on the welcome screen and
 `LIBRETUNE_DEBUG_CREATE=<name>,<ini file>` imports the INI, makes a project
 with it and opens it.
+`LIBRETUNE_DEBUG_CONNECT=dialog` opens ECU › Connect… once a project is open;
+`LIBRETUNE_DEBUG_CONNECT=tcp:<host>:<port>[,disconnect:<s>]` connects there
+(and disconnects later), printing `[connect]` lines. A simulator served over
+TCP stands in for an ECU.
 
 ## Status
 
