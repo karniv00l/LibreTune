@@ -10,6 +10,7 @@ pub enum Section {
     Appearance,
     Connection,
     Units,
+    Tables,
     DataLogging,
     AutoTune,
     Assistant,
@@ -18,11 +19,12 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 9] = [
+    pub const ALL: [Section; 10] = [
         Section::General,
         Section::Appearance,
         Section::Connection,
         Section::Units,
+        Section::Tables,
         Section::DataLogging,
         Section::AutoTune,
         Section::Assistant,
@@ -36,6 +38,7 @@ impl Section {
             Section::Appearance => "Appearance",
             Section::Connection => "Connection",
             Section::Units => "Units",
+            Section::Tables => "Tables",
             Section::DataLogging => "Data logging",
             Section::AutoTune => "AutoTune",
             Section::Assistant => "AI Assistant",
@@ -53,6 +56,7 @@ impl Section {
             Section::Units => {
                 "How values are shown: gauges, the status bar, and later tables and dialogs."
             }
+            Section::Tables => "How tables and curves show where the engine is.",
             Section::DataLogging => "What gets logged, and where.",
             Section::AutoTune => "Defaults for new AutoTune sessions.",
             Section::Assistant => "The bring-your-own-model assistant and its local server.",
@@ -65,7 +69,7 @@ impl Section {
     /// come.
     pub fn arrives(self) -> Option<&'static str> {
         match self {
-            Section::Appearance | Section::Units | Section::Keyboard => None,
+            Section::Appearance | Section::Units | Section::Tables | Section::Keyboard => None,
             Section::General | Section::Connection | Section::Definitions => Some("in M5"),
             Section::DataLogging => Some("in M6"),
             Section::AutoTune => Some("in M7"),
@@ -92,6 +96,10 @@ pub enum Setting {
     Mixture,
     Speed,
     Fuel,
+    YAxis,
+    LiveColor,
+    TrailColor,
+    TrailFade,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +202,34 @@ pub const TOPICS: &[Topic] = &[
         "Which side of the window the menu tree is on. Also in View.",
         "left right layout tree",
         Some(T::Sidebar),
+    ),
+    topic(
+        S::Tables,
+        "Y axis",
+        "Where a table's first Y bin is: at the top, or at the bottom like a graph.",
+        "zero bottom top direction rows flip invert",
+        Some(T::YAxis),
+    ),
+    topic(
+        S::Tables,
+        "Live cell colour",
+        "The ring around the cell (and the point on a curve) the engine is at.",
+        "cursor follow highlight color",
+        Some(T::LiveColor),
+    ),
+    topic(
+        S::Tables,
+        "Trail colour",
+        "The line of where the engine has been.",
+        "history path color",
+        Some(T::TrailColor),
+    ),
+    topic(
+        S::Tables,
+        "Trail length",
+        "How long each point of the trail stays.",
+        "fade seconds history time",
+        Some(T::TrailFade),
     ),
     topic(
         S::Connection,

@@ -209,6 +209,7 @@ impl Workspace {
         Self::listen(events, cx);
         Self::tick(cx);
         Self::poll_logging(backend.clone(), cx);
+        crate::table_prefs::load(&backend, cx);
         Self::start_demo(backend.clone(), cx);
         // The close button asks first, like Quit (#425).
         let this = cx.entity().downgrade();

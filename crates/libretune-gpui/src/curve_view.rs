@@ -139,6 +139,12 @@ impl CurveView {
             #[cfg(debug_assertions)]
             debug_op: std::env::var("LIBRETUNE_DEBUG_CURVE_OP").ok(),
         };
+        view.cursor_color = crate::table_prefs::TablePrefs::get(cx).cursor_color();
+        cx.observe_global::<crate::table_prefs::TablePrefs>(|this, cx| {
+            this.cursor_color = crate::table_prefs::TablePrefs::get(cx).cursor_color();
+            cx.notify();
+        })
+        .detach();
         view.load(cx);
         view
     }
@@ -146,13 +152,9 @@ impl CurveView {
     /// Read the curve from the backend.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         let target = self.target.clone();
-        let read = self.backend.run(|b| async move {
-            let settings = b.get_settings().await.ok();
-            b.get_curve_data(target)
-                .await
-                .map(|data| (data, settings))
-                .map_err(|e| e.to_string())
-        });
+        let read = self
+            .backend
+            .run(|b| async move { b.get_curve_data(target).await.map_err(|e| e.to_string()) });
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = read.await.and_then(|r| r);
@@ -161,16 +163,10 @@ impl CurveView {
                     return;
                 }
                 match result {
-                    Ok((data, settings)) => {
+                    Ok(data) => {
                         let n = data.y_bins.len().min(data.x_bins.len());
                         this.values = vec![data.x_bins[..n].to_vec(), data.y_bins[..n].to_vec()];
                         this.selection = this.selection.clone().clamped(n.max(1), 1);
-                        if let Some(settings) = settings {
-                            let hex = settings.table_cursor_color.trim().to_string();
-                            this.cursor_color = (hex.starts_with('#')
-                                && matches!(hex.len(), 7 | 9))
-                            .then(|| crate::theme::Palette::color(&hex));
-                        }
                         this.confirmed = Some((this.values.clone(), this.history.clone()));
                         this.data = Some(data);
                         this.error = None;

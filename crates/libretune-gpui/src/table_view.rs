@@ -292,20 +292,30 @@ impl TableView {
                 }
             }
         }
+        view.apply_prefs(&crate::table_prefs::TablePrefs::get(cx));
+        cx.observe_global::<crate::table_prefs::TablePrefs>(|this, cx| {
+            this.apply_prefs(&crate::table_prefs::TablePrefs::get(cx));
+            cx.notify();
+        })
+        .detach();
         view.load(cx);
         view
     }
 
-    /// Read the table (and the Y-axis setting) from the backend.
+    /// Settings › Tables: which way Y runs, the colours, the trail's fade.
+    fn apply_prefs(&mut self, prefs: &crate::table_prefs::TablePrefs) {
+        self.zero_at_bottom = prefs.zero_at_bottom;
+        self.trail_fade = prefs.fade;
+        self.trail_color = prefs.trail_color();
+        self.cursor_color = prefs.cursor_color();
+    }
+
+    /// Read the table from the backend.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         let target = self.target.clone();
-        let read = self.backend.run(|b| async move {
-            let settings = b.get_settings().await.ok();
-            b.get_table_data(target)
-                .await
-                .map(|data| (data, settings))
-                .map_err(|e| e.to_string())
-        });
+        let read = self
+            .backend
+            .run(|b| async move { b.get_table_data(target).await.map_err(|e| e.to_string()) });
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = read.await.and_then(|r| r);
@@ -316,20 +326,9 @@ impl TableView {
                     return;
                 }
                 match result {
-                    Ok((data, settings)) => {
+                    Ok(data) => {
                         let (cols, rows) = size(&data);
                         this.selection = this.selection.clone().clamped(cols, rows);
-                        if let Some(settings) = settings {
-                            this.zero_at_bottom = settings.table_y_axis_bottom;
-                            this.trail_fade = settings.table_trail_fade_sec.max(0.0);
-                            let color = |hex: &str| {
-                                let hex = hex.trim();
-                                (hex.starts_with('#') && matches!(hex.len(), 7 | 9))
-                                    .then(|| crate::theme::Palette::color(hex))
-                            };
-                            this.trail_color = color(&settings.table_trail_color);
-                            this.cursor_color = color(&settings.table_cursor_color);
-                        }
                         this.confirmed = Some((data.z_values.clone(), this.history.clone()));
                         if this.opened.is_none() {
                             this.opened = Some(data.z_values.clone());

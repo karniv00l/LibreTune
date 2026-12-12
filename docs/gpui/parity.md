@@ -239,13 +239,13 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Live readout panel for GPPWM and user tables (switch, x, y, output; "Connect ECU for live values") — `components/tables/TableLiveReadout.tsx`
 
 ### Table settings (Settings dialog)
-- [ ] Heatmap scheme for value tables (`heatmap_value_scheme`): TunerStudio Classic / Pastel / Thermal / Viridis / Plasma / Grayscale (colourblind-safe marked) — `SettingsDialog.tsx`
-- [ ] Heatmap scheme for change displays (`heatmap_change_scheme`)
-- [ ] Heatmap scheme for coverage displays (`heatmap_coverage_scheme`)
-- [ ] Table Y axis zero at bottom (`table_y_axis_bottom`)
-- [ ] Live cursor colour (`table_cursor_color`, #00ff00)
-- [ ] Trail colour (`table_trail_color`, #4A90E2)
-- [ ] Trail fade time in seconds, 0 = never (`table_trail_fade_sec`, 8)
+- [ ] Heatmap scheme for value tables (`heatmap_value_scheme`): TunerStudio Classic / Pastel / Thermal / Viridis / Plasma / Grayscale (colourblind-safe marked) — `SettingsDialog.tsx` *(changed: one perceptual heat palette per theme (PLAN "calm pro tool"); the scheme choice is left out unless the hand test misses it)*
+- [ ] Heatmap scheme for change displays (`heatmap_change_scheme`) *(changed: one perceptual heat palette per theme (PLAN "calm pro tool"); the scheme choice is left out unless the hand test misses it)*
+- [ ] Heatmap scheme for coverage displays (`heatmap_coverage_scheme`) *(changed: one perceptual heat palette per theme (PLAN "calm pro tool"); the scheme choice is left out unless the hand test misses it)*
+- [ ] Table Y axis zero at bottom (`table_y_axis_bottom`) *(GPUI: Settings › Tables › Y axis; open tables flip at once; built, waiting for the hand test)*
+- [ ] Live cursor colour (`table_cursor_color`, #00ff00) *(GPUI: six swatches (the theme's, green, yellow, cyan, magenta, orange) instead of a free colour picker; curves use it too; built, waiting for the hand test)*
+- [ ] Trail colour (`table_trail_color`, #4A90E2) *(GPUI: the same swatches; built, waiting for the hand test)*
+- [ ] Trail fade time in seconds, 0 = never (`table_trail_fade_sec`, 8) *(GPUI: 4 s / 8 s / 15 s / 30 s / Never instead of a number; built, waiting for the hand test)*
 - [ ] Warn on large table changes (`alert_large_change_enabled`)
 - [ ] Absolute change threshold (`alert_large_change_abs`, 5)
 - [ ] Percent change threshold (`alert_large_change_percent`, 10)

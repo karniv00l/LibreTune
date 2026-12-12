@@ -22,6 +22,7 @@ use crate::look::{self, Density, Look, Lt, Mode, TextSize, Variant};
 use crate::notify::{self, Kind as Toast};
 use crate::settings_model::{self, Section, Setting, Topic};
 use crate::status_channels;
+use crate::table_prefs::{self, TablePrefs};
 use crate::theme::{text, Colors};
 use crate::ui::motion::{appear, ring_in, sliding, Axis};
 use crate::ui::{
@@ -500,6 +501,76 @@ impl SettingsView {
                 .into_any_element(),
                 None,
             ),
+            Setting::YAxis => {
+                let backend = self.backend(cx);
+                (
+                    segmented(
+                        "y-axis",
+                        vec![("First bin at the top", false), ("At the bottom", true)],
+                        TablePrefs::get(cx).zero_at_bottom,
+                        lt,
+                        move |bottom, cx| {
+                            if let Some(b) = &backend {
+                                table_prefs::change(
+                                    b,
+                                    "table_y_axis_bottom",
+                                    bottom.to_string(),
+                                    cx,
+                                    |p| p.zero_at_bottom = bottom,
+                                );
+                            }
+                        },
+                    )
+                    .into_any_element(),
+                    None,
+                )
+            }
+            Setting::LiveColor | Setting::TrailColor => {
+                let live = topic.setting == Some(Setting::LiveColor);
+                let prefs = TablePrefs::get(cx);
+                let (now, own) = if live {
+                    (prefs.cursor, lt.colors.live_ring)
+                } else {
+                    (prefs.trail, lt.colors.accent)
+                };
+                (
+                    color_swatches(live, &now, own, self.backend(cx), lt).into_any_element(),
+                    None,
+                )
+            }
+            Setting::TrailFade => {
+                let backend = self.backend(cx);
+                let fade = TablePrefs::get(cx).fade;
+                let picked = table_prefs::FADES
+                    .iter()
+                    .map(|(_, s)| *s)
+                    .min_by(|a, b| (a - fade).abs().total_cmp(&(b - fade).abs()))
+                    .unwrap_or(8.0);
+                (
+                    segmented(
+                        "trail-fade",
+                        table_prefs::FADES
+                            .iter()
+                            .map(|(label, s)| (*label, Fade(*s)))
+                            .collect(),
+                        Fade(picked),
+                        lt,
+                        move |Fade(s), cx| {
+                            if let Some(b) = &backend {
+                                table_prefs::change(
+                                    b,
+                                    "table_trail_fade_sec",
+                                    s.to_string(),
+                                    cx,
+                                    |p| p.fade = s,
+                                );
+                            }
+                        },
+                    )
+                    .into_any_element(),
+                    None,
+                )
+            }
             Setting::Sidebar => {
                 let side = self
                     .workspace
@@ -528,6 +599,13 @@ impl SettingsView {
 }
 
 impl SettingsView {
+    /// The backend, through the window's workspace.
+    fn backend(&self, cx: &App) -> Option<crate::bridge::BackendHandle> {
+        self.workspace
+            .upgrade()
+            .map(|w| w.read(cx).backend().clone())
+    }
+
     /// While recording, a key press becomes the shortcut's keys: Esc
     /// cancels, Backspace leaves it without keys. Returns whether the press
     /// was taken (so nothing else acts on it).
@@ -1026,12 +1104,87 @@ impl Render for SettingsView {
     }
 }
 
+/// A trail fade in seconds, as a segmented control's value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Fade(f64);
+
+/// The colours a table's live cell (`live`) or trail can take: the theme's
+/// (`own`) or one of a few that stand out on every heat colour.
+fn color_swatches(
+    live: bool,
+    now: &str,
+    own: gpui_kit::Hsla,
+    backend: Option<crate::bridge::BackendHandle>,
+    lt: &Lt,
+) -> impl IntoElement {
+    let colors = lt.colors;
+    let now = now.to_lowercase();
+    h_flex()
+        .gap(px(8.))
+        .children(
+            table_prefs::COLORS
+                .iter()
+                .enumerate()
+                .map(move |(i, (name, hex))| {
+                    let selected = match hex {
+                        None => table_prefs::color(&now).is_none(),
+                        Some(hex) => now == *hex,
+                    };
+                    let fill = hex.and_then(table_prefs::color).unwrap_or(own);
+                    let backend = backend.clone();
+                    let swatch = div()
+                        .id((if live { "live-color" } else { "trail-color" }, i))
+                        .size(px(24.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(colors.border)
+                        .p(px(3.))
+                        .cursor_pointer()
+                        .child(div().size_full().rounded_full().bg(fill))
+                        .tooltip({
+                            let name = *name;
+                            move |window, cx| Tooltip::new(name).build(window, cx)
+                        })
+                        .on_click(move |_, _, cx| {
+                            let value = hex.unwrap_or("").to_string();
+                            if let Some(b) = &backend {
+                                let key = if live {
+                                    "table_cursor_color"
+                                } else {
+                                    "table_trail_color"
+                                };
+                                let v = value.clone();
+                                table_prefs::change(b, key, value, cx, move |p| {
+                                    if live {
+                                        p.cursor = v
+                                    } else {
+                                        p.trail = v
+                                    }
+                                });
+                            }
+                        });
+                    if selected {
+                        ring_in(
+                            format!("{}-ring-{i}", if live { "live" } else { "trail" }),
+                            swatch,
+                            colors.border,
+                            colors.text,
+                        )
+                        .into_any_element()
+                    } else {
+                        swatch.into_any_element()
+                    }
+                }),
+        )
+}
+
 fn section_icon(section: Section) -> &'static str {
     match section {
         Section::General => icon::GENERAL,
         Section::Appearance => icon::APPEARANCE,
         Section::Connection => icon::CONNECTION,
         Section::Units => icon::UNITS,
+        Section::Tables => icon::TABLE,
         Section::DataLogging => icon::LOG,
         Section::AutoTune => icon::AUTOTUNE,
         Section::Assistant => icon::ASSISTANT,
