@@ -615,6 +615,48 @@ pub fn check_bin(bins: &[f64], index: usize, value: f64) -> Result<(), (Option<f
     }
 }
 
+/// Why a new set of axis bins can't be taken.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BinsError {
+    /// Bin `index` (from 0) is not a number.
+    NotANumber(usize),
+    /// Bin `index` is outside the axis's range.
+    OutOfRange { index: usize, lo: f64, hi: f64 },
+    /// Two bins are the same value.
+    Repeated(f64),
+}
+
+/// New bins for an axis, as typed: each a number within `lo..=hi`, put in
+/// rising order, no two the same.
+pub fn check_bins(typed: &[&str], lo: f64, hi: f64) -> Result<Vec<f64>, BinsError> {
+    let mut bins = Vec::with_capacity(typed.len());
+    for (index, text) in typed.iter().enumerate() {
+        let value = parse_entry(text).map_err(|_| BinsError::NotANumber(index))?;
+        check_range(value, lo, hi).map_err(|_| BinsError::OutOfRange { index, lo, hi })?;
+        bins.push(value);
+    }
+    bins.sort_by(f64::total_cmp);
+    if let Some(pair) = bins.windows(2).find(|p| p[0] == p[1]) {
+        return Err(BinsError::Repeated(pair[0]));
+    }
+    Ok(bins)
+}
+
+/// `count` bins evenly from `first` to `last`, each rounded to `digits`.
+pub fn even_bins(first: f64, last: f64, count: usize, digits: u8) -> Vec<f64> {
+    let scale = 10f64.powi(i32::from(digits));
+    match count {
+        0 => Vec::new(),
+        1 => vec![first],
+        n => (0..n)
+            .map(|i| {
+                let v = first + (last - first) * i as f64 / (n - 1) as f64;
+                (v * scale).round() / scale
+            })
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -948,5 +990,40 @@ mod tests {
         let falling = [100.0, 50.0, 0.0];
         assert_eq!(check_bin(&falling, 1, 70.0), Ok(()));
         assert!(check_bin(&falling, 1, 120.0).is_err());
+    }
+
+    #[test]
+    fn new_bins_are_numbers_in_range_sorted_and_distinct() {
+        assert_eq!(
+            check_bins(&["3000", "500", "1000"], 0.0, 8000.0),
+            Ok(vec![500.0, 1000.0, 3000.0])
+        );
+        assert_eq!(
+            check_bins(&["500", "x"], 0.0, 8000.0),
+            Err(BinsError::NotANumber(1))
+        );
+        assert_eq!(
+            check_bins(&["500", "9000"], 0.0, 8000.0),
+            Err(BinsError::OutOfRange {
+                index: 1,
+                lo: 0.0,
+                hi: 8000.0
+            })
+        );
+        assert_eq!(
+            check_bins(&["500", "500"], 0.0, 8000.0),
+            Err(BinsError::Repeated(500.0))
+        );
+    }
+
+    #[test]
+    fn even_bins_run_from_first_to_last() {
+        assert_eq!(
+            even_bins(500.0, 6500.0, 4, 0),
+            vec![500.0, 2500.0, 4500.0, 6500.0]
+        );
+        assert_eq!(even_bins(0.0, 1.0, 4, 2), vec![0.0, 0.33, 0.67, 1.0]);
+        assert_eq!(even_bins(7.0, 9.0, 1, 0), vec![7.0]);
+        assert!(even_bins(0.0, 1.0, 0, 0).is_empty());
     }
 }

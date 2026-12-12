@@ -17,6 +17,7 @@ mod readouts;
 mod settings_model;
 mod settings_view;
 mod status_channels;
+mod table_dialogs;
 mod table_prefs;
 mod table_view;
 mod tabs;

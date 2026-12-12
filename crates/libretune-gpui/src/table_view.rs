@@ -1311,6 +1311,91 @@ impl TableView {
         cx.notify();
     }
 
+    /// Re-bin…: new X and Y bins in a dialog.
+    fn open_rebin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::component::WindowExt as _;
+        let Some(data) = &self.data else {
+            return;
+        };
+        let data = data.clone();
+        if self.edit.is_some() {
+            self.commit(false, window, cx);
+        }
+        let prefs = Units::get(cx);
+        let form = cx.new(|cx| crate::table_dialogs::RebinForm::new(&data, &prefs, window, cx));
+        let this = cx.entity().downgrade();
+        let title = format!("Re-bin {}", data.title);
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (form, this) = (form.clone(), this.clone());
+            dialog
+                .w(px(720.))
+                .title(title.clone())
+                .child(form.clone())
+                .footer(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(
+                            button("rebin-cancel", "Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(primary_button("rebin-apply", "Apply").on_click(
+                            move |_, window, cx| {
+                                let Some(rebin) = form.update(cx, |f, cx| f.checked(cx)) else {
+                                    return;
+                                };
+                                let _ = this.update(cx, |this, cx| this.rebin(rebin, cx));
+                                window.close_dialog(cx);
+                            },
+                        )),
+                )
+        });
+    }
+
+    /// Give the table new bins (and its values moved onto them, or kept).
+    /// Not undoable: the history starts again.
+    fn rebin(&mut self, rebin: crate::table_dialogs::Rebin, cx: &mut Context<Self>) {
+        let Some(data) = &self.data else {
+            return;
+        };
+        let name = data.name.clone();
+        let done = self.backend.run(move |b| async move {
+            b.rebin_table(name, rebin.x, rebin.y, rebin.interpolate)
+                .await
+                .map_err(|e| e.to_string())
+        });
+        self.generation += 1;
+        cx.spawn(async move |this, cx| {
+            let result = done.await.and_then(|r| r);
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[rebin] {:?}",
+                result
+                    .as_ref()
+                    .map(|d| (d.x_bins.clone(), d.z_values.first().cloned()))
+            );
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(data) => {
+                        this.history = History::default();
+                        this.confirmed = Some((data.z_values.clone(), this.history.clone()));
+                        this.data = Some(data);
+                        this.generation += 1;
+                        this.problem = None;
+                        this.notice = Some("Re-binned".into());
+                        cx.emit(TableEvent::History);
+                        cx.emit(TableEvent::Written);
+                    }
+                    Err(e) => this.problem = Some(format!("Couldn't re-bin the table: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Interpolate or smooth the selected cells.
     fn operate(&mut self, op: Operation, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected || self.data.is_none() {
@@ -2159,6 +2244,13 @@ impl TableView {
                             v.load_from_file(cx)
                         }))
                         .item(item("Save Table to File…", |v, cx| v.save_to_file(cx)))
+                        .separator()
+                        .item({
+                            let this = this.clone();
+                            menu_row_keyed("Re-bin…", None, &lt).on_click(move |_, window, cx| {
+                                let _ = this.update(cx, |view, cx| view.open_rebin(window, cx));
+                            })
+                        })
                 })
             })
             .child(
@@ -2288,6 +2380,29 @@ impl Render for TableView {
                             "copy" => this.copy(cx),
                             "paste" => this.paste(window, cx),
                             "lock" => this.toggle_lock(cx),
+                            "rebin" => this.open_rebin(window, cx),
+                            "rebinx" => {
+                                // rebinx:<first>,<last>: X bins evenly
+                                // between them, values moved.
+                                let n: Vec<f64> = amount
+                                    .clone()
+                                    .unwrap_or_default()
+                                    .split(',')
+                                    .filter_map(|n| n.trim().parse().ok())
+                                    .collect();
+                                if let (Some(data), [a, b]) = (&this.data, &n[..]) {
+                                    let x = table_grid::even_bins(*a, *b, data.x_bins.len(), 0);
+                                    let y = data.y_bins.clone();
+                                    this.rebin(
+                                        crate::table_dialogs::Rebin {
+                                            x,
+                                            y,
+                                            interpolate: true,
+                                        },
+                                        cx,
+                                    );
+                                }
+                            }
                             "save" => this.save_to(amount.unwrap_or_default().into(), cx),
                             "load" => this.load_from(amount.unwrap_or_default().into(), cx),
                             "select" => {
