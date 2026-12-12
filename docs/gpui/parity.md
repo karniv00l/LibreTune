@@ -358,7 +358,7 @@ dropped.
 - [ ] Reload Default Gauges *(GPUI: Reload Dashboard (reads the file again); built, waiting for the hand test)*
 - [ ] Replace gauge from INI gauge categories (designer mode) *(React: calls the unregistered `get_gauge_categories`, so only a hardcoded fallback list works)*
 - [ ] Reset Value (peak) *(React: logs only)* *(GPUI: Reset Peak, on cards that hold one; built, waiting for the hand test)*
-- [ ] Designer Mode toggle
+- [ ] Designer Mode toggle *(GPUI: Edit Layout, in the ⋯ menu and a card's right-click menu; the cards stay live while editing, and every card shows whatever its condition; built, waiting for the hand test)*
 - [ ] Gauge Demo / Stop Gauge Demo *(built, waiting for the hand test)*
 
 ### Gauge cards — `ui/gauge.rs` (replace `components/gauges/painters/`)
@@ -373,15 +373,15 @@ dropped.
 - [ ] Grid: cards packed in reading order (the file's canvas order, or the designer's), small cards fill gaps, 190 px minimum cell, reflows with the width, scrolls *(GPUI: built, waiting for the hand test)*
 
 ### Designer — `components/dashboards/DashboardDesigner.tsx`, `designer/`
-- [ ] Toolbar: Undo, Redo, Copy, Paste, Delete, Save, Exit — `DesignerToolbar.tsx` *(changed: no grid toggle, snap or align: the grid places cards)*
-- [ ] Keys: Del/Backspace, Ctrl/⌘+Z, Ctrl+Shift+Z / Ctrl+Y, Ctrl/⌘+C / V, Ctrl/⌘+S, Esc deselect — `useDesignerKeyboard.ts`
-- [ ] Undo history; paste gets a new id and goes after the copied card — `useDesignerHistory.ts`
-- [ ] Select, drag to reorder on the grid, tile size Small / Wide / Large / Full — `useDesignerDragResize.ts` *(changed from free move and resize handles)*
-- [ ] Card palette: the five cards — `GaugePalette.tsx` *(changed from the 20 TS painters)*
-- [ ] Drop a channel to create a readout (range from INI scale/translate) — `useDesignerDrop.ts`
-- [ ] Card list: order, select, ▲/▼, hide/show, delete — `LayerPanel.tsx` *(changed: no stacking, cards don't overlap)*
-- [ ] Card properties: title, channel, min, max, reset range, units, warning, critical, kind, tile size, digits, enabled condition, peak hold, hysteresis; trend lines 2–12 (channel, label, min, max) — `PropertyEditor.tsx` *(changed: no X/Y/W/H, aspect or line colours)*
-- [ ] Indicator properties: channel, on/off labels, colour (plain / warning / fault), enabled condition — `PropertyEditor.tsx` *(changed: one light style, no position)*
+- [ ] Toolbar: Undo, Redo, Copy, Paste, Delete, Save, Exit — `DesignerToolbar.tsx` *(changed: no grid toggle, snap or align: the grid places cards)* *(GPUI: Undo, Redo, Add Card, Cancel (asks when there are changes), Save; duplicate and delete are on each card's toolbar instead of Copy / Paste; built, waiting for the hand test)*
+- [ ] Keys: Del/Backspace, Ctrl/⌘+Z, Ctrl+Shift+Z / Ctrl+Y, Ctrl/⌘+C / V, Ctrl/⌘+S, Esc deselect — `useDesignerKeyboard.ts` *(GPUI: ⌘S, ⌘Z, ⇧⌘Z / ⌘Y, Delete / Backspace, Esc closes the card's settings, then the designer; no ⌘C / ⌘V (Duplicate); keys other than ⌘S wait while a field has focus; built, waiting for the hand test)*
+- [ ] Undo history; paste gets a new id and goes after the copied card — `useDesignerHistory.ts` *(GPUI: a run of typing into one card is one step; a duplicate gets a new id and goes after its card; built, waiting for the hand test)*
+- [ ] Select, drag to reorder on the grid, tile size Small / Wide / Large / Full — `useDesignerDragResize.ts` *(changed from free move and resize handles)* *(GPUI: click a card for its settings (ringed in the accent), drag it onto another to take that place; the toolbar shows on hover; built, waiting for the hand test)*
+- [ ] Card palette: the five cards — `GaugePalette.tsx` *(changed from the 20 TS painters)* *(GPUI: Add Card (header and a dashed tile after the cards) adds a Number card and opens its settings, where the kind is picked; built, waiting for the hand test)*
+- [ ] Drop a channel to create a readout (range from INI scale/translate) — `useDesignerDrop.ts` *(GPUI: changed: a channel search in the card's settings; picking one fills in the INI's title, units, range and limits; built, waiting for the hand test)*
+- [ ] Card list: order, select, ▲/▼, hide/show, delete — `LayerPanel.tsx` *(changed: no stacking, cards don't overlap)* *(GPUI: not built: the grid is the list (each card's toolbar selects, duplicates and deletes; drag to reorder); no hide/show)*
+- [ ] Card properties: title, channel, min, max, reset range, units, warning, critical, kind, tile size, digits, enabled condition, peak hold, hysteresis; trend lines 2–12 (channel, label, min, max) — `PropertyEditor.tsx` *(changed: no X/Y/W/H, aspect or line colours)* *(GPUI: all but hysteresis, in a side panel; ranges and limits in the preferred units (an untouched field keeps the file's exact value); “Use the INI's Range”; a field that isn't a number is named under the form and keeps the last value; built, waiting for the hand test)*
+- [ ] Indicator properties: channel, on/off labels, colour (plain / warning / fault), enabled condition — `PropertyEditor.tsx` *(changed: one light style, no position)* *(GPUI: not built yet: indicators are kept as they are)*
 
 ### Import `.dash` — `components/dialogs/ImportDashboardDialog.tsx`
 - [ ] Pick several `.dash`/`.xml` files; status per file (checking / conflict / ready / importing / done / error); remove from list *(GPUI: changed: no list dialog; the picker takes several files and each is imported in turn, a toast says how many and names the failures; built, waiting for the hand test)*

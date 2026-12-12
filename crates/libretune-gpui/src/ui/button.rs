@@ -18,6 +18,18 @@ pub fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) 
 
 /// An icon-only page button (`.btn.ghost.icon.page`, 32 px square), with a
 /// tooltip.
+/// An icon button with an icon by asset path (`assets::icon`).
+pub fn icon_path_button(
+    id: impl Into<ElementId>,
+    path: &'static str,
+    tooltip: &'static str,
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .icon(Icon::empty().path(path))
+        .tooltip(tooltip)
+}
+
 pub fn icon_button(id: impl Into<ElementId>, icon: IconName, tooltip: &'static str) -> Button {
     Button::new(id)
         .ghost()

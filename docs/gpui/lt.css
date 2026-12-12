@@ -229,6 +229,11 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .gauge-light{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:var(--r-full);background:var(--raised);color:var(--muted);font-size:12px}
 .gauge-light::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--faint)}
 .gauge-light.on{background:var(--accent-tint);color:var(--text)} .gauge-light.on::before{background:var(--accent)}
+/* Dashboard designer (dash/mod.rs edit_card, dash/panel.rs): a card's toolbar sits at its top right on an
+   --overlay chip (grip, Settings, Duplicate, Delete as .btn.ghost.icon), shown on hover and on the chosen card;
+   the chosen card is ringed 2px --accent; the Add Card tile is a 1px dashed --border-strong card, --muted text,
+   --panel on hover. The card's settings are a 340px column (--panel, 1px --border on its left): a .seg for the
+   kind and the size, a channel .search with up to 8 matches, .field / number fields in pairs, a .switch. */
 .gauge-light.warn{background:var(--warn-tint)} .gauge-light.warn::before{background:var(--warn)}
 .gauge-light.danger{background:var(--danger-tint)} .gauge-light.danger::before{background:var(--danger)}
 
@@ -238,6 +243,7 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
    In the app: crates/libretune-gpui/src/ui/ (index in mod.rs). */
 .btn.page{height:32px;padding:0 12px;font-size:13px}
 .btn.ghost.icon.page{width:32px;height:32px}
+/* A text field on a page (ui/field.rs text_field): the number field's box in --font-ui, regular weight */
 /* A number field on a page (ui/field.rs number_field), 32px to sit with .btn.page, e.g. the table toolbar's Multiply / Add amount */
 .field.page{height:32px;font-size:12.5px}
 .search{display:flex;align-items:center;gap:var(--sp-4);height:36px;padding:0 4px 0 12px;border:1px solid var(--border-strong);border-radius:var(--r-lg);background:var(--bg);font-size:13px;box-sizing:border-box}

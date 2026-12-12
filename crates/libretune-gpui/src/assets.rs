@@ -9,6 +9,18 @@ use gpui_kit::{AssetSource, Result, SharedString};
 const EXTRA: &[(&str, &[u8])] = &[
     ("icons/pin.svg", include_bytes!("../assets/icons/pin.svg")),
     (
+        "icons/pencil.svg",
+        include_bytes!("../assets/icons/pencil.svg"),
+    ),
+    (
+        "icons/trash.svg",
+        include_bytes!("../assets/icons/trash.svg"),
+    ),
+    (
+        "icons/grip-vertical.svg",
+        include_bytes!("../assets/icons/grip-vertical.svg"),
+    ),
+    (
         "icons/chevron-down.svg",
         include_bytes!("../assets/icons/chevron-down.svg"),
     ),
@@ -113,9 +125,14 @@ pub mod icon {
     pub const DASHBOARD: &str = "icons/layout-dashboard.svg";
     pub const SIDEBAR: &str = "icons/panel-left.svg";
     pub const CLOSE: &str = "icons/close.svg";
+    pub const DUPLICATE: &str = "icons/copy.svg";
+    pub const ADD: &str = "icons/plus.svg";
     // LibreTune's own (`EXTRA`).
     pub const PIN: &str = "icons/pin.svg";
     pub const TOOL: &str = "icons/wrench.svg";
+    pub const EDIT: &str = "icons/pencil.svg";
+    pub const GRIP: &str = "icons/grip-vertical.svg";
+    pub const DELETE: &str = "icons/trash.svg";
 }
 
 /// The design's fonts (`lt.css`: Inter for text, JetBrains Mono for numbers),
@@ -199,6 +216,9 @@ mod tests {
             icon::KEYBOARD,
             icon::DEFINITIONS,
             icon::TOOL,
+            icon::EDIT,
+            icon::GRIP,
+            icon::DELETE,
         ] {
             let svg = AppAssets
                 .load(path)

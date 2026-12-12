@@ -31,8 +31,8 @@ use crate::app_menus::{
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
-use crate::dash::DashView;
 use crate::curve_view::{CurveEvent, CurveView};
+use crate::dash::DashView;
 use crate::dialog_view::{DialogEvent, DialogView};
 use crate::help_view::HelpView;
 use crate::layout::{
@@ -44,8 +44,7 @@ use crate::menu_tree::{self, Kind, Node};
 use crate::notify::{self, Kind as Toast};
 use crate::panes::{self, drop_zone, Axis, Edge, PaneId, Panes, Zone};
 use crate::readouts::{
-    channel_label, channel_units, logging_dot_lit, logging_label,
-    shown, RateMeter,
+    channel_label, channel_units, logging_dot_lit, logging_label, shown, RateMeter,
 };
 use crate::settings_model::Section;
 use crate::settings_view::SettingsView;
@@ -462,12 +461,8 @@ impl Workspace {
         self.gauges = loaded.gauges;
         self.channels = loaded.channels;
         self.channel_info = loaded.channel_info;
-        let units: HashMap<String, String> = self
-            .channel_info
-            .iter()
-            .map(|c| (c.name.clone(), c.units.clone()))
-            .collect();
-        self.dash.update(cx, |d, cx| d.set_channel_units(units, cx));
+        let channels = self.channel_info.clone();
+        self.dash.update(cx, |d, cx| d.set_channels(channels, cx));
         self.nodes = menu_tree::build(&loaded.menus, &loaded.curves);
         self.search_index = loaded.index;
         self.set_tools_menu(&loaded.caps, cx);

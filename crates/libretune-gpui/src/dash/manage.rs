@@ -76,8 +76,14 @@ pub fn ask_name(
                     .flex()
                     .justify_end()
                     .gap(px(8.))
-                    .child(button("dash-name-cancel", "Cancel").on_click(|_, window, cx| window.close_dialog(cx)))
-                    .child(primary_button("dash-name-ok", ok).on_click(move |_, window, cx| submit(window, cx))),
+                    .child(
+                        button("dash-name-cancel", "Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        primary_button("dash-name-ok", ok)
+                            .on_click(move |_, window, cx| submit(window, cx)),
+                    ),
             )
     });
 }
@@ -87,7 +93,8 @@ pub fn ask_name(
 pub fn groups(list: &[DashFileInfo]) -> Vec<(&'static str, Vec<&DashFileInfo>)> {
     let mut own: Vec<&DashFileInfo> = list.iter().filter(|d| d.category == "LibreTune").collect();
     let mut ts: Vec<&DashFileInfo> = list.iter().filter(|d| d.category != "LibreTune").collect();
-    let by_name = |a: &&DashFileInfo, b: &&DashFileInfo| a.name.to_lowercase().cmp(&b.name.to_lowercase());
+    let by_name =
+        |a: &&DashFileInfo, b: &&DashFileInfo| a.name.to_lowercase().cmp(&b.name.to_lowercase());
     own.sort_by(by_name);
     ts.sort_by(by_name);
     [("LibreTune", own), ("Imported from TS", ts)]
@@ -118,9 +125,18 @@ mod tests {
             info("basic.ltdash.xml", "LibreTune"),
         ];
         let g = groups(&list);
-        let names: Vec<Vec<&str>> = g.iter().map(|(_, l)| l.iter().map(|d| d.name.as_str()).collect()).collect();
+        let names: Vec<Vec<&str>> = g
+            .iter()
+            .map(|(_, l)| l.iter().map(|d| d.name.as_str()).collect())
+            .collect();
         assert_eq!(g[0].0, "LibreTune");
-        assert_eq!(names, [vec!["basic.ltdash.xml", "Tuning.ltdash.xml"], vec!["one.gauge", "z.dash"]]);
+        assert_eq!(
+            names,
+            [
+                vec!["basic.ltdash.xml", "Tuning.ltdash.xml"],
+                vec!["one.gauge", "z.dash"]
+            ]
+        );
         assert!(groups(&list[..1]).iter().all(|(n, _)| *n != "LibreTune"));
     }
 }

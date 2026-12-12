@@ -36,11 +36,9 @@ impl Fill {
     fn background(self) -> Background {
         match self {
             Fill::Solid(c) => c.into(),
-            Fill::Gradient(angle, a, b) => linear_gradient(
-                angle,
-                linear_color_stop(a, 0.),
-                linear_color_stop(b, 1.),
-            ),
+            Fill::Gradient(angle, a, b) => {
+                linear_gradient(angle, linear_color_stop(a, 0.), linear_color_stop(b, 1.))
+            }
         }
     }
 }
@@ -148,8 +146,8 @@ impl<'a> Pen<'a> {
             return;
         }
         let r = r.min(w / 2.).min(h / 2.).max(0.);
-        let quad = gpui_kit::fill(self.rect(x, y, w, h), fill.into().background())
-            .corner_radii(px(r));
+        let quad =
+            gpui_kit::fill(self.rect(x, y, w, h), fill.into().background()).corner_radii(px(r));
         self.window.paint_quad(quad);
     }
 
@@ -196,7 +194,17 @@ impl<'a> Pen<'a> {
 
     /// A stroked arc with square ends.
     #[allow(clippy::too_many_arguments)]
-    pub fn arc(&mut self, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, ccw: bool, width: f32, c: impl Into<Fill>) {
+    pub fn arc(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        r: f32,
+        a0: f32,
+        a1: f32,
+        ccw: bool,
+        width: f32,
+        c: impl Into<Fill>,
+    ) {
         // A band between two radii, so the ends are square (a stroke's ends
         // are not).
         self.band(cx, cy, r - width / 2., r + width / 2., a0, a1, ccw, c);
@@ -204,7 +212,17 @@ impl<'a> Pen<'a> {
 
     /// A stroked arc with round ends.
     #[allow(clippy::too_many_arguments)]
-    pub fn round_arc(&mut self, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, ccw: bool, width: f32, c: Rgba) {
+    pub fn round_arc(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        r: f32,
+        a0: f32,
+        a1: f32,
+        ccw: bool,
+        width: f32,
+        c: Rgba,
+    ) {
         self.arc(cx, cy, r, a0, a1, ccw, width, c);
         let ends = arc_points(cx, cy, r, a0, a1, ccw);
         if let (Some(a), Some(b)) = (ends.first(), ends.last()) {
@@ -215,7 +233,17 @@ impl<'a> Pen<'a> {
 
     /// The ring between `inner` and `outer`, from `a0` to `a1`.
     #[allow(clippy::too_many_arguments)]
-    pub fn band(&mut self, cx: f32, cy: f32, inner: f32, outer: f32, a0: f32, a1: f32, ccw: bool, fill: impl Into<Fill>) {
+    pub fn band(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        inner: f32,
+        outer: f32,
+        a0: f32,
+        a1: f32,
+        ccw: bool,
+        fill: impl Into<Fill>,
+    ) {
         let mut pts = arc_points(cx, cy, outer.max(0.), a0, a1, ccw);
         let mut inner_pts = arc_points(cx, cy, inner.max(0.), a0, a1, ccw);
         inner_pts.reverse();
@@ -225,7 +253,11 @@ impl<'a> Pen<'a> {
     }
 
     fn font(&self, f: Font) -> gpui_kit::Font {
-        let mut font = gpui_kit::font(if f.mono { text::NUM_FONT } else { text::UI_FONT });
+        let mut font = gpui_kit::font(if f.mono {
+            text::NUM_FONT
+        } else {
+            text::UI_FONT
+        });
         if f.bold {
             font = font.bold();
         }
@@ -244,14 +276,27 @@ impl<'a> Pen<'a> {
             underline: None,
             strikethrough: None,
         }];
-        self.window
-            .text_system()
-            .shape_line(SharedString::from(s.to_string()), px(size.max(1.)), &runs, None)
+        self.window.text_system().shape_line(
+            SharedString::from(s.to_string()),
+            px(size.max(1.)),
+            &runs,
+            None,
+        )
     }
 
     /// Text at (x, y), placed by `align` and `base`; returns its width.
     #[allow(clippy::too_many_arguments)]
-    pub fn text(&mut self, s: &str, x: f32, y: f32, size: f32, c: Rgba, align: Align, base: Base, f: Font) -> f32 {
+    pub fn text(
+        &mut self,
+        s: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        c: Rgba,
+        align: Align,
+        base: Base,
+        f: Font,
+    ) -> f32 {
         if s.is_empty() {
             return 0.;
         }

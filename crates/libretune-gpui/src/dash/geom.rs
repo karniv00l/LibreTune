@@ -114,9 +114,19 @@ pub fn sweep_at(t: f64) -> Option<f64> {
     if !(0. ..SWEEP_MS).contains(&t) {
         return None;
     }
-    let ease = |x: f64| if x < 0.5 { 2. * x * x } else { 1. - (-2. * x + 2.).powi(2) / 2. };
+    let ease = |x: f64| {
+        if x < 0.5 {
+            2. * x * x
+        } else {
+            1. - (-2. * x + 2.).powi(2) / 2.
+        }
+    };
     let p = t / SWEEP_MS;
-    Some(if p < 0.5 { ease(p * 2.) } else { ease(2. - p * 2.) })
+    Some(if p < 0.5 {
+        ease(p * 2.)
+    } else {
+        ease(2. - p * 2.)
+    })
 }
 
 /// Where the demo has gauge `i` at `t` ms: a slow wave through the range,
@@ -199,7 +209,6 @@ mod tests {
         assert_eq!(fixed(1.236, 2), "1.24");
         assert_eq!(fixed(2.5, -1), "2");
     }
-
 
     #[test]
     fn the_sweep_goes_up_and_back() {

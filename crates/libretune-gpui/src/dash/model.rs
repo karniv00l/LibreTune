@@ -35,9 +35,15 @@ impl Kind {
     }
 
     fn from_key(s: &str) -> Option<Self> {
-        [Kind::Dial, Kind::Bar, Kind::Number, Kind::Graph, Kind::Trend]
-            .into_iter()
-            .find(|k| k.key() == s.trim())
+        [
+            Kind::Dial,
+            Kind::Bar,
+            Kind::Number,
+            Kind::Graph,
+            Kind::Trend,
+        ]
+        .into_iter()
+        .find(|k| k.key() == s.trim())
     }
 
     /// Needs the channel's recent values.
@@ -355,7 +361,9 @@ pub fn first_series_label(g: &GaugeConfig) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{columns, gauge_order, kind_of, pack, series_specs, tile_of, zones, Kind, Level, Tile};
+    use super::{
+        columns, gauge_order, kind_of, pack, series_specs, tile_of, zones, Kind, Level, Tile,
+    };
     use libretune_core::dash::{DashComponent, DashFile, GaugeConfig, GaugePainter};
 
     fn at(x: f64, y: f64, id: &str) -> DashComponent {
@@ -384,21 +392,23 @@ mod tests {
     #[test]
     fn cards_follow_reading_order_unless_laid_out() {
         let mut file = DashFile::default();
-        file.gauge_cluster.components = vec![
-            at(0.5, 0.51, "b"),
-            at(0.0, 0.5, "a"),
-            at(0.9, 0.0, "top"),
-        ];
-        let ids = |f: &DashFile| -> Vec<String> { gauge_order(f).iter().map(|g| g.item.id.clone()).collect() };
+        file.gauge_cluster.components =
+            vec![at(0.5, 0.51, "b"), at(0.0, 0.5, "a"), at(0.9, 0.0, "top")];
+        let ids = |f: &DashFile| -> Vec<String> {
+            gauge_order(f).iter().map(|g| g.item.id.clone()).collect()
+        };
         assert_eq!(ids(&file), ["top", "a", "b"]);
-        file.gauge_cluster.extra_attrs.insert("lt_grid".into(), "1".into());
+        file.gauge_cluster
+            .extra_attrs
+            .insert("lt_grid".into(), "1".into());
         assert_eq!(ids(&file), ["b", "a", "top"]);
         // Further clusters follow, each with its condition on its gauges.
-        file.additional_clusters.push(libretune_core::dash::GaugeCluster {
-            enabled_condition: Some(" hasWideband ".into()),
-            components: vec![at(0., 0., "extra")],
-            ..Default::default()
-        });
+        file.additional_clusters
+            .push(libretune_core::dash::GaugeCluster {
+                enabled_condition: Some(" hasWideband ".into()),
+                components: vec![at(0., 0., "extra")],
+                ..Default::default()
+            });
         let placed = gauge_order(&file);
         assert_eq!(placed[3].item.id, "extra");
         assert_eq!(placed[3].conditions, ["hasWideband"]);
@@ -431,7 +441,11 @@ mod tests {
         };
         assert_eq!(
             zones(&g),
-            [(0., 0.1, Level::Warn), (0.8, 0.9, Level::Warn), (0.9, 1., Level::Danger)]
+            [
+                (0., 0.1, Level::Warn),
+                (0.8, 0.9, Level::Warn),
+                (0.9, 1., Level::Danger)
+            ]
         );
         let rpm = GaugeConfig {
             min: 0.,
@@ -455,7 +469,13 @@ mod tests {
         }
         let s = series_specs(&g);
         assert_eq!(s.len(), 2);
-        assert_eq!((s[0].channel.as_str(), s[0].label.as_str(), s[0].max), ("map", "map", 250.));
-        assert_eq!((s[1].label.as_str(), s[1].min, s[1].max), ("Throttle", 0., 100.));
+        assert_eq!(
+            (s[0].channel.as_str(), s[0].label.as_str(), s[0].max),
+            ("map", "map", 250.)
+        );
+        assert_eq!(
+            (s[1].label.as_str(), s[1].min, s[1].max),
+            ("Throttle", 0., 100.)
+        );
     }
 }

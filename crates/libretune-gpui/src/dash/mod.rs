@@ -6,9 +6,11 @@
 //! arcs and bars glide to it with a time-constant smoothing and stop asking
 //! for frames once they arrive.
 
+mod edit;
 pub mod geom;
 mod manage;
 pub mod model;
+mod panel;
 
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
@@ -18,10 +20,12 @@ use std::time::Instant;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use libretune_backend::channels::ChannelInfo;
 use libretune_backend::dash_layout::DashFileInfo;
 use libretune_core::dash::{DashFile, GaugeConfig, IndicatorConfig, TsColor};
 use libretune_core::display_units::UnitPrefs;
 
+use crate::assets::icon;
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::notify::{self, Kind as Toast};
@@ -101,11 +105,54 @@ pub struct DashView {
     prefs: Option<UnitPrefs>,
     /// The grid's width as last measured.
     width: Rc<Cell<f32>>,
+    /// The INI's channels, for the designer's channel search.
+    channels: Rc<Vec<ChannelInfo>>,
+    /// The designer, while the layout is being edited.
+    editing: Option<Editing>,
+    focus: FocusHandle,
+    /// Debug runs: open the designer once the dashboard is read, with
+    /// this card's settings (screenshots).
+    debug_edit: Option<Option<usize>>,
+}
+
+/// The designer's state.
+struct Editing {
+    layout: edit::Layout,
+    /// The file the cards came from (ranges as shown).
+    base: Rc<DashFile>,
+    selected: Option<usize>,
+    panel: Option<(Entity<panel::CardPanel>, Subscription)>,
+}
+
+/// A card being dragged to a new place.
+#[derive(Clone)]
+struct DraggedCard {
+    index: usize,
+    title: SharedString,
+    lt: Lt,
+}
+
+impl Render for DraggedCard {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let colors = self.lt.colors;
+        div()
+            .px(px(14.))
+            .py(px(10.))
+            .rounded(px(10.))
+            .bg(colors.panel)
+            .border_1()
+            .border_color(colors.accent)
+            .shadow_md()
+            .text_size(self.lt.text(text::BODY))
+            .text_color(colors.text)
+            .child(self.title.clone())
+    }
 }
 
 impl DashView {
     pub fn new(backend: BackendHandle, cx: &mut Context<Self>) -> Self {
-        cx.observe_global::<Units>(|this, cx| this.rebuild(cx)).detach();
+        cx.observe_global::<Units>(|this, cx| this.rebuild(cx))
+            .detach();
         let mut this = Self {
             backend,
             list: Vec::new(),
@@ -128,6 +175,10 @@ impl DashView {
             sweep: None,
             prefs: None,
             width: Rc::new(Cell::new(0.)),
+            channels: Rc::new(Vec::new()),
+            editing: None,
+            focus: cx.focus_handle(),
+            debug_edit: None,
         };
         this.start(cx);
         this
@@ -156,11 +207,22 @@ impl DashView {
                     let asked = cfg!(debug_assertions)
                         .then(|| std::env::var("LIBRETUNE_DEBUG_DASH").ok())
                         .flatten()
-                        .and_then(|n| list.iter().find(|d| dash_name(&d.path) == n).map(|d| d.path.clone()));
+                        .and_then(|n| {
+                            list.iter()
+                                .find(|d| dash_name(&d.path) == n)
+                                .map(|d| d.path.clone())
+                        });
                     let pick = asked.or_else(|| start_dashboard(&list, saved.as_deref()));
                     // Debug runs can start the gauge demo (screenshots).
-                    if cfg!(debug_assertions) && std::env::var_os("LIBRETUNE_DEBUG_DASH_DEMO").is_some() {
+                    if cfg!(debug_assertions)
+                        && std::env::var_os("LIBRETUNE_DEBUG_DASH_DEMO").is_some()
+                    {
                         this.sweep = Some((this.now_ms(), true));
+                    }
+                    if cfg!(debug_assertions) {
+                        if let Ok(card) = std::env::var("LIBRETUNE_DEBUG_DASH_EDIT") {
+                            this.debug_edit = Some(card.parse().ok());
+                        }
                     }
                     this.list = list;
                     match pick {
@@ -187,7 +249,10 @@ impl DashView {
         self.path = Some(path.clone());
         let p = path.clone();
         let read = self.backend.run(|b| async move {
-            let file = b.get_dash_file(p.clone()).await.map_err(|e| e.to_string())?;
+            let file = b
+                .get_dash_file(p.clone())
+                .await
+                .map_err(|e| e.to_string())?;
             if remember {
                 let name = std::path::Path::new(&p)
                     .file_name()
@@ -237,10 +302,28 @@ impl DashView {
         let Some(file) = self.synced.clone().or_else(|| self.file.clone()) else {
             return;
         };
-        self.gauges = model::gauge_order(&file)
+        // While editing, the designer's cards (all shown); else the file's.
+        let source: Vec<(GaugeConfig, Vec<String>)> = match &self.editing {
+            Some(e) => e
+                .layout
+                .cards
+                .iter()
+                .map(|c| (c.gauge.clone(), Vec::new()))
+                .collect(),
+            None => model::gauge_order(&file)
+                .into_iter()
+                .map(|p| (p.item.clone(), p.conditions))
+                .collect(),
+        };
+        let old: HashMap<String, Motion> = std::mem::take(&mut self.gauges)
             .into_iter()
-            .map(|placed| {
-                let g = placed.item;
+            .map(|g| (g.config.id.clone(), g.motion))
+            .collect();
+        let mut old = old;
+        self.gauges = source
+            .into_iter()
+            .map(|(raw, conditions)| {
+                let g = &raw;
                 let config = convert(g, &prefs);
                 let kind = model::kind_of(&config);
                 let start = config.min;
@@ -251,13 +334,14 @@ impl DashView {
                     series: model::series_specs(&config),
                     key: None,
                     live: false,
-                    conditions: placed.conditions,
-                    motion: Motion {
+                    conditions,
+                    // A card edited in the designer keeps its place.
+                    motion: old.remove(&g.id).unwrap_or(Motion {
                         shown: start,
                         target: start,
                         peak: Peak::seed(&config, start),
                         zone: Zone::Normal,
-                    },
+                    }),
                     config,
                 }
             })
@@ -278,7 +362,11 @@ impl DashView {
     fn refresh(&mut self, then: Option<String>, cx: &mut Context<Self>) {
         let read = self.backend.run(|b| async move {
             let list = b.list_available_dashes().await.map_err(|e| e.to_string())?;
-            let saved = b.get_settings().await.ok().and_then(|s| s.selected_dashboard);
+            let saved = b
+                .get_settings()
+                .await
+                .ok()
+                .and_then(|s| s.selected_dashboard);
             Ok::<_, String>((list, saved))
         });
         cx.spawn(async move |this, cx| {
@@ -286,7 +374,10 @@ impl DashView {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                let current = this.path.clone().filter(|p| list.iter().any(|d| &d.path == p));
+                let current = this
+                    .path
+                    .clone()
+                    .filter(|p| list.iter().any(|d| &d.path == p));
                 this.list = list;
                 match then.or(current) {
                     Some(path) => this.open(path, true, cx),
@@ -309,8 +400,13 @@ impl DashView {
 
     /// Run a file action on the backend; then show the path it returns, or
     /// toast its error.
-    fn file_action<F, Fut>(&mut self, what: &'static str, window: &mut Window, cx: &mut Context<Self>, run: F)
-    where
+    fn file_action<F, Fut>(
+        &mut self,
+        what: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        run: F,
+    ) where
         F: FnOnce(std::sync::Arc<libretune_backend::Backend>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<Option<String>, String>> + Send + 'static,
     {
@@ -332,13 +428,23 @@ impl DashView {
 
     fn new_dashboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
-        manage::ask_name("New Dashboard", "My Dashboard", "Create", window, cx, move |name, window, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.file_action("create the dashboard", window, cx, move |b| async move {
-                    b.create_new_dashboard(name, "basic".into()).await.map(Some).map_err(|e| e.to_string())
+        manage::ask_name(
+            "New Dashboard",
+            "My Dashboard",
+            "Create",
+            window,
+            cx,
+            move |name, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.file_action("create the dashboard", window, cx, move |b| async move {
+                        b.create_new_dashboard(name, "basic".into())
+                            .await
+                            .map(Some)
+                            .map_err(|e| e.to_string())
+                    });
                 });
-            });
-        });
+            },
+        );
     }
 
     fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -347,14 +453,24 @@ impl DashView {
         };
         let this = cx.entity().downgrade();
         let initial = format!("{} (Copy)", self.current_name());
-        manage::ask_name("Duplicate Dashboard", &initial, "Duplicate", window, cx, move |name, window, cx| {
-            let path = path.clone();
-            let _ = this.update(cx, |this, cx| {
-                this.file_action("duplicate the dashboard", window, cx, move |b| async move {
-                    b.duplicate_dashboard(path, name).await.map(Some).map_err(|e| e.to_string())
+        manage::ask_name(
+            "Duplicate Dashboard",
+            &initial,
+            "Duplicate",
+            window,
+            cx,
+            move |name, window, cx| {
+                let path = path.clone();
+                let _ = this.update(cx, |this, cx| {
+                    this.file_action("duplicate the dashboard", window, cx, move |b| async move {
+                        b.duplicate_dashboard(path, name)
+                            .await
+                            .map(Some)
+                            .map_err(|e| e.to_string())
+                    });
                 });
-            });
-        });
+            },
+        );
     }
 
     fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -363,14 +479,24 @@ impl DashView {
         };
         let this = cx.entity().downgrade();
         let initial = self.current_name();
-        manage::ask_name("Rename Dashboard", &initial, "Rename", window, cx, move |name, window, cx| {
-            let path = path.clone();
-            let _ = this.update(cx, |this, cx| {
-                this.file_action("rename the dashboard", window, cx, move |b| async move {
-                    b.rename_dashboard(path, name).await.map(Some).map_err(|e| e.to_string())
+        manage::ask_name(
+            "Rename Dashboard",
+            &initial,
+            "Rename",
+            window,
+            cx,
+            move |name, window, cx| {
+                let path = path.clone();
+                let _ = this.update(cx, |this, cx| {
+                    this.file_action("rename the dashboard", window, cx, move |b| async move {
+                        b.rename_dashboard(path, name)
+                            .await
+                            .map(Some)
+                            .map_err(|e| e.to_string())
+                    });
                 });
-            });
-        });
+            },
+        );
     }
 
     fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -394,7 +520,10 @@ impl DashView {
                 let _ = this.update(cx, |this, cx| {
                     this.path = None;
                     this.file_action("delete the dashboard", window, cx, move |b| async move {
-                        b.delete_dashboard(path).await.map(|_| None).map_err(|e| e.to_string())
+                        b.delete_dashboard(path)
+                            .await
+                            .map(|_| None)
+                            .map_err(|e| e.to_string())
                     });
                 });
             });
@@ -422,12 +551,21 @@ impl DashView {
             let shown = to.display().to_string();
             let file = (*file).clone();
             let saved = backend
-                .run(move |b| async move { b.export_dashboard(to.display().to_string(), file).await.map_err(|e| e.to_string()) })
+                .run(move |b| async move {
+                    b.export_dashboard(to.display().to_string(), file)
+                        .await
+                        .map_err(|e| e.to_string())
+                })
                 .await
                 .and_then(|r| r);
             cx.update(|cx| match saved {
                 Ok(()) => notify::toast(handle, Toast::Success, format!("Exported to {shown}"), cx),
-                Err(e) => notify::toast(handle, Toast::Error, format!("Couldn't export the dashboard: {e}"), cx),
+                Err(e) => notify::toast(
+                    handle,
+                    Toast::Error,
+                    format!("Couldn't export the dashboard: {e}"),
+                    cx,
+                ),
             });
         })
         .detach();
@@ -536,7 +674,10 @@ impl DashView {
                 let _ = this.update(cx, |this, cx| {
                     this.path = None;
                     this.file_action("reset the dashboards", window, cx, |b| async move {
-                        b.reset_dashboards_to_defaults().await.map(|_| None).map_err(|e| e.to_string())
+                        b.reset_dashboards_to_defaults()
+                            .await
+                            .map(|_| None)
+                            .map_err(|e| e.to_string())
                     });
                 });
             });
@@ -545,9 +686,14 @@ impl DashView {
     }
 
     /// The INI's channels' units.
-    /// A new INI: its channels' units, and the gauges' ranges again.
-    pub fn set_channel_units(&mut self, units: HashMap<String, String>, cx: &mut Context<Self>) {
-        self.channel_units = units;
+    /// A new INI: its channels (units, and names for the designer), and
+    /// the gauges' ranges again.
+    pub fn set_channels(&mut self, channels: Vec<ChannelInfo>, cx: &mut Context<Self>) {
+        self.channel_units = channels
+            .iter()
+            .map(|c| (c.name.clone(), c.units.clone()))
+            .collect();
+        self.channels = Rc::new(channels);
         self.rebuild(cx);
         if self.auto_sync {
             self.sync_ranges(None, cx);
@@ -568,7 +714,9 @@ impl DashView {
         let done = self.backend.run(move |b| async move {
             let (synced, changed) = b.sync_dash_ranges(file).await.map_err(|e| e.to_string())?;
             if save && changed > 0 {
-                b.save_dash_file(target, synced.clone()).await.map_err(|e| e.to_string())?;
+                b.save_dash_file(target, synced.clone())
+                    .await
+                    .map_err(|e| e.to_string())?;
             }
             Ok::<_, String>((synced, changed))
         });
@@ -598,13 +746,312 @@ impl DashView {
                     // Without an INI there is nothing to sync from.
                     Err(e) => {
                         if let Some(handle) = handle {
-                            notify::toast(handle, Toast::Error, format!("Couldn't sync the ranges: {e}"), cx);
+                            notify::toast(
+                                handle,
+                                Toast::Error,
+                                format!("Couldn't sync the ranges: {e}"),
+                                cx,
+                            );
                         }
                     }
                 }
             });
         })
         .detach();
+    }
+
+    /// Edit the layout: the cards as shown, in the designer.
+    fn start_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(base) = self.synced.clone().or_else(|| self.file.clone()) else {
+            return;
+        };
+        if self.demo_running() {
+            self.sweep = None;
+        }
+        self.editing = Some(Editing {
+            layout: edit::Layout::from_file(&base),
+            base,
+            selected: None,
+            panel: None,
+        });
+        window.focus(&self.focus, cx);
+        self.rebuild(cx);
+    }
+
+    /// Leave the designer, asking first when there are changes.
+    fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let changed = self.editing.as_ref().is_some_and(|e| e.layout.changed());
+        if !changed {
+            self.editing = None;
+            self.rebuild(cx);
+            return;
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Discard the layout changes?",
+            None,
+            &["Discard", "Keep Editing"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, |this, cx| {
+                    this.editing = None;
+                    this.rebuild(cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Save the layout to the dashboard's file and leave the designer.
+    fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(e), Some(path)) = (&self.editing, self.path.clone()) else {
+            return;
+        };
+        let file = e.layout.apply(&e.base);
+        let handle = window.window_handle();
+        let to_save = file.clone();
+        let saved = self.backend.run(move |b| async move {
+            b.save_dash_file(path, to_save)
+                .await
+                .map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = saved.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    this.editing = None;
+                    this.file = Some(Rc::new(file));
+                    this.synced = None;
+                    this.rebuild(cx);
+                    notify::toast(handle, Toast::Success, "Dashboard saved", cx);
+                }
+                Err(e) => notify::toast(
+                    handle,
+                    Toast::Error,
+                    format!("Couldn't save the dashboard: {e}"),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    /// Change the layout, then show it.
+    fn edit_layout(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Editing)) {
+        if let Some(e) = &mut self.editing {
+            f(e);
+            if e.selected.is_some_and(|i| i >= e.layout.cards.len()) {
+                e.selected = None;
+                e.panel = None;
+            }
+            self.rebuild(cx);
+        }
+    }
+
+    /// Show card `i`'s settings in the side panel (`None`: close it).
+    fn select(&mut self, i: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let channels = self.channels.clone();
+        let Some(e) = &mut self.editing else {
+            return;
+        };
+        e.layout.stop_typing();
+        if e.selected == i && e.panel.is_some() {
+            return;
+        }
+        e.selected = i;
+        let gauge = i
+            .and_then(|i| e.layout.cards.get(i))
+            .map(|c| c.gauge.clone());
+        let prefs = self.prefs.unwrap_or_else(|| Units::get(cx));
+        let Some(e) = &mut self.editing else {
+            return;
+        };
+        e.panel = gauge.map(|gauge| {
+            let gauge = convert(&gauge, &prefs);
+            let panel = cx.new(|cx| panel::CardPanel::new(gauge, channels, window, cx));
+            let sub = cx.subscribe_in(&panel, window, Self::panel_event);
+            (panel, sub)
+        });
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn panel_event(
+        &mut self,
+        panel: &Entity<panel::CardPanel>,
+        event: &panel::PanelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use panel::PanelEvent as P;
+        let Some(i) = self.editing.as_ref().and_then(|e| e.selected) else {
+            return;
+        };
+        // The panel shows the card in the preferred units; the file keeps its own.
+        let prefs = self.prefs.unwrap_or_else(|| Units::get(cx));
+        let raw = self
+            .editing
+            .as_ref()
+            .and_then(|e| e.layout.cards.get(i))
+            .map(|c| c.gauge.clone());
+        let Some(raw) = raw else {
+            return;
+        };
+        let back = |g: &GaugeConfig| unconvert(g, &raw, &prefs);
+        match event {
+            P::Changed(g) => {
+                let g = back(g);
+                self.edit_layout(cx, |e| e.layout.type_into(i, g));
+            }
+            P::Picked(g) => {
+                let g = back(g);
+                self.edit_layout(cx, |e| e.layout.set(i, g));
+            }
+            P::ChannelPicked(g) => {
+                let g = back(g);
+                self.edit_layout(cx, |e| e.layout.set(i, g.clone()));
+                self.ini_range(i, g, panel.clone(), None, cx);
+            }
+            P::UseIniRange => {
+                self.ini_range(i, raw, panel.clone(), Some(window.window_handle()), cx);
+            }
+            P::Delete => {
+                self.edit_layout(cx, |e| e.layout.remove(i));
+                self.select(None, window, cx);
+            }
+            P::Close => self.select(None, window, cx),
+        }
+    }
+
+    /// Card `i` with the INI's title, units, range and limits for its
+    /// channel; `toast` says when the INI has none.
+    fn ini_range(
+        &mut self,
+        i: usize,
+        gauge: GaugeConfig,
+        panel: Entity<panel::CardPanel>,
+        toast: Option<AnyWindowHandle>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut file = DashFile::default();
+        file.gauge_cluster
+            .components
+            .push(libretune_core::dash::DashComponent::Gauge(Box::new(gauge)));
+        let done = self
+            .backend
+            .run(move |b| async move { b.sync_dash_ranges(file).await.map_err(|e| e.to_string()) });
+        cx.spawn(async move |this, cx| {
+            let result = done.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| {
+                let synced = match result {
+                    Ok((f, n)) if n > 0 => {
+                        f.gauge_cluster
+                            .components
+                            .into_iter()
+                            .find_map(|c| match c {
+                                libretune_core::dash::DashComponent::Gauge(g) => Some(*g),
+                                _ => None,
+                            })
+                    }
+                    _ => None,
+                };
+                match (synced, toast) {
+                    (Some(g), _) => {
+                        this.edit_layout(cx, |e| e.layout.set(i, g.clone()));
+                        if let Some(handle) = toast.or_else(|| cx.windows().first().copied()) {
+                            let shown = convert(&g, &this.prefs.unwrap_or_else(|| Units::get(cx)));
+                            let _ = handle.update(cx, |_, window, cx| {
+                                panel.update(cx, |p, cx| p.show(shown, window, cx));
+                            });
+                        }
+                    }
+                    (None, Some(handle)) => notify::toast(
+                        handle,
+                        Toast::Info,
+                        "The INI has no gauge for this channel",
+                        cx,
+                    ),
+                    (None, None) => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A new card at the end, its settings open.
+    fn add_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut g = GaugeConfig {
+            title: "New card".into(),
+            min: 0.,
+            max: 100.,
+            value_digits: 0,
+            ..GaugeConfig::default()
+        };
+        edit::set_kind(&mut g, Kind::Number);
+        let mut added = None;
+        self.edit_layout(cx, |e| added = Some(e.layout.add(g)));
+        self.select(added, window, cx);
+    }
+
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_layout(cx, |e| {
+            e.layout.undo();
+        });
+        self.refresh_panel(window, cx);
+    }
+
+    fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_layout(cx, |e| {
+            e.layout.redo();
+        });
+        self.refresh_panel(window, cx);
+    }
+
+    /// The open panel again from its card (after undo or redo).
+    fn refresh_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = &mut self.editing else {
+            return;
+        };
+        let selected = e.selected;
+        e.panel = None;
+        e.selected = None;
+        self.select(selected, window, cx);
+    }
+
+    /// The designer's keys: ⌘S saves anywhere; with no field focused, ⌘Z
+    /// undoes, ⇧⌘Z / ⌘Y redoes, Delete removes the chosen card, Esc closes
+    /// its settings, then the designer.
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.is_none() {
+            return;
+        }
+        let k = &e.keystroke;
+        let cmd = k.modifiers.platform || k.modifiers.control;
+        if cmd && k.key == "s" {
+            cx.stop_propagation();
+            self.save_edit(window, cx);
+            return;
+        }
+        if !self.focus.is_focused(window) {
+            return;
+        }
+        let selected = self.editing.as_ref().and_then(|e| e.selected);
+        match k.key.as_str() {
+            "z" if cmd && k.modifiers.shift => self.redo(window, cx),
+            "z" if cmd => self.undo(window, cx),
+            "y" if cmd => self.redo(window, cx),
+            "backspace" | "delete" if selected.is_some() => {
+                let i = selected.unwrap_or(0);
+                self.edit_layout(cx, |e| e.layout.remove(i));
+                self.select(None, window, cx);
+            }
+            "escape" if selected.is_some() => self.select(None, window, cx),
+            "escape" => self.cancel_edit(window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 
     /// A channel's units, by its key in the live values: the INI's, else
@@ -668,7 +1115,13 @@ impl DashView {
     /// Drop a gauge's held peak.
     fn reset_peak(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(g) = self.gauges.get_mut(index) {
-            g.motion.peak = Peak::seed(&GaugeConfig { peak_hold: false, ..g.config.clone() }, g.motion.target);
+            g.motion.peak = Peak::seed(
+                &GaugeConfig {
+                    peak_hold: false,
+                    ..g.config.clone()
+                },
+                g.motion.target,
+            );
             cx.notify();
         }
     }
@@ -682,7 +1135,12 @@ impl DashView {
             if gauge.key.as_ref().is_none_or(|k| !values.contains_key(k)) {
                 gauge.key = find_key(values, &g.output_channel);
             }
-            if let Some(v) = gauge.key.as_ref().and_then(|k| values.get(k)).filter(|_| self.sweep.is_none()) {
+            if let Some(v) = gauge
+                .key
+                .as_ref()
+                .and_then(|k| values.get(k))
+                .filter(|_| self.sweep.is_none())
+            {
                 // The file's units decide the conversion, as for its limits.
                 let v = to_preferred(*v, &gauge.source_units, &prefs);
                 let m = &mut gauge.motion;
@@ -696,7 +1154,12 @@ impl DashView {
             }
             if gauge.kind.graphs() {
                 graphed.extend(gauge.key.clone());
-                graphed.extend(gauge.series.iter().filter_map(|s| find_key(values, &s.channel)));
+                graphed.extend(
+                    gauge
+                        .series
+                        .iter()
+                        .filter_map(|s| find_key(values, &s.channel)),
+                );
             }
         }
         graphed.sort();
@@ -735,9 +1198,11 @@ impl DashView {
         self.conditions_asked = now;
         self.conditions_pending = true;
         let (asked, values) = (exprs.clone(), self.values.clone());
-        let done = self
-            .backend
-            .run(move |b| async move { b.evaluate_conditions(asked, values).await.map_err(|e| e.to_string()) });
+        let done = self.backend.run(move |b| async move {
+            b.evaluate_conditions(asked, values)
+                .await
+                .map_err(|e| e.to_string())
+        });
         cx.spawn(async move |this, cx| {
             let result = done.await.and_then(|r| r);
             let _ = this.update(cx, |this, cx| {
@@ -795,7 +1260,11 @@ impl DashView {
                 let demo = self.sweep.is_some_and(|(_, d)| d);
                 for (i, gauge) in self.gauges.iter_mut().enumerate() {
                     let g = &gauge.config;
-                    let f = if demo { demo_at(t, i) } else { sweep_at(t).unwrap_or(0.) };
+                    let f = if demo {
+                        demo_at(t, i)
+                    } else {
+                        sweep_at(t).unwrap_or(0.)
+                    };
                     let v = g.min + (g.max - g.min) * f;
                     gauge.motion.target = v;
                     // The sweep is the animation: no smoothing behind it.
@@ -826,8 +1295,19 @@ impl DashView {
 
     /// A channel's recent values as fractions of `lo`..`hi`, converted
     /// from `units` first.
-    fn history_of(&self, key: Option<&str>, units: &str, lo: f64, hi: f64, prefs: &UnitPrefs) -> Vec<f32> {
-        let span = if (hi - lo).abs() < f64::EPSILON { 1. } else { hi - lo };
+    fn history_of(
+        &self,
+        key: Option<&str>,
+        units: &str,
+        lo: f64,
+        hi: f64,
+        prefs: &UnitPrefs,
+    ) -> Vec<f32> {
+        let span = if (hi - lo).abs() < f64::EPSILON {
+            1.
+        } else {
+            hi - lo
+        };
         key.and_then(|k| self.history.get(k))
             .map(|h| {
                 h.iter()
@@ -867,7 +1347,9 @@ impl DashView {
         let scale = || ui::Scale {
             fill: geom::fraction(g, gauge.motion.shown),
             zones: zones.clone(),
-            peak: g.peak_hold.then(|| geom::fraction(g, gauge.motion.peak.value)),
+            peak: g
+                .peak_hold
+                .then(|| geom::fraction(g, gauge.motion.peak.value)),
             ends: (
                 fixed(g.min, g.label_digits).into(),
                 fixed(g.max, g.label_digits).into(),
@@ -885,7 +1367,13 @@ impl DashView {
                     .collect();
                 limits.dedup_by(|x, y| (x.0 - y.0).abs() < 1e-4);
                 let history = ui::History {
-                    points: self.history_of(gauge.key.as_deref(), &gauge.source_units, g.min, g.max, prefs),
+                    points: self.history_of(
+                        gauge.key.as_deref(),
+                        &gauge.source_units,
+                        g.min,
+                        g.max,
+                        prefs,
+                    ),
                     limits,
                 };
                 ui::graph_card(&reading, &history, lt)
@@ -895,14 +1383,23 @@ impl DashView {
                     label: model::first_series_label(g).into(),
                     value: reading.value.clone(),
                     color: lt.colors.series[0],
-                    points: self.history_of(gauge.key.as_deref(), &gauge.source_units, g.min, g.max, prefs),
+                    points: self.history_of(
+                        gauge.key.as_deref(),
+                        &gauge.source_units,
+                        g.min,
+                        g.max,
+                        prefs,
+                    ),
                 };
                 let rest = gauge.series.iter().enumerate().map(|(i, s)| {
                     let key = find_key(&self.values, &s.channel);
                     let units = key.as_deref().map(|k| self.units_of(k)).unwrap_or_default();
                     let to = |v: f64| to_preferred(v, &units, prefs);
                     let (lo, hi) = (to(s.min), to(s.max));
-                    let latest = key.as_ref().and_then(|k| self.values.get(k)).map(|v| to(*v));
+                    let latest = key
+                        .as_ref()
+                        .and_then(|k| self.values.get(k))
+                        .map(|v| to(*v));
                     let shown_units = prefs
                         .conversion(&units)
                         .filter(|_| !units.is_empty())
@@ -910,7 +1407,11 @@ impl DashView {
                     ui::TrendLine {
                         label: s.label.clone().into(),
                         value: latest
-                            .map(|v| format!("{} {}", fixed(v, digits_for(hi - lo)), shown_units).trim().to_string())
+                            .map(|v| {
+                                format!("{} {}", fixed(v, digits_for(hi - lo)), shown_units)
+                                    .trim()
+                                    .to_string()
+                            })
                             .unwrap_or_else(|| "—".into())
                             .into(),
                         color: lt.colors.series[(i + 1) % lt.colors.series.len()],
@@ -943,8 +1444,17 @@ impl DashView {
             } else {
                 i.off_text.trim()
             };
-            let label = if label.is_empty() { i.output_channel.as_str() } else { label };
-            ui::indicator(label.to_string().into(), on, light_level(&i.on_background_color), lt)
+            let label = if label.is_empty() {
+                i.output_channel.as_str()
+            } else {
+                label
+            };
+            ui::indicator(
+                label.to_string().into(),
+                on,
+                light_level(&i.on_background_color),
+                lt,
+            )
         });
         Some(
             h_flex()
@@ -957,11 +1467,60 @@ impl DashView {
         )
     }
 
-    fn header(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The designer's bar: what is edited, undo and redo, Add Card,
+    /// Cancel and Save.
+    fn edit_header(&self, e: &Editing, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
+        use crate::ui::{button, icon_path_button, primary_button};
+        use gpui_kit::component::Disableable as _;
+        let name = self.current_name();
+        let this = cx.entity().downgrade();
+        let act = |run: fn(&mut DashView, &mut Window, &mut Context<DashView>)| {
+            let this = this.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |v, cx| run(v, window, cx));
+            }
+        };
+        h_flex()
+            .flex_shrink_0()
+            .px(px(PAD))
+            .pt(px(10.))
+            .pb(px(6.))
+            .gap(px(8.))
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(lt.text(text::TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(lt.colors.text)
+                    .child(format!("Editing {name}")),
+            )
+            .child(
+                icon_path_button("dash-undo", icon::UNDO, "Undo")
+                    .disabled(!e.layout.can_undo())
+                    .on_click(act(|v, w, cx| v.undo(w, cx))),
+            )
+            .child(
+                icon_path_button("dash-redo", icon::REDO, "Redo")
+                    .disabled(!e.layout.can_redo())
+                    .on_click(act(|v, w, cx| v.redo(w, cx))),
+            )
+            .child(button("dash-add", "Add Card").on_click(act(|v, w, cx| v.add_card(w, cx))))
+            .child(button("dash-cancel", "Cancel").on_click(act(|v, w, cx| v.cancel_edit(w, cx))))
+            .child(primary_button("dash-save", "Save").on_click(act(|v, w, cx| v.save_edit(w, cx))))
+            .into_any_element()
+    }
+
+    fn header(&self, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(e) = &self.editing {
+            return self.edit_header(e, lt, cx);
+        }
+        use crate::ui::{icon_button, menu_heading, menu_row};
         use gpui_kit::component::button::ButtonVariants as _;
         use gpui_kit::component::menu::DropdownMenu as _;
         use gpui_kit::component::IconName;
-        use crate::ui::{icon_button, menu_heading, menu_row};
         let name = self
             .path
             .as_deref()
@@ -1018,9 +1577,13 @@ impl DashView {
                     }
                 }
                 let this = this.clone();
-                popup.separator().item(menu_row("Import Dashboards…", &menu_lt).on_click(move |_, window, cx| {
-                    let _ = this.update(cx, |this, cx| this.import(window, cx));
-                }))
+                popup
+                    .separator()
+                    .item(menu_row("Import Dashboards…", &menu_lt).on_click(
+                        move |_, window, cx| {
+                            let _ = this.update(cx, |this, cx| this.import(window, cx));
+                        },
+                    ))
             });
         let this = cx.entity().downgrade();
         let menu_lt = lt.clone();
@@ -1035,6 +1598,8 @@ impl DashView {
             };
             popup
                 .min_w(px(240.))
+                .item(item("Edit Layout", has_file, |v, w, cx| v.start_edit(w, cx)))
+                .separator()
                 .item(item("New Dashboard…", true, |v, w, cx| v.new_dashboard(w, cx)))
                 .item(item("Duplicate…", has_file, |v, w, cx| v.duplicate(w, cx)))
                 .item(item("Rename…", has_file, |v, w, cx| v.rename(w, cx)))
@@ -1059,6 +1624,7 @@ impl DashView {
             .justify_between()
             .child(switcher)
             .child(more)
+            .into_any_element()
     }
 
     fn message(&self, title: &str, detail: String, lt: &Lt) -> AnyElement {
@@ -1084,6 +1650,118 @@ impl DashView {
             .into_any_element()
     }
 
+    /// A card in the designer: click for its settings, drag onto another
+    /// to move it there, a toolbar (drag, settings, duplicate, delete) at
+    /// its top right; the chosen one ringed in the accent.
+    fn edit_card(
+        &self,
+        card: Stateful<Div>,
+        index: usize,
+        gauge: &Gauge,
+        chosen: bool,
+        this: WeakEntity<Self>,
+        lt: &Lt,
+    ) -> AnyElement {
+        use crate::ui::icon_path_button;
+        let colors = lt.colors;
+        let dragged = DraggedCard {
+            index,
+            title: model::label_of(&gauge.config).into(),
+            lt: lt.clone(),
+        };
+        let tool =
+            |id: &'static str,
+             path: &'static str,
+             tip: &'static str,
+             run: fn(&mut DashView, usize, &mut Window, &mut Context<DashView>)| {
+                let this = this.clone();
+                icon_path_button((id, index), path, tip).on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    let _ = this.update(cx, |v, cx| run(v, index, window, cx));
+                })
+            };
+        let toolbar = h_flex()
+            .absolute()
+            .when(!chosen, |t| {
+                t.invisible().group_hover("dash-card", |s| s.visible())
+            })
+            .top(px(6.))
+            .right(px(6.))
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(8.))
+            .bg(colors.overlay)
+            .border_1()
+            .border_color(colors.border)
+            .child(
+                div()
+                    .px(px(4.))
+                    .cursor_grab()
+                    .text_color(colors.faint)
+                    .child(
+                        gpui_kit::component::Icon::empty()
+                            .path(icon::GRIP)
+                            .size(px(14.)),
+                    ),
+            )
+            .child(tool(
+                "dash-card-edit",
+                icon::EDIT,
+                "Settings",
+                |v, i, w, cx| v.select(Some(i), w, cx),
+            ))
+            .child(tool(
+                "dash-card-copy",
+                icon::DUPLICATE,
+                "Duplicate",
+                |v, i, w, cx| {
+                    let mut copy = None;
+                    v.edit_layout(cx, |e| copy = e.layout.duplicate(i));
+                    v.select(copy, w, cx);
+                },
+            ))
+            .child(tool(
+                "dash-card-delete",
+                icon::DELETE,
+                "Delete",
+                |v, i, w, cx| {
+                    v.edit_layout(cx, |e| e.layout.remove(i));
+                    v.select(None, w, cx);
+                },
+            ));
+        let (click, drop) = (this.clone(), this);
+        card.group("dash-card")
+            .cursor_pointer()
+            .on_click(move |_, window, cx| {
+                let _ = click.update(cx, |v, cx| v.select(Some(index), window, cx));
+            })
+            .on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
+            .drag_over::<DraggedCard>(move |style, _, _, _| style.opacity(0.55))
+            .on_drop(move |d: &DraggedCard, _, cx| {
+                let from = d.index;
+                let _ = drop.update(cx, |v, cx| {
+                    v.edit_layout(cx, |e| {
+                        e.layout.move_card(from, index);
+                        if e.selected == Some(from) {
+                            e.selected = Some(index);
+                        }
+                    });
+                });
+            })
+            .child(toolbar)
+            .when(chosen, |c| {
+                c.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(10.))
+                        .border_2()
+                        .border_color(colors.accent),
+                )
+            })
+            .into_any_element()
+    }
+
     /// The cards on the grid, packed for the measured width.
     fn grid(&self, prefs: &UnitPrefs, lt: &Lt, this: WeakEntity<Self>) -> AnyElement {
         use gpui_kit::component::menu::ContextMenuExt as _;
@@ -1098,21 +1776,81 @@ impl DashView {
             .filter(|(_, g)| self.enabled(&g.conditions))
             .collect();
         let spans: Vec<(usize, usize)> = shown.iter().map(|(_, g)| g.tile.span(cols)).collect();
-        let (places, rows) = model::pack(cols, &spans);
         let demo = self.demo_running();
-        let cards = shown.into_iter().zip(places.iter().zip(&spans)).map(|((index, gauge), (&(c, r), &(w, h)))| {
+        let editing = self.editing.is_some();
+        let selected = self.editing.as_ref().and_then(|e| e.selected);
+        // While editing, an Add Card tile after the cards.
+        let mut spans = spans;
+        if editing {
+            spans.push((1, 1));
+        }
+        let (places, rows) = model::pack(cols, &spans);
+        let at = |(c, r): (usize, usize), (w, h): (usize, usize)| {
             let w = w.min(cols);
-            let (this, menu_lt) = (this.clone(), lt.clone());
-            let holds_peak = gauge.config.peak_hold;
+            (
+                px(PAD + c as f32 * (cell_w + GAP)),
+                px(r as f32 * (row_h + GAP)),
+                px(w as f32 * cell_w + (w - 1) as f32 * GAP),
+                px(h as f32 * row_h + (h - 1) as f32 * GAP),
+            )
+        };
+        let cards: Vec<AnyElement> = shown
+            .into_iter()
+            .zip(places.iter().zip(&spans))
+            .map(|((index, gauge), (&place, &span))| {
+                let (x, y, w, h) = at(place, span);
+                let (this, menu_lt) = (this.clone(), lt.clone());
+                let holds_peak = gauge.config.peak_hold;
+                let card = div()
+                    .id(("dash-card", index))
+                    .absolute()
+                    .left(x)
+                    .top(y)
+                    .w(w)
+                    .h(h)
+                    .child(self.card(gauge, prefs, lt));
+                if !editing {
+                    return card
+                        .context_menu(move |popup, _, _| {
+                            card_menu(popup, &this, index, holds_peak, demo, &menu_lt)
+                        })
+                        .into_any_element();
+                }
+                self.edit_card(card, index, gauge, selected == Some(index), this, lt)
+            })
+            .collect();
+        let add = editing.then(|| {
+            let (x, y, w, h) = at(places[places.len() - 1], (1, 1));
+            let this = this.clone();
+            let colors = lt.colors;
             div()
-                .id(("dash-card", index))
-                .context_menu(move |popup, _, _| card_menu(popup, &this, index, holds_peak, demo, &menu_lt))
+                .id("dash-add-tile")
                 .absolute()
-                .left(px(PAD + c as f32 * (cell_w + GAP)))
-                .top(px(r as f32 * (row_h + GAP)))
-                .w(px(w as f32 * cell_w + (w - 1) as f32 * GAP))
-                .h(px(h as f32 * row_h + (h - 1) as f32 * GAP))
-                .child(self.card(gauge, prefs, lt))
+                .left(x)
+                .top(y)
+                .w(w)
+                .h(h)
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .rounded(px(10.))
+                .border_1()
+                .border_dashed()
+                .border_color(colors.border_strong)
+                .text_size(lt.text(text::BODY))
+                .text_color(colors.muted)
+                .cursor_pointer()
+                .hover(|s| s.bg(colors.panel).text_color(colors.text))
+                .child(
+                    gpui_kit::component::Icon::empty()
+                        .path(icon::ADD)
+                        .size(px(16.)),
+                )
+                .child("Add Card")
+                .on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |v, cx| v.add_card(window, cx));
+                })
         });
         let tall = rows as f32 * (row_h + GAP);
         let measured = self.width.clone();
@@ -1148,7 +1886,8 @@ impl DashView {
                             .w_full()
                             .h(px(tall))
                             .child(measure)
-                            .children(cards),
+                            .children(cards)
+                            .children(add),
                     ),
             )
             .into_any_element()
@@ -1158,6 +1897,13 @@ impl DashView {
 impl Render for DashView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
+        if self.file.is_some() && self.debug_edit.is_some() {
+            let card = self.debug_edit.take().flatten();
+            cx.defer_in(window, move |this, window, cx| {
+                this.start_edit(window, cx);
+                this.select(card, window, cx);
+            });
+        }
         let body = if let Some(problem) = &self.problem {
             self.message("The dashboard couldn't be read", problem.clone(), &lt)
         } else if self.file.is_none() && self.loading {
@@ -1173,13 +1919,31 @@ impl Render for DashView {
                 self.grid(&prefs, &lt, cx.entity().downgrade())
             }
         } else {
-            self.message("No dashboards", "The dashboards folder is empty.".into(), &lt)
+            self.message(
+                "No dashboards",
+                "The dashboards folder is empty.".into(),
+                &lt,
+            )
         };
-        v_flex()
+        let panel = self
+            .editing
+            .as_ref()
+            .and_then(|e| e.panel.as_ref())
+            .map(|(p, _)| p.clone());
+        h_flex()
             .size_full()
             .bg(lt.colors.bg)
-            .child(self.header(&lt, cx))
-            .child(div().flex_1().min_h_0().child(body))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(self.header(&lt, cx))
+                    .child(div().flex_1().min_h_0().child(body)),
+            )
+            .children(panel)
     }
 }
 
@@ -1204,14 +1968,28 @@ fn card_menu(
     popup
         .min_w(px(220.))
         .when(holds_peak, |p| {
-            p.item(item("Reset Peak", Box::new(move |v, cx| v.reset_peak(index, cx))))
-                .separator()
+            p.item(item(
+                "Reset Peak",
+                Box::new(move |v, cx| v.reset_peak(index, cx)),
+            ))
+            .separator()
         })
         .item(item(
-            if demo { "Stop Gauge Demo" } else { "Gauge Demo" },
+            if demo {
+                "Stop Gauge Demo"
+            } else {
+                "Gauge Demo"
+            },
             Box::new(|v, cx| v.toggle_demo(cx)),
         ))
         .item(item("Reload Dashboard", Box::new(|v, cx| v.reload(cx))))
+        .separator()
+        .item({
+            let this = this.clone();
+            ui::menu_row("Edit Layout", lt).on_click(move |_, window, cx| {
+                let _ = this.update(cx, |v, cx| v.start_edit(window, cx));
+            })
+        })
 }
 
 fn level_of(z: Zone) -> ui::Level {
@@ -1305,6 +2083,53 @@ fn convert(g: &GaugeConfig, prefs: &UnitPrefs) -> GaugeConfig {
     g
 }
 
+/// A card's settings as typed in the shown units (`shown`) back in the
+/// file's units, against what the file held (`raw`). A field left as it
+/// was shown keeps the file's exact value; new units typed in mean the
+/// numbers are in those.
+fn unconvert(shown: &GaugeConfig, raw: &GaugeConfig, prefs: &UnitPrefs) -> GaugeConfig {
+    let was = convert(raw, prefs);
+    let conversion = prefs
+        .conversion(&raw.units)
+        .filter(|_| !raw.units.is_empty());
+    let Some(c) = conversion.filter(|_| shown.units == was.units) else {
+        return shown.clone();
+    };
+    let mut g = shown.clone();
+    g.units = raw.units.clone();
+    let back = |now: f64, shown_was: f64, raw: f64| {
+        if now == shown_was {
+            raw
+        } else {
+            c.unapply(now)
+        }
+    };
+    g.min = back(shown.min, was.min, raw.min);
+    g.max = back(shown.max, was.max, raw.max);
+    let limits = [
+        (&mut g.low_warning, was.low_warning, raw.low_warning),
+        (&mut g.high_warning, was.high_warning, raw.high_warning),
+        (&mut g.low_critical, was.low_critical, raw.low_critical),
+        (&mut g.high_critical, was.high_critical, raw.high_critical),
+    ];
+    for (now, shown_was, raw) in limits {
+        *now = match (*now, shown_was) {
+            (Some(v), Some(w)) if v == w => raw,
+            (v, _) => v.map(|v| c.unapply(v)),
+        };
+    }
+    g.value_digits = if shown.value_digits == was.value_digits {
+        raw.value_digits
+    } else {
+        (shown.value_digits - (was.value_digits - raw.value_digits.max(0))).max(0)
+    };
+    g.label_digits = raw.label_digits;
+    g.hysteresis = raw.hysteresis;
+    g.major_ticks = raw.major_ticks;
+    g.history_value = raw.history_value;
+    g
+}
+
 /// A dashboard's name: its file name without the extension.
 pub fn dash_name(path: &str) -> String {
     let name = std::path::Path::new(path)
@@ -1337,7 +2162,7 @@ fn start_dashboard(list: &[DashFileInfo], saved: Option<&str>) -> Option<String>
 
 #[cfg(test)]
 mod tests {
-    use super::{convert, dash_name, find_key, start_dashboard};
+    use super::{convert, dash_name, find_key, start_dashboard, unconvert};
     use libretune_backend::dash_layout::DashFileInfo;
     use libretune_core::dash::GaugeConfig;
     use libretune_core::display_units::UnitPrefs;
@@ -1358,14 +2183,49 @@ mod tests {
             info("Basic.ltdash.xml", "LibreTune"),
             info("Telemetry Live.ltdash.xml", "LibreTune"),
         ];
-        assert_eq!(start_dashboard(&list, Some("A.dash")).as_deref(), Some("/d/A.dash"));
+        assert_eq!(
+            start_dashboard(&list, Some("A.dash")).as_deref(),
+            Some("/d/A.dash")
+        );
         assert_eq!(
             start_dashboard(&list, Some("Gone.dash")).as_deref(),
             Some("/d/Telemetry Live.ltdash.xml")
         );
-        assert_eq!(start_dashboard(&list[..2], None).as_deref(), Some("/d/Basic.ltdash.xml"));
-        assert_eq!(start_dashboard(&list[..1], None).as_deref(), Some("/d/A.dash"));
+        assert_eq!(
+            start_dashboard(&list[..2], None).as_deref(),
+            Some("/d/Basic.ltdash.xml")
+        );
+        assert_eq!(
+            start_dashboard(&list[..1], None).as_deref(),
+            Some("/d/A.dash")
+        );
         assert_eq!(start_dashboard(&[], None), None);
+    }
+
+    #[test]
+    fn typed_settings_go_back_to_the_file_units() {
+        let prefs = UnitPrefs::imperial();
+        let raw = GaugeConfig {
+            units: "C".into(),
+            min: -40.,
+            max: 120.,
+            high_warning: Some(100.),
+            value_digits: 0,
+            ..GaugeConfig::default()
+        };
+        let mut shown = convert(&raw, &prefs);
+        assert_ne!(shown.units, raw.units, "shown in °F");
+        // Untouched fields keep the file's exact values.
+        assert_eq!(unconvert(&shown, &raw, &prefs).max, 120.);
+        // A typed one goes back through the conversion.
+        shown.max = 212.;
+        let back = unconvert(&shown, &raw, &prefs);
+        assert!((back.max - 100.).abs() < 1e-9);
+        assert_eq!(back.units, "C");
+        assert_eq!(back.high_warning, Some(100.));
+        // New units typed in: the numbers are in those.
+        shown.units = "K".into();
+        assert_eq!(unconvert(&shown, &raw, &prefs).units, "K");
     }
 
     #[test]

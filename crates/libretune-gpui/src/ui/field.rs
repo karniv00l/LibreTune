@@ -53,6 +53,22 @@ pub fn number_field(
     focused: bool,
     lt: &Lt,
 ) -> Div {
+    boxed_field(state, units, focused, true, lt)
+}
+
+/// A text field on a page (`.field`): the number field's box with the UI
+/// font, for names and expressions.
+pub fn text_field(state: &Entity<InputState>, focused: bool, lt: &Lt) -> Div {
+    boxed_field(state, "", focused, false, lt)
+}
+
+fn boxed_field(
+    state: &Entity<InputState>,
+    units: impl Into<SharedString>,
+    focused: bool,
+    numeric: bool,
+    lt: &Lt,
+) -> Div {
     let colors = lt.colors;
     let units: SharedString = units.into();
     h_flex()
@@ -83,9 +99,17 @@ pub fn number_field(
                 .h_full()
                 .px_0()
                 .flex_1()
-                .font_family(text::NUM_FONT)
+                .font_family(if numeric {
+                    text::NUM_FONT
+                } else {
+                    text::UI_FONT
+                })
                 .text_size(lt.text(text::CONTROL))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(if numeric {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
                 .text_color(colors.text),
         )
         .when(!units.is_empty(), |field| {

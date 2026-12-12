@@ -193,10 +193,12 @@ pub fn bar_card(r: &Reading, s: &Scale, lt: &Lt) -> AnyElement {
                 .child(number(r, text::NUM_LG, lt)),
         )
         .child(
-            v_flex()
-                .gap(px(4.))
-                .child(bar)
-                .child(h_flex().justify_between().child(ends(&s.ends.0)).child(ends(&s.ends.1))),
+            v_flex().gap(px(4.)).child(bar).child(
+                h_flex()
+                    .justify_between()
+                    .child(ends(&s.ends.0))
+                    .child(ends(&s.ends.1)),
+            ),
         )
         .into_any_element()
 }
@@ -235,9 +237,21 @@ pub fn dial_card(r: &Reading, s: &Scale, lt: &Lt) -> AnyElement {
             // stroke; the ends' labels sit in the gap below.
             let stroke = (w.min(h) * 0.045).clamp(5., 9.);
             let r = ((w / 2.).min((h - tiny) / 1.75) - stroke).max(8.);
-            let (cx0, cy0) = (w / 2., stroke + r + (h - tiny - stroke - r * 1.75).max(0.) / 2.);
+            let (cx0, cy0) = (
+                w / 2.,
+                stroke + r + (h - tiny - stroke - r * 1.75).max(0.) / 2.,
+            );
             let mut pen = Pen::new(bounds, window, cx);
-            pen.round_arc(cx0, cy0, r, ARC_START, ARC_START + ARC_SWEEP, false, stroke, track);
+            pen.round_arc(
+                cx0,
+                cy0,
+                r,
+                ARC_START,
+                ARC_START + ARC_SWEEP,
+                false,
+                stroke,
+                track,
+            );
             let ring = r + stroke / 2. + 4.;
             for (a, b, c) in &zones {
                 pen.arc(cx0, cy0, ring, at(*a), at(*b), false, 2., alpha(*c, 0.9));
@@ -253,15 +267,57 @@ pub fn dial_card(r: &Reading, s: &Scale, lt: &Lt) -> AnyElement {
             }
             let size = (r * 0.42).min(num_max).max(12.);
             let vy = cy0 - size * 0.12;
-            pen.text(&value, cx0, vy, size, value_color, Align::Center, Base::Middle, Font::NUM);
+            pen.text(
+                &value,
+                cx0,
+                vy,
+                size,
+                value_color,
+                Align::Center,
+                Base::Middle,
+                Font::NUM,
+            );
             if !units.is_empty() {
-                pen.text(&units, cx0, vy + size * 0.55 + 2., small, muted, Align::Center, Base::Top, Font::PLAIN);
+                pen.text(
+                    &units,
+                    cx0,
+                    vy + size * 0.55 + 2.,
+                    small,
+                    muted,
+                    Align::Center,
+                    Base::Top,
+                    Font::PLAIN,
+                );
             }
             let (lx, ly) = super::pen::polar(cx0, cy0, r, ARC_START);
             let (rx, _) = super::pen::polar(cx0, cy0, r, ARC_START + ARC_SWEEP);
             let ey = ly + stroke / 2. + 3.;
-            pen.text(&lo, lx, ey, tiny, faint, Align::Center, Base::Top, Font { mono: true, ..Font::PLAIN });
-            pen.text(&hi, rx, ey, tiny, faint, Align::Center, Base::Top, Font { mono: true, ..Font::PLAIN });
+            pen.text(
+                &lo,
+                lx,
+                ey,
+                tiny,
+                faint,
+                Align::Center,
+                Base::Top,
+                Font {
+                    mono: true,
+                    ..Font::PLAIN
+                },
+            );
+            pen.text(
+                &hi,
+                rx,
+                ey,
+                tiny,
+                faint,
+                Align::Center,
+                Base::Top,
+                Font {
+                    mono: true,
+                    ..Font::PLAIN
+                },
+            );
         },
     )
     .w_full()
@@ -369,7 +425,10 @@ pub struct TrendLine {
 /// their latest values (`.gauge .trend`).
 pub fn trend_card(title: SharedString, lines: &[TrendLine], lt: &Lt) -> AnyElement {
     let grid = rgba(lt.colors.border);
-    let drawn: Vec<(Vec<f32>, Rgba)> = lines.iter().map(|l| (l.points.clone(), rgba(l.color))).collect();
+    let drawn: Vec<(Vec<f32>, Rgba)> = lines
+        .iter()
+        .map(|l| (l.points.clone(), rgba(l.color)))
+        .collect();
     let chart = canvas(
         |_, _, _| {},
         move |bounds, _, window, cx| {
@@ -388,25 +447,29 @@ pub fn trend_card(title: SharedString, lines: &[TrendLine], lt: &Lt) -> AnyEleme
     .w_full()
     .flex_1()
     .min_h(px(40.));
-    let legend = h_flex().flex_wrap().gap_x(px(14.)).gap_y(px(4.)).children(lines.iter().map(|l| {
-        h_flex()
-            .gap(px(6.))
-            .items_center()
-            .child(div().size(px(7.)).rounded_full().bg(l.color))
-            .child(
-                div()
-                    .text_size(lt.text(text::SMALL))
-                    .text_color(lt.colors.muted)
-                    .child(l.label.clone()),
-            )
-            .child(
-                div()
-                    .font_family(text::NUM_FONT)
-                    .text_size(lt.text(text::SMALL))
-                    .text_color(lt.colors.text)
-                    .child(l.value.clone()),
-            )
-    }));
+    let legend = h_flex()
+        .flex_wrap()
+        .gap_x(px(14.))
+        .gap_y(px(4.))
+        .children(lines.iter().map(|l| {
+            h_flex()
+                .gap(px(6.))
+                .items_center()
+                .child(div().size(px(7.)).rounded_full().bg(l.color))
+                .child(
+                    div()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(lt.colors.muted)
+                        .child(l.label.clone()),
+                )
+                .child(
+                    div()
+                        .font_family(text::NUM_FONT)
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(lt.colors.text)
+                        .child(l.value.clone()),
+                )
+        }));
     card(lt)
         .child(label(title, lt))
         .child(legend)
@@ -435,6 +498,11 @@ pub fn indicator(label: SharedString, on: bool, level: Level, lt: &Lt) -> AnyEle
         .rounded_full()
         .bg(bg)
         .child(div().size(px(7.)).rounded_full().bg(dot))
-        .child(div().text_size(lt.text(text::SMALL)).text_color(fg).child(label))
+        .child(
+            div()
+                .text_size(lt.text(text::SMALL))
+                .text_color(fg)
+                .child(label),
+        )
         .into_any_element()
 }
