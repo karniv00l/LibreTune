@@ -134,6 +134,8 @@ pub struct TableView {
     edit: Option<Edit>,
     /// Multiply or Add open in the toolbar, with the amount being typed.
     adjust: Option<Adjust>,
+    /// An axis bin being typed in its header.
+    bin_edit: Option<BinEdit>,
     /// The amounts last used to Multiply and Add by, offered again.
     last_amounts: (String, String),
     /// Why the last value typed was not taken, or a write failed.
@@ -205,6 +207,14 @@ struct Adjust {
     _events: Subscription,
 }
 
+/// An axis bin being typed: the Y axis (`y`) or the X, and which.
+struct BinEdit {
+    y: bool,
+    index: usize,
+    input: Entity<InputState>,
+    _events: Subscription,
+}
+
 struct Edit {
     input: Entity<InputState>,
     /// The cells it was opened for: they get the value, even when the
@@ -255,6 +265,7 @@ impl TableView {
             focus: cx.focus_handle(),
             edit: None,
             adjust: None,
+            bin_edit: None,
             last_amounts: ("1".into(), "0".into()),
             problem: None,
             notice: None,
@@ -1150,6 +1161,157 @@ impl TableView {
         .detach();
     }
 
+    /// Double-click on an axis header: type its bin (in the axis's
+    /// preferred units), Enter or clicking away writes it, Escape leaves it.
+    fn start_bin_edit(
+        &mut self,
+        y: bool,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.edit.is_some() {
+            self.commit(false, window, cx);
+        }
+        self.adjust = None;
+        let Some(data) = &self.data else {
+            return;
+        };
+        let (bins, format) = if y {
+            (&data.y_bins, &data.y_format)
+        } else {
+            (&data.x_bins, &data.x_format)
+        };
+        let Some(&value) = bins.get(index) else {
+            return;
+        };
+        let shown = Shown::new(format, &Units::get(cx));
+        let text = table_grid::format_value(shown.value(value), shown.digits);
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(text)
+                .validate(|text, _| table_grid::is_entry_prefix(text))
+        });
+        input.update(cx, |input, cx| {
+            input.select_all(window, cx);
+            input.focus(window, cx);
+        });
+        let events =
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => this.commit_bin(true, window, cx),
+                    InputEvent::Blur => this.commit_bin(false, window, cx),
+                    _ => {}
+                },
+            );
+        self.problem = None;
+        self.bin_edit = Some(BinEdit {
+            y,
+            index,
+            input,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    fn cancel_bin_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.bin_edit.take().is_some() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// Write the bin typed, if it is a number within the axis's range that
+    /// keeps the bins in order; otherwise say why (Enter keeps it open).
+    fn commit_bin(&mut self, keep_on_problem: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(edit), Some(data)) = (&self.bin_edit, &self.data) else {
+            return;
+        };
+        let (y, index) = (edit.y, edit.index);
+        let name = data.name.clone();
+        let typed = edit.input.read(cx).value().to_string();
+        let (bins, format) = if y {
+            (data.y_bins.clone(), &data.y_format)
+        } else {
+            (data.x_bins.clone(), &data.x_format)
+        };
+        let shown = Shown::new(format, &Units::get(cx));
+        let label = |v: f64| table_grid::bin_label(shown.value(v), shown.digits);
+        let checked = table_grid::parse_entry(&typed)
+            .map(|v| shown.unvalue(v))
+            .map_err(|_| format!("“{}” is not a number", typed.trim()))
+            .and_then(|v| {
+                table_grid::check_range(v, format.min, format.max).map_err(|_| {
+                    format!(
+                        "Enter a bin from {} to {}",
+                        label(format.min),
+                        label(format.max)
+                    )
+                })
+            })
+            .and_then(|v| {
+                table_grid::check_bin(&bins, index, v)
+                    .map(|_| v)
+                    .map_err(|(a, b)| match (a, b) {
+                        (Some(a), Some(b)) => format!(
+                            "Keep the bins in order: between {} and {}",
+                            label(a),
+                            label(b)
+                        ),
+                        (Some(a), None) => format!("Keep the bins in order: past {}", label(a)),
+                        (None, Some(b)) => format!("Keep the bins in order: before {}", label(b)),
+                        (None, None) => "Keep the bins in order".into(),
+                    })
+            });
+        let value = match checked {
+            Ok(value) => value,
+            Err(problem) => {
+                self.problem = Some(problem);
+                if !keep_on_problem {
+                    self.bin_edit = None;
+                }
+                cx.notify();
+                return;
+            }
+        };
+        self.bin_edit = None;
+        self.problem = None;
+        window.focus(&self.focus, cx);
+        if bins.get(index) == Some(&value) {
+            cx.notify();
+            return;
+        }
+        let mut bins = bins;
+        bins[index] = value;
+        // Shown at once; the ECU's answer reads the table again.
+        if let Some(data) = &mut self.data {
+            if y {
+                data.y_bins = bins.clone();
+            } else {
+                data.x_bins = bins.clone();
+            }
+        }
+        let written = self.backend.run(move |b| async move {
+            b.update_table_axis(name, y, bins)
+                .await
+                .map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = written.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| {
+                if let Err(e) = result {
+                    this.problem = Some(format!("Couldn't change the axis: {e}"));
+                }
+                this.load(cx);
+                cx.emit(TableEvent::Written);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Interpolate or smooth the selected cells.
     fn operate(&mut self, op: Operation, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected || self.data.is_none() {
@@ -1443,6 +1605,13 @@ impl TableView {
             return;
         }
         let keys = &e.keystroke;
+        if self.bin_edit.is_some() {
+            if keys.key == "escape" {
+                cx.stop_propagation();
+                self.cancel_bin_edit(window, cx);
+            }
+            return;
+        }
         // While typing, the input has the keys; only Escape is ours.
         if self.edit.is_some() {
             if keys.key == "escape" {
@@ -1613,7 +1782,20 @@ impl TableView {
             .w(px(HEAD_W))
             .h(px(row_h))
             .flex_shrink_0();
+        let bin_editor = |y: bool, index: usize| {
+            self.bin_edit
+                .as_ref()
+                .filter(|e| e.y == y && e.index == index)
+                .map(|e| grid_editor(&e.input, lt))
+        };
         let x_heads = (0..cols).map(|col| {
+            if let Some(editor) = bin_editor(false, col) {
+                return editor
+                    .id(("x-head", col))
+                    .w(px(cell_w))
+                    .flex_shrink_0()
+                    .into_any_element();
+            }
             let label = table_grid::bin_label(x.value(data.x_bins[col]), x.digits);
             grid_head(label, false, lt)
                 .id(("x-head", col))
@@ -1622,10 +1804,15 @@ impl TableView {
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, e, window, cx| {
-                        this.press_header(Selection::column(col, rows), e, window, cx)
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        if e.click_count == 2 {
+                            this.start_bin_edit(false, col, window, cx);
+                        } else {
+                            this.press_header(Selection::column(col, rows), e, window, cx)
+                        }
                     }),
                 )
+                .into_any_element()
         });
         // The X bins follow the values sideways, clipped beside the corner.
         let top = div().flex().flex_row().flex_shrink_0().child(corner).child(
@@ -1646,16 +1833,24 @@ impl TableView {
                 .get(row)
                 .map(|v| table_grid::bin_label(y.value(*v), y.digits))
                 .unwrap_or_default();
+            if let Some(editor) = bin_editor(true, row) {
+                return editor.id(("y-head", row)).h(px(row_h)).into_any_element();
+            }
             grid_head(label, false, lt)
                 .id(("y-head", row))
                 .h(px(row_h))
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, e, window, cx| {
-                        this.press_header(Selection::row(row, cols), e, window, cx)
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        if e.click_count == 2 {
+                            this.start_bin_edit(true, row, window, cx);
+                        } else {
+                            this.press_header(Selection::row(row, cols), e, window, cx)
+                        }
                     }),
                 )
+                .into_any_element()
         });
         // The Y bins follow the values up and down.
         let left = div().w(px(HEAD_W)).flex_shrink_0().overflow_hidden().child(
@@ -2043,7 +2238,10 @@ impl Render for TableView {
         // leaves nothing selected; typing commits on its own blur.
         if self._focus_out.is_none() {
             self._focus_out = Some(cx.on_focus_out(&self.focus, window, |this, _, _, cx| {
-                if this.edit.is_none() && (this.selected || this.adjust.is_some()) {
+                if this.edit.is_none()
+                    && this.bin_edit.is_none()
+                    && (this.selected || this.adjust.is_some())
+                {
                     this.selected = false;
                     this.adjust = None;
                     cx.notify();

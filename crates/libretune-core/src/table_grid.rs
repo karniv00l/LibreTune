@@ -599,6 +599,22 @@ impl Trail {
     }
 }
 
+/// Whether `value` can be bin `index` of `bins` and keep their order
+/// (rising or falling, as they do now). When not, the values it has to stay
+/// strictly between (either may be missing at an end).
+pub fn check_bin(bins: &[f64], index: usize, value: f64) -> Result<(), (Option<f64>, Option<f64>)> {
+    let falling = bins.len() > 1 && bins[bins.len() - 1] < bins[0];
+    let before = index.checked_sub(1).and_then(|i| bins.get(i)).copied();
+    let after = bins.get(index + 1).copied();
+    let fits = |a: Option<f64>, b: f64| a.is_none_or(|a| if falling { a > b } else { a < b });
+    let fits_after = |b: f64, c: Option<f64>| c.is_none_or(|c| if falling { b > c } else { b < c });
+    if fits(before, value) && fits_after(value, after) {
+        Ok(())
+    } else {
+        Err((before, after))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -917,5 +933,20 @@ mod tests {
         // No live position: nothing added, but the sample was due.
         assert!(trail.sample(None, 200.0));
         assert_eq!(trail.visible(200.0, 0.0).len(), TRAIL_POINTS);
+    }
+
+    #[test]
+    fn a_bin_keeps_the_axis_in_order() {
+        let rising = [500.0, 1000.0, 1500.0];
+        assert_eq!(check_bin(&rising, 1, 1200.0), Ok(()));
+        assert_eq!(
+            check_bin(&rising, 1, 1500.0),
+            Err((Some(500.0), Some(1500.0)))
+        );
+        assert_eq!(check_bin(&rising, 0, 100.0), Ok(()));
+        assert_eq!(check_bin(&rising, 2, 900.0), Err((Some(1000.0), None)));
+        let falling = [100.0, 50.0, 0.0];
+        assert_eq!(check_bin(&falling, 1, 70.0), Ok(()));
+        assert!(check_bin(&falling, 1, 120.0).is_err());
     }
 }
