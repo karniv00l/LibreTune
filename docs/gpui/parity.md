@@ -272,7 +272,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 
 ### Dialog shell — `components/dialogs/DialogRenderer.tsx`
 - [ ] Opens as a tab: Back closes it; title from the menu label or the INI *(GPUI: a tab like tables (no Back: tabs close); the heading is the INI title, else the menu label; built, waiting for the hand test)*
-- [ ] `topicHelp` button opens the help URL *(GPUI: a Help button for http(s) links; a `[Help]` topic name waits for the help viewer; built, waiting for the hand test)*
+- [ ] `topicHelp` button opens the help URL *(GPUI: a Help button: an http(s) link opens the browser, a `[Help]` topic name its tab; built, waiting for the hand test)*
 - [ ] Description panel: label and help of the selected field, or "No description available" *(GPUI: click a row (or focus its field) and its label and help show in a note under the page; the row is marked; built, waiting for the hand test)*
 - [ ] Search term from the sidebar scrolls to the matching field and flashes it for 2 s
 - [ ] "?" help icon on every field, or only fields with help (`show_all_help_icons`); hover shows the help, click puts it in the description panel — `components/dialogs/fields/DialogField.tsx`
@@ -315,7 +315,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 
 ### Synthesized and INI-std panels
 - [ ] `std_*` panels synthesized from the INI (`std_injection` incl. reqFuel, `std_ms3Rtc`); placeholder text for ones the backend can't build — `components/dialogs/types.ts`
-- [ ] INI `[Help]` topics: help viewer with plain text, "User Manual", "Open Web Help" (http(s) only); web-only topics open the browser (`get_help_topic`) — `components/dialogs/HelpViewer.tsx`
+- [ ] INI `[Help]` topics: help viewer with plain text, "User Manual", "Open Web Help" (http(s) only); web-only topics open the browser (`get_help_topic`) — `components/dialogs/HelpViewer.tsx` *(GPUI: a tab with the text as plain paragraphs (new backend `help_page` / `plain_help`: tags dropped, `<br>`/`<p>`/`<li>` as breaks, entities decoded, tested) and "Open Web Help" for http(s) links; a dialog's Help button opens its topic's tab; no "User Manual" button, and a web-only topic shows the button instead of opening the browser at once; built, waiting for the hand test)*
 - [ ] Port editor tab (`std_port_edit` / `[PortEditor]`): function search, groups (Injectors/Ignition/Aux/Inputs), per-function pin dropdown, Required badge, unassigned-required warnings, pinout grid with legend, Reset, Save Configuration (`save_port_editor_assignments`), Cancel — `components/hardware/PortEditor.tsx` *(React: pins and functions are hardcoded, not from the INI)*
 
 ### Sensor calibration (std targets and Tools)

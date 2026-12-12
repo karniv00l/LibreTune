@@ -1110,11 +1110,8 @@ impl Render for DialogView {
                 ))
                 .into_any_element();
         };
-        // A web link; a [Help] topic name waits for the help viewer.
-        let help = page
-            .topic_help
-            .clone()
-            .filter(|h| h.starts_with("http://") || h.starts_with("https://"));
+        // A web link opens the browser; a [Help] topic name, its tab.
+        let help = page.topic_help.clone().filter(|h| !h.trim().is_empty());
         let message = self
             .problem
             .clone()
@@ -1145,10 +1142,20 @@ impl Render for DialogView {
                                 &lt,
                             ))
                             .when_some(help, |row, url| {
-                                row.child(
-                                    button("dialog-help", "Help")
-                                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                                )
+                                row.child(button("dialog-help", "Help").on_click(cx.listener(
+                                    move |_, _, _, cx| {
+                                        if url.starts_with("http://") || url.starts_with("https://")
+                                        {
+                                            cx.open_url(&url)
+                                        } else {
+                                            cx.emit(DialogEvent::Open(
+                                                Kind::Help,
+                                                url.clone(),
+                                                String::new(),
+                                            ))
+                                        }
+                                    },
+                                )))
                             }),
                     )
                     .child(self.panel(&page.body, 0, &lt, window, cx))

@@ -32,6 +32,7 @@ use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
 use crate::curve_view::{CurveEvent, CurveView};
 use crate::dialog_view::{DialogEvent, DialogView};
+use crate::help_view::HelpView;
 use crate::layout::{
     clamp_sidebar, title_fit, Layout, OpenFolders, SavedWindow, Side, WindowState, SIDEBAR_DEFAULT,
 };
@@ -106,6 +107,8 @@ pub struct Workspace {
     /// A page for every open dialog tab (one built around a single table
     /// shows that table instead).
     dialog_views: HashMap<(String, u32), (Entity<DialogView>, Subscription)>,
+    /// A page for every open INI help topic.
+    help_views: HashMap<(String, u32), Entity<HelpView>>,
     /// For each open dialog tab, the table it is built around, once the
     /// backend has said (`None`: none). Until M3 draws dialogs, such a
     /// dialog shows its table.
@@ -245,6 +248,7 @@ impl Workspace {
             table_events: HashMap::new(),
             curve_views: HashMap::new(),
             dialog_views: HashMap::new(),
+            help_views: HashMap::new(),
             in_front: HashSet::new(),
             dialog_tables: HashMap::new(),
             found: menu_tree::Found::default(),
@@ -724,6 +728,15 @@ impl Workspace {
                     name,
                 );
                 self.panes_changed(cx);
+            } else if let Some(name) = label.strip_prefix("Help:") {
+                self.panes.open(
+                    Content::Ini {
+                        kind: Kind::Help,
+                        target: name.to_string(),
+                    },
+                    name,
+                );
+                self.panes_changed(cx);
             } else if let Some(name) = label.strip_prefix("Dialog:") {
                 self.panes.open(
                     Content::Ini {
@@ -994,6 +1007,7 @@ impl Workspace {
         let mut curves = HashSet::new();
         let mut dialogs = HashSet::new();
         let mut dialog_labels = HashMap::new();
+        let mut helps = HashMap::new();
         for tab in self
             .panes
             .order()
@@ -1021,11 +1035,26 @@ impl Workspace {
                     dialogs.insert((target.clone(), tab.copy));
                     dialog_labels.insert((target.clone(), tab.copy), tab.title.clone());
                 }
+                Content::Ini {
+                    kind: Kind::Help,
+                    target,
+                } => {
+                    helps.insert((target.clone(), tab.copy), tab.title.clone());
+                }
                 _ => {}
             }
         }
         self.dialog_tables
             .retain(|dialog, _| dialogs.iter().any(|(d, _)| d == dialog));
+        self.help_views.retain(|key, _| helps.contains_key(key));
+        for (key, label) in helps {
+            if !self.help_views.contains_key(&key) {
+                let backend = self.backend.clone();
+                let target = key.0.clone();
+                let view = cx.new(|cx| HelpView::new(backend, target, label, cx));
+                self.help_views.insert(key, view);
+            }
+        }
         self.dialog_views.retain(|key, _| dialogs.contains(key));
         for key in &dialogs {
             if !self.dialog_views.contains_key(key) {
@@ -2490,6 +2519,13 @@ impl Workspace {
                     .clone()
                     .cached(StyleRefinement::default().size_full())
                     .into_any_element(),
+                Content::Ini {
+                    kind: Kind::Help,
+                    ref target,
+                } if self.help_views.contains_key(&(target.clone(), tab.copy)) => self.help_views
+                    [&(target.clone(), tab.copy)]
+                    .clone()
+                    .into_any_element(),
                 Content::Ini { kind, target } => {
                     placeholder(&tab.title, kind, &target, lt).into_any_element()
                 }
@@ -3259,7 +3295,7 @@ fn arrives_in(kind: Kind) -> &'static str {
         Kind::Table | Kind::Curve => "",
         Kind::Dialog => "",
         Kind::Builtin => "Built-in views arrive with their milestone (M4–M8).",
-        Kind::Help => "Help topics arrive in M8.",
+        Kind::Help => "",
         Kind::Group => "",
     }
 }
@@ -3339,7 +3375,7 @@ mod tests {
             assert!(kind_icon(kind).ends_with(".svg"));
             assert!(!kind_name(kind).is_empty());
             // Tables, curves and dialogs have their pages now.
-            let built = matches!(kind, Kind::Table | Kind::Curve | Kind::Dialog);
+            let built = matches!(kind, Kind::Table | Kind::Curve | Kind::Dialog | Kind::Help);
             assert_eq!(arrives_in(kind).contains('M'), !built, "{kind:?}");
         }
     }

@@ -6,6 +6,7 @@ mod bridge;
 mod crash;
 mod curve_view;
 mod dialog_view;
+mod help_view;
 mod keys;
 mod layout;
 mod leaving;
