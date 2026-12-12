@@ -50,6 +50,7 @@ use crate::settings_view::SettingsView;
 use crate::table_view::{TableEvent, TableView};
 use crate::tabs::{Content, Tab, Tabs};
 use crate::theme::text;
+use crate::tps_view::{TpsEvent, TpsView};
 use crate::ui::motion::{self, fade_in, sliding, Axis as MotionAxis};
 use crate::ui::{bar_button, bar_separator, dot, menu_row, note, page_heading};
 use crate::units::Units;
@@ -109,6 +110,8 @@ pub struct Workspace {
     dialog_views: HashMap<(String, u32), (Entity<DialogView>, Subscription)>,
     /// A page for every open INI help topic.
     help_views: HashMap<(String, u32), Entity<HelpView>>,
+    /// Tools › Calibrate Throttle Sensor, while its tab is open.
+    tps: Option<(Entity<TpsView>, Subscription)>,
     /// For each open dialog tab, the table it is built around, once the
     /// backend has said (`None`: none). Until M3 draws dialogs, such a
     /// dialog shows its table.
@@ -249,6 +252,7 @@ impl Workspace {
             curve_views: HashMap::new(),
             dialog_views: HashMap::new(),
             help_views: HashMap::new(),
+            tps: None,
             in_front: HashSet::new(),
             dialog_tables: HashMap::new(),
             found: menu_tree::Found::default(),
@@ -372,6 +376,9 @@ impl Workspace {
                     if let Some(dialog) = self.pane_dialog(pane) {
                         dialog.update(cx, |d, cx| d.set_live(&self.values, cx));
                     }
+                }
+                if let Some((tps, _)) = &self.tps {
+                    tps.update(cx, |t, cx| t.set_live(&self.values, cx));
                 }
                 return;
             }
@@ -728,6 +735,13 @@ impl Workspace {
                     name,
                 );
                 self.panes_changed(cx);
+            } else if let Some(id) = label.strip_prefix("Tool:") {
+                if let Some(tool) = libretune_core::tools_menu::all()
+                    .into_iter()
+                    .find(|t| t.id == id)
+                {
+                    self.open_tool(tool.id, cx);
+                }
             } else if let Some(name) = label.strip_prefix("Help:") {
                 self.panes.open(
                     Content::Ini {
@@ -1008,6 +1022,7 @@ impl Workspace {
         let mut dialogs = HashSet::new();
         let mut dialog_labels = HashMap::new();
         let mut helps = HashMap::new();
+        let mut tps_open = false;
         for tab in self
             .panes
             .order()
@@ -1041,11 +1056,26 @@ impl Workspace {
                 } => {
                     helps.insert((target.clone(), tab.copy), tab.title.clone());
                 }
+                Content::Tool { id } if id == "tps_calibration" => tps_open = true,
                 _ => {}
             }
         }
         self.dialog_tables
             .retain(|dialog, _| dialogs.iter().any(|(d, _)| d == dialog));
+        if !tps_open {
+            self.tps = None;
+        } else if self.tps.is_none() {
+            let backend = self.backend.clone();
+            let view = cx.new(|cx| TpsView::new(backend, cx));
+            let events = cx.subscribe(&view, |this, _, event: &TpsEvent, cx| match event {
+                TpsEvent::Written => {
+                    this.unburned = true;
+                    this.reload_all(cx);
+                    cx.notify();
+                }
+            });
+            self.tps = Some((view, events));
+        }
         self.help_views.retain(|key, _| helps.contains_key(key));
         for (key, label) in helps {
             if !self.help_views.contains_key(&key) {
@@ -2529,6 +2559,11 @@ impl Workspace {
                 Content::Ini { kind, target } => {
                     placeholder(&tab.title, kind, &target, lt).into_any_element()
                 }
+                Content::Tool { ref id } if id == "tps_calibration" && self.tps.is_some() => self
+                    .tps
+                    .as_ref()
+                    .map(|(view, _)| view.clone().into_any_element())
+                    .unwrap_or_else(|| div().into_any_element()),
                 Content::Tool { id } => v_flex()
                     .gap(px(12.))
                     .max_w(px(640.))

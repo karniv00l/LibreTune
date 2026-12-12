@@ -24,6 +24,7 @@ mod table_prefs;
 mod table_view;
 mod tabs;
 mod theme;
+mod tps_view;
 mod ui;
 mod units;
 mod workspace;

@@ -324,7 +324,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
   - [ ] Thermistor wizard step 1: preset (GM IAT, GM CLT, Bosch NTC, Custom), temperature/resistance points, add/remove, ≥3 required — `components/wizards/ThermistorWizard.tsx`
   - [ ] Step 2: Steinhart-Hart A/B/C, average error, per-point table
   - [ ] Step 3: min/max temperature, table size, bias resistor, lookup preview (temp, resistance, 10-bit ADC), Export as CSV; Apply (`build_thermistor_curve`)
-- [ ] TPS calibration (Tools): INI names (`get_tps_calibration_info`), live raw value, sweep seen, Capture Closed / Capture WOT, manual inputs, validation (closed < WOT, span ≥ 20, INI range), Save (`write_tps_calibration`) — `components/dialogs/TpsCalibrationDialog.tsx`
+- [ ] TPS calibration (Tools): INI names (`get_tps_calibration_info`), live raw value, sweep seen, Capture Closed / Capture WOT, manual inputs, validation (closed < WOT, span ≥ 20, INI range), Save (`write_tps_calibration`) — `components/dialogs/TpsCalibrationDialog.tsx` *(GPUI: a tab from Tools › Calibrate Throttle Sensor: live raw reading and the range swept, Capture into typed fields, Save through the backend's checks, then Burn keeps them; stored values now also read from page bytes (they showed blank for page-byte tunes); built, waiting for the hand test)*
 
 ## M4 — dashboard
 
