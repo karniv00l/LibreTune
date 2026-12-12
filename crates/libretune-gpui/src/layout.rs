@@ -21,6 +21,9 @@ pub struct Layout {
     pub sidebar_side: Side,
     /// Where the window was last; `None` until it has been moved or sized.
     pub window: Option<SavedWindow>,
+    /// The demo ECU was open last: the next start opens it again (a
+    /// project is reopened from the backend's `last_project_path`).
+    pub demo: bool,
 }
 
 /// The window's place and size (its size when not maximized or full
@@ -93,6 +96,7 @@ impl Default for Layout {
             sidebar_visible: true,
             sidebar_side: Side::Left,
             window: None,
+            demo: false,
         }
     }
 }
@@ -325,6 +329,7 @@ mod tests {
                 state: WindowState::FullScreen,
                 ..at(-1800.0, 120.0)
             }),
+            demo: true,
         };
         layout.save(&dir).unwrap();
         assert_eq!(Layout::load(&dir), layout);

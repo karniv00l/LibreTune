@@ -9,7 +9,7 @@
 //!
 //! | File | Components | `lt.css` |
 //! |---|---|---|
-//! | `button.rs` | [`button()`], [`primary_button`], [`icon_button`], [`icon_path_button`] | `.btn.page`, `.btn.primary.page`, `.btn.ghost.icon.page` |
+//! | `button.rs` | [`button()`], [`primary_button`], [`icon_button`], [`icon_path_button`], [`tile`] | `.btn.page`, `.btn.primary.page`, `.btn.ghost.icon.page`, `.tile` |
 //! | `field.rs` | [`search_field`], [`number_field`], [`text_field`], [`segmented`], [`switch`], [`select_button`], [`slider_field`] | `.search`, `.field`, `.seg`, `.switch`, `.select`, `.slider` |
 //! | `layout.rs` | [`page_heading`], [`group_heading`], [`section_box`], [`divided`], [`setting_row`], [`section_header`], [`field_row`] | `h1`, `.group-h`, `.sec`, `.sec > .row`, `.sec > header`, `.fr` |
 //! | `feedback.rs` | [`note`], [`tag`] ([`Tone`]), [`dot`], [`light`] | `.note`, `.tag.lg`, `.light` |

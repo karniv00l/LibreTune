@@ -36,3 +36,67 @@ pub fn icon_button(id: impl Into<ElementId>, icon: IconName, tooltip: &'static s
         .icon(Icon::new(icon))
         .tooltip(tooltip)
 }
+
+/// A large action on a start page (`.tile`): an icon in an accent tint, a
+/// title and a one-line hint, in a 220 px-wide panel that lifts on hover.
+/// Rows of them wrap. Greyed out and inert when `enabled` is false.
+pub fn tile(
+    id: impl Into<ElementId>,
+    icon_path: &'static str,
+    title: &'static str,
+    hint: &'static str,
+    enabled: bool,
+    lt: &crate::look::Lt,
+) -> Stateful<Div> {
+    use crate::theme::text;
+    use gpui_kit::component::v_flex;
+    use gpui_kit::prelude::FluentBuilder as _;
+    let colors = lt.colors;
+    v_flex()
+        .id(id)
+        .w(px(220.))
+        .flex_grow(1.)
+        .gap(px(10.))
+        .p(px(16.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.panel)
+        .when(enabled, |t| {
+            t.cursor_pointer()
+                .hover(|s| s.border_color(colors.border_strong).bg(colors.raised))
+        })
+        .when(!enabled, |t| t.opacity(0.5))
+        .child(
+            div()
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .bg(colors.accent_tint)
+                .child(
+                    Icon::empty()
+                        .path(icon_path)
+                        .size(px(16.))
+                        .text_color(colors.accent),
+                ),
+        )
+        .child(
+            v_flex()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(lt.text(text::ROW))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.muted)
+                        .line_height(relative(1.4))
+                        .child(hint),
+                ),
+        )
+}

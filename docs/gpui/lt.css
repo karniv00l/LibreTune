@@ -290,3 +290,9 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .light::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--faint)}
 .light.on{background:var(--ok-tint);color:var(--ok)} .light.on::before{background:currentColor}
 .light.on.warn{background:var(--warn-tint);color:var(--warn)} .light.on.danger{background:var(--danger-tint);color:var(--danger)} .light.on.accent{background:var(--accent-tint);color:var(--accent)}
+/* Start-page actions (ui::tile, added 2026-12, the welcome screen): rows that wrap; each a --panel card, 1px --border, radius 10, 16px padding, ≥220px wide;
+   a 32px --accent-tint square with a 16px --accent icon, the title 13px semibold, a --muted 12px hint; hover: --raised, --border-strong; disabled: 50% opacity */
+.tile{display:flex;flex-direction:column;gap:10px;flex:1 1 220px;padding:16px;border-radius:10px;border:1px solid var(--border);background:var(--panel);cursor:pointer}
+.tile:hover{background:var(--raised);border-color:var(--border-strong)}
+.tile > .ic{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;background:var(--accent-tint);color:var(--accent)}
+.tile b{font-size:13px;font-weight:600} .tile small{font-size:12px;color:var(--muted);line-height:1.4}

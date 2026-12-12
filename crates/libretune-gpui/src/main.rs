@@ -15,6 +15,7 @@ mod leaving;
 mod locks;
 mod look;
 mod menu_tree;
+mod new_project;
 mod notify;
 mod panes;
 mod readouts;
@@ -30,6 +31,7 @@ mod theme;
 mod tps_view;
 mod ui;
 mod units;
+mod welcome;
 mod workspace;
 
 use std::sync::Arc;

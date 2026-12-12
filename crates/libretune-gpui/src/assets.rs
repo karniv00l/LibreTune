@@ -91,6 +91,18 @@ const EXTRA: &[(&str, &[u8])] = &[
         "icons/panel-right.svg",
         include_bytes!("../assets/icons/panel-right.svg"),
     ),
+    (
+        "icons/folder-open.svg",
+        include_bytes!("../assets/icons/folder-open.svg"),
+    ),
+    (
+        "icons/file-plus.svg",
+        include_bytes!("../assets/icons/file-plus.svg"),
+    ),
+    (
+        "icons/circle-play.svg",
+        include_bytes!("../assets/icons/circle-play.svg"),
+    ),
 ];
 
 /// Icon paths for the views (`Icon::empty().path(...)`).
@@ -133,6 +145,9 @@ pub mod icon {
     pub const EDIT: &str = "icons/pencil.svg";
     pub const GRIP: &str = "icons/grip-vertical.svg";
     pub const DELETE: &str = "icons/trash.svg";
+    pub const OPEN: &str = "icons/folder-open.svg";
+    pub const NEW_PROJECT: &str = "icons/file-plus.svg";
+    pub const DEMO: &str = "icons/circle-play.svg";
 }
 
 /// The design's fonts (`lt.css`: Inter for text, JetBrains Mono for numbers),
@@ -219,6 +234,9 @@ mod tests {
             icon::EDIT,
             icon::GRIP,
             icon::DELETE,
+            icon::OPEN,
+            icon::NEW_PROJECT,
+            icon::DEMO,
         ] {
             let svg = AppAssets
                 .load(path)

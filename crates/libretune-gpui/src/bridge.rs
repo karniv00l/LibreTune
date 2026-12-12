@@ -50,9 +50,17 @@ impl Paths {
         let demo_ini = std::env::var_os("LIBRETUNE_DEBUG_INI")
             .map(PathBuf::from)
             .unwrap_or(demo_ini);
+        // A run on scratch data keeps its projects there too.
+        #[cfg(debug_assertions)]
+        let projects = match std::env::var_os("LIBRETUNE_DEBUG_DATA") {
+            Some(dir) => PathBuf::from(dir).join("projects"),
+            None => documents.join("LibreTuneProjects-gpui"),
+        };
+        #[cfg(not(debug_assertions))]
+        let projects = documents.join("LibreTuneProjects-gpui");
         Self {
             app_data,
-            projects: documents.join("LibreTuneProjects-gpui"),
+            projects,
             demo_ini,
         }
     }

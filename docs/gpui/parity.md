@@ -395,16 +395,16 @@ dropped.
 ## M5 — project and connection flows
 
 ### Startup and projects — `App.tsx`
-- [ ] Startup: INI repository init, INI and project lists, settings restore, hotkeys, onboarding check, reopen last project (`last_project_path`), restore last tab
-- [ ] Welcome screen (no project): ECU status card (state, signature, definition); Connect ECU, New Offline Project, Open Existing Project (folder picker), Import TunerStudio Project — `components/WelcomeView.tsx`
-  - [ ] Recent projects (8): name, signature, modified; click opens
-  - [ ] Delete project with a two-click confirm (`delete_project`)
+- [ ] Startup: INI repository init, INI and project lists, settings restore, hotkeys, onboarding check, reopen last project (`last_project_path`), restore last tab — *built, waiting for the hand test: reopens the demo if it was open at quit, else the last project, else the welcome screen; tabs come back per project (M1); onboarding is M8*
+- [ ] Welcome screen (no project): ECU status card (state, signature, definition); Connect ECU, New Offline Project, Open Existing Project (folder picker), Import TunerStudio Project — `components/WelcomeView.tsx` — *built, waiting for the hand test: New Project, Open Project…, Demo ECU tiles (`welcome.rs`); Connect ECU and Import come with their flows; no ECU status card (nothing is connected before a project opens)*
+  - [ ] Recent projects (8): name, signature, modified; click opens — *built, waiting for the hand test ("3 hours ago")*
+  - [ ] Delete project with a two-click confirm (`delete_project`) — *built, waiting for the hand test: the trash icon on hover, then "Delete it and all its files?" Cancel / Delete*
   - [ ] Live gauges on the welcome screen *(React: four hardcoded tiles)*
-- [ ] New project dialog step 1: INI dropdown, Browse… (imports the INI), project name, Create — `components/dialogs/NewProjectDialog.tsx`
-- [ ] Step 2: Import Existing Tune (.msq/.xml), Generate Base Map, or Skip
-- [ ] Create/open project: loading overlay, menus, default tabs, error details dialog on failure (`create_project`, `open_project`)
-- [ ] Close project returns to the welcome screen (`close_project`)
-- [ ] Open another project while one is open (no React path; Close Project first)
+- [ ] New project dialog step 1: INI dropdown, Browse… (imports the INI), project name, Create — `components/dialogs/NewProjectDialog.tsx` — *built, waiting for the hand test (`new_project.rs`): one dialog, definition + Import .ini…, name, Start from (empty or a tune file)*
+- [ ] Step 2: Import Existing Tune (.msq/.xml), Generate Base Map, or Skip — *changed: "Start from" in the one dialog; Generate Base Map is its own command (below)*
+- [ ] Create/open project: loading overlay, menus, default tabs, error details dialog on failure (`create_project`, `open_project`) — *built, waiting for the hand test*
+- [ ] Close project returns to the welcome screen (`close_project`) — *built, waiting for the hand test (File › Close Project; the next start shows the welcome screen too)*
+- [ ] Open another project while one is open (no React path; Close Project first) — *built, waiting for the hand test: File › New Project… / Open Project… replace what is open*
 - [ ] Temperature-units prompt when the INI branches on CELSIUS: Celsius / Fahrenheit, saved and the project reopened (`get_temperature_units_status`, `set_temperature_units`)
 - [ ] Generate Base Map dialog: cylinders, displacement, injector size, fuel (Gasoline/E85/E100/Methanol/LPG), aspiration, stroke, injection mode, ignition mode, idle/redline, boost target, WOT AFR; preview (reqFuel, prime pulse, RPM range; VE / Ignition / AFR / Enrichments tabs); Edit Specs; Apply to Current Tune / Use as Starting Tune (`generate_base_map`, `apply_base_map`) — `components/dialogs/BaseMapDialog.tsx`
 - [ ] Import TS project wizard: pick folder (needs project.properties), "What gets imported"; preview (name, INI, tune, restore points, PC variables, port @ baud); Import, then open with a Dashboard (`preview_tunerstudio_import`, `import_tunerstudio_project`) — `components/dialogs/ImportProjectWizard.tsx`

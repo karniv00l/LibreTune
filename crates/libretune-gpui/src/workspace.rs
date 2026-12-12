@@ -19,15 +19,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::channels::ChannelInfo;
 use libretune_backend::ini_meta::GaugeInfo;
-use libretune_backend::types::ConnectionStatus;
+use libretune_backend::types::{ConnectionStatus, CurrentProjectInfo};
 use libretune_core::protocol::ConnectionState;
 
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
-    CloseTab, CloseWindow, FocusNextPane, FocusPreviousPane, MergePanes, Minimize,
-    MoveTabToNextPane, MoveTabToPreviousPane, NextTab, OpenSettings, OpenTool, PreviousTab, Quit,
-    SearchSidebar, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen,
-    ToggleSidebar, Zoom,
+    CloseProject, CloseTab, CloseWindow, FocusNextPane, FocusPreviousPane, MergePanes, Minimize,
+    MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NextTab, OpenProject, OpenSettings,
+    OpenTool, PreviousTab, Quit, SearchSidebar, SidebarOnLeft, SidebarOnRight, SplitDown,
+    SplitRight, ToggleFullScreen, ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -56,6 +56,7 @@ use crate::tps_view::{TpsEvent, TpsView};
 use crate::ui::motion::{self, fade_in, sliding, Axis as MotionAxis};
 use crate::ui::{bar_button, bar_separator, dot, menu_row, note, page_heading};
 use crate::units::Units;
+use crate::welcome::{WelcomeEvent, WelcomeView};
 
 /// Realtime stream interval asked of the backend, in milliseconds.
 const STREAM_INTERVAL_MS: u64 = 50;
@@ -148,6 +149,10 @@ pub struct Workspace {
     panes: Panes,
     /// Whose pane layout this is (saved per project); set once loaded.
     project_key: Option<String>,
+    /// The open project; `None` for the demo ECU or with nothing open.
+    project: Option<CurrentProjectInfo>,
+    /// The welcome screen, while nothing is open.
+    welcome: Option<(Entity<WelcomeView>, Subscription)>,
     /// Each pane's tab-strip scroll, and the (active tab, tab count) it last
     /// scrolled into view for.
     tab_scroll: HashMap<PaneId, ScrollHandle>,
@@ -178,6 +183,7 @@ pub struct Workspace {
 
 /// What the backend gives us once the ECU is up.
 struct Loaded {
+    project: Option<CurrentProjectInfo>,
     status: ConnectionStatus,
     gauges: Vec<GaugeInfo>,
     channels: Vec<String>,
@@ -228,7 +234,7 @@ impl Workspace {
         Self::tick(cx);
         Self::poll_logging(backend.clone(), cx);
         crate::table_prefs::load(&backend, cx);
-        Self::start_demo(backend.clone(), cx);
+        Self::start(backend.clone(), layout.demo, cx);
         // The close button asks first, like Quit (#425).
         let this = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
@@ -280,6 +286,8 @@ impl Workspace {
             layout_save: None,
             panes: Panes::default(),
             project_key: None,
+            project: None,
+            welcome: None,
             tab_scroll: HashMap::new(),
             tab_scrolled_to: HashMap::new(),
             drop_target: None,
@@ -407,47 +415,91 @@ impl Workspace {
         cx.notify();
     }
 
-    /// M5 adds the project picker; until then, start the simulated ECU.
-    fn start_demo(backend: BackendHandle, cx: &mut Context<Self>) {
+    /// At start: the demo again if that's what was open when the app last
+    /// quit, else the last project, else the welcome screen.
+    fn start(backend: BackendHandle, demo_last: bool, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let (last, repository) = backend
+                .run(|b| async move {
+                    // The definitions folder: New Project lists it.
+                    let repository = b.init_ini_repository().await.err();
+                    (b.load_settings().last_project_path, repository)
+                })
+                .await
+                .unwrap_or_default();
+            if let Some(e) = repository {
+                eprintln!("[start] the definitions folder didn't open: {e}");
+            }
+            let first = first_opening(debug_start(), demo_last, last);
+            let _ = this.update(cx, |this, cx| match first {
+                Some(opening) => this.open(opening, cx),
+                None => {
+                    this.busy = None;
+                    this.show_welcome(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Open the demo ECU or a project in place of whatever is open now.
+    /// If it fails, the welcome screen says why.
+    pub fn open(&mut self, opening: Opening, cx: &mut Context<Self>) {
+        self.clear_session(cx);
+        let message = match &opening {
+            Opening::Demo => "Starting the demo ECU…",
+            Opening::Project(_) => "Opening the project…",
+        };
+        self.busy = Some((message.into(), Instant::now()));
+        if let Some((welcome, _)) = &self.welcome {
+            welcome.update(cx, |w, cx| w.set_busy(true, cx));
+        }
+        let demo = matches!(opening, Opening::Demo);
+        let backend = self.backend.clone();
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let result = backend
-                .run(|b| async move {
-                    b.set_demo_mode(true).await?;
-                    b.start_realtime_stream(Some(STREAM_INTERVAL_MS)).await?;
-                    let front = b
-                        .get_frontpage()
-                        .await?
-                        .map(|f| f.gauges)
-                        .unwrap_or_default();
-                    let all = b.get_gauge_configs().await?;
-                    Ok::<_, libretune_backend::BackendError>(Loaded {
-                        status: b.get_connection_status().await?,
-                        gauges: front_page_gauges(&front, all),
-                        channels: b.get_status_bar_defaults().await?,
-                        channel_info: b.get_available_channels().await?,
-                        menus: b.get_menu_tree(None).await?,
-                        caps: b.get_ini_capabilities().await?,
-                        curves: b.get_curves().await?.into_iter().map(|c| c.name).collect(),
-                        // Searching by name still works without it.
-                        index: b.get_searchable_index().await.unwrap_or_default(),
-                    })
+                .run(move |b| async move {
+                    let project = match opening {
+                        Opening::Demo => {
+                            b.set_demo_mode(true).await?;
+                            b.start_realtime_stream(Some(STREAM_INTERVAL_MS)).await?;
+                            None
+                        }
+                        Opening::Project(path) => {
+                            b.set_demo_mode(false).await?;
+                            Some(b.open_project(path).await?)
+                        }
+                    };
+                    load_session(&b, project).await
                 })
                 .await
                 .and_then(|r| r.map_err(String::from));
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
                 match result {
-                    Ok(loaded) => this.loaded(loaded, cx),
+                    Ok(loaded) => {
+                        this.hide_welcome(cx);
+                        if this.layout.demo != demo {
+                            this.layout.demo = demo;
+                            this.save_layout(cx);
+                        }
+                        this.loaded(loaded, cx);
+                    }
                     Err(e) => {
-                        notify::error_dialog(
-                            this.window,
-                            "Could not start the demo ECU",
-                            "LibreTune couldn't start its simulated ECU, so there is no tune \
-                             to show.",
-                            Some(e.clone()),
-                            cx,
-                        );
-                        this.error = Some(e);
+                        let (title, why) = if demo {
+                            (
+                                "Could not start the demo ECU",
+                                "LibreTune couldn't start its simulated ECU.",
+                            )
+                        } else {
+                            (
+                                "Could not open the project",
+                                "The project's files couldn't be read.",
+                            )
+                        };
+                        notify::error_dialog(this.window, title, why, Some(e.clone()), cx);
+                        this.show_welcome(cx);
                     }
                 }
                 cx.notify();
@@ -456,7 +508,183 @@ impl Workspace {
         .detach();
     }
 
+    /// File › Close Project: back to the welcome screen. The next start
+    /// shows it too.
+    pub fn close_project(&mut self, cx: &mut Context<Self>) {
+        if self.welcome.is_some() || self.busy.is_some() {
+            return;
+        }
+        let backend = self.backend.clone();
+        self.clear_session(cx);
+        if self.layout.demo {
+            self.layout.demo = false;
+            self.save_layout(cx);
+        }
+        self.show_welcome(cx);
+        cx.spawn(async move |this, cx| {
+            let closed = backend
+                .run(|b| async move {
+                    b.set_demo_mode(false).await?;
+                    b.stop_realtime_stream().await?;
+                    b.close_project().await?;
+                    b.update_setting("last_project_path".into(), String::new())
+                        .await
+                })
+                .await
+                .and_then(|r| r.map_err(String::from));
+            let _ = this.update(cx, |this, cx| {
+                if let Err(e) = closed {
+                    notify::toast(
+                        this.window,
+                        Toast::Error,
+                        format!("Couldn't close it: {e}"),
+                        cx,
+                    );
+                }
+                if let Some((welcome, _)) = &this.welcome {
+                    welcome.update(cx, |w, cx| w.refresh(cx));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// File › Open Project…: a project folder from anywhere.
+    pub fn open_project_folder(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let path = path.display().to_string();
+                    let _ = this.update(cx, |this, cx| this.open(Opening::Project(path), cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// File › New Project….
+    pub fn new_project(&mut self, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        let backend = self.backend.clone();
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                crate::new_project::open(backend, this, window, cx);
+            });
+        });
+    }
+
+    fn welcome_event(&mut self, event: &WelcomeEvent, cx: &mut Context<Self>) {
+        match event {
+            WelcomeEvent::Open(path) => self.open(Opening::Project(path.clone()), cx),
+            WelcomeEvent::NewProject => self.new_project(cx),
+            WelcomeEvent::OpenFolder => self.open_project_folder(cx),
+            WelcomeEvent::Demo => self.open(Opening::Demo, cx),
+        }
+    }
+
+    fn show_welcome(&mut self, cx: &mut Context<Self>) {
+        self.set_title(cx);
+        if let Some((welcome, _)) = &self.welcome {
+            welcome.update(cx, |w, cx| {
+                w.set_busy(false, cx);
+                w.refresh(cx);
+            });
+            return;
+        }
+        let backend = self.backend.clone();
+        let welcome = cx.new(|cx| WelcomeView::new(backend, cx));
+        let events = cx.subscribe(&welcome, |this, _, event: &WelcomeEvent, cx| {
+            this.welcome_event(event, cx)
+        });
+        self.welcome = Some((welcome, events));
+        cx.defer(|cx| crate::app_menus::set_tools(Vec::new(), cx));
+        #[cfg(debug_assertions)]
+        self.debug_welcome(cx);
+        cx.notify();
+    }
+
+    /// Debug: `LIBRETUNE_DEBUG_NEW_PROJECT=1` opens New Project on the
+    /// welcome screen; `LIBRETUNE_DEBUG_CREATE=<name>,<ini file>` imports the
+    /// INI, makes a project with it and opens it (once per run), printing
+    /// `[project]` lines.
+    #[cfg(debug_assertions)]
+    fn debug_welcome(&mut self, cx: &mut Context<Self>) {
+        static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        if std::env::var_os("LIBRETUNE_DEBUG_NEW_PROJECT").is_some() {
+            self.new_project(cx);
+        }
+        let Some((name, ini)) = std::env::var("LIBRETUNE_DEBUG_CREATE").ok().and_then(|v| {
+            v.split_once(',')
+                .map(|(n, i)| (n.to_string(), i.to_string()))
+        }) else {
+            return;
+        };
+        let made = self.backend.run(move |b| async move {
+            let entry = b.import_ini(ini).await?;
+            b.create_project(name, entry.id, None).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = made.await.and_then(|r| r.map_err(String::from));
+            eprintln!("[project] create {:?}", result.as_ref().map(|p| &p.path));
+            if let Ok(info) = result {
+                let _ = this.update(cx, |this, cx| this.open(Opening::Project(info.path), cx));
+            }
+        })
+        .detach();
+    }
+
+    fn hide_welcome(&mut self, cx: &mut Context<Self>) {
+        if self.welcome.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Forget everything about what was open: its tabs and their views,
+    /// the sidebar's tree, the live values. Its pane layout is already
+    /// saved.
+    fn clear_session(&mut self, cx: &mut Context<Self>) {
+        self.project_key = None;
+        self.project = None;
+        self.close_settings(cx);
+        self.panes = Panes::default();
+        self.sync_views(cx);
+        self.tables.clear();
+        self.table_events.clear();
+        self.curve_views.clear();
+        self.dialog_views.clear();
+        self.help_views.clear();
+        self.tps = None;
+        self.afr_cal = None;
+        self.temp_cal = None;
+        self.in_front.clear();
+        self.dialog_tables.clear();
+        self.tab_scroll.clear();
+        self.tab_scrolled_to.clear();
+        self.nodes.clear();
+        self.search_index.clear();
+        self.status = None;
+        self.gauges.clear();
+        self.channels.clear();
+        self.values.clear();
+        self.error = None;
+        self.unburned = false;
+        self.open_folders.clear();
+        self.refresh_tree(cx);
+        cx.notify();
+    }
+
     fn loaded(&mut self, loaded: Loaded, cx: &mut Context<Self>) {
+        self.project = loaded.project;
         self.status = Some(loaded.status);
         self.gauges = loaded.gauges;
         self.channels = loaded.channels;
@@ -506,8 +734,7 @@ impl Workspace {
     /// The window's title: "<project> — LibreTune", or "LibreTune" with no
     /// project (the Window menu and the app switcher show it).
     fn set_title(&self, cx: &mut Context<Self>) {
-        let demo = self.status.as_ref().is_some_and(|s| s.demo_mode);
-        let title = window_title(demo.then_some("Demo ECU"));
+        let title = window_title(self.session_name());
         let handle = self.window;
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, _| window.set_window_title(&title));
@@ -1009,14 +1236,9 @@ impl Workspace {
     }
 
     /// Bring back this project's pane layout, without items the INI no
-    /// longer has (and with their current names). M5's projects replace the
-    /// key: today it is the demo ECU or the INI's name.
+    /// longer has (and with their current names).
     fn restore_panes(&mut self, cx: &mut Context<Self>) {
-        let key = match &self.status {
-            Some(s) if s.demo_mode => "demo".to_string(),
-            Some(s) => s.ini_name.clone().unwrap_or_else(|| "no-project".into()),
-            None => "no-project".into(),
-        };
+        let key = session_key(self.project.as_ref(), self.status.as_ref());
         let mut panes = cx
             .try_global::<AppData>()
             .map(|AppData(dir)| Panes::load(dir, &key))
@@ -1694,12 +1916,24 @@ impl Workspace {
         );
         let demo = self.status.as_ref().is_some_and(|s| s.demo_mode);
         let live = self.rate.per_second(Instant::now()) > 0;
-        let name = if demo { "Demo ECU" } else { "No project" };
+        let name = self.session_name().unwrap_or("LibreTune").to_string();
         let signature = self
-            .status
+            .project
             .as_ref()
-            .and_then(|s| s.signature.clone().or_else(|| s.ini_name.clone()))
-            .unwrap_or_else(|| "Starting…".into());
+            .map(|p| p.signature.clone())
+            .or_else(|| {
+                self.status
+                    .as_ref()
+                    .and_then(|s| s.signature.clone().or_else(|| s.ini_name.clone()))
+            })
+            .unwrap_or_else(|| {
+                if self.welcome.is_some() {
+                    "No project open".into()
+                } else {
+                    "Starting…".into()
+                }
+            });
+        let open = self.welcome.is_none();
         let label = |on: bool, text: &'static str| on.then_some(text);
         let bar = TitleBar::new()
             .h(px(TITLE_BAR_HEIGHT))
@@ -1723,10 +1957,12 @@ impl Workspace {
                         },
                         None,
                         SIDEBAR_TOOLTIP,
-                        true,
+                        open,
                         &lt,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                    .when(open, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
+                    }),
                 )
                 .child(
                     v_flex()
@@ -1752,86 +1988,93 @@ impl Workspace {
                         }),
                 )
                 // No Save button: changes are kept as they happen (M5).
-                .child(
-                    burn_button(
-                        fit.burn_label,
-                        self.connected(),
-                        self.burning,
-                        self.unburned,
-                        &lt,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.burn(cx))),
-                )
-                .when(fit.history, |row| {
-                    // Undo and redo follow the table in the focused pane
-                    // (one history for the whole tune comes with M5).
-                    let table = self.active_table();
-                    let curve = self.pane_curve(self.panes.focused());
-                    let (can_undo, can_redo) = match (&table, &curve) {
-                        (Some(t), _) => {
-                            let t = t.read(cx);
-                            (t.can_undo(), t.can_redo())
-                        }
-                        (None, Some(c)) => {
-                            let c = c.read(cx);
-                            (c.can_undo(), c.can_redo())
-                        }
-                        (None, None) => (false, false),
-                    };
-                    let walk = |back: bool| {
-                        let (table, curve) = (table.clone(), curve.clone());
-                        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                            if let Some(table) = &table {
-                                table.update(cx, |t, cx| t.walk(back, cx));
-                            } else if let Some(curve) = &curve {
-                                curve.update(cx, |c, cx| c.walk(back, cx));
-                            }
-                        }
-                    };
-                    row.child(bar_separator(&lt))
-                        .child(
-                            bar_button("undo", icon::UNDO, None, "Undo", can_undo, &lt)
-                                .when(can_undo, |b| b.on_click(walk(true))),
-                        )
-                        .child(
-                            bar_button("redo", icon::REDO, None, "Redo", can_redo, &lt)
-                                .when(can_redo, |b| b.on_click(walk(false))),
-                        )
+                // The welcome screen has nothing to burn, undo or show.
+                .when(!open, |row| {
+                    row.child(div().flex_1().min_w_0())
+                        .child(search_button(fit.search_prompt, &lt))
                 })
-                .child(bar_separator(&lt))
-                .child(
-                    bar_button(
-                        "dashboard",
-                        icon::DASHBOARD,
-                        label(fit.view_labels, "Dashboard"),
-                        "Show the dashboard",
-                        true,
-                        &lt,
+                .when(open, |row| {
+                    row.child(
+                        burn_button(
+                            fit.burn_label,
+                            self.connected(),
+                            self.burning,
+                            self.unburned,
+                            &lt,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.burn(cx))),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.panes.open(Content::Dashboard, "Dashboard");
-                        this.panes_changed(cx);
-                    })),
-                )
-                .child(bar_button(
-                    "autotune",
-                    icon::AUTOTUNE,
-                    label(fit.view_labels, "AutoTune"),
-                    "AutoTune (M7)",
-                    false,
-                    &lt,
-                ))
-                .child(bar_button(
-                    "log",
-                    icon::LOG,
-                    label(fit.view_labels, "Log"),
-                    "Data logging (M6)",
-                    false,
-                    &lt,
-                ))
-                .child(div().flex_1().min_w_0())
-                .child(connection_pill(demo, live, fit.pill_text, &lt))
-                .child(search_button(fit.search_prompt, &lt)),
+                    .when(fit.history, |row| {
+                        // Undo and redo follow the table in the focused pane
+                        // (one history for the whole tune comes with M5).
+                        let table = self.active_table();
+                        let curve = self.pane_curve(self.panes.focused());
+                        let (can_undo, can_redo) = match (&table, &curve) {
+                            (Some(t), _) => {
+                                let t = t.read(cx);
+                                (t.can_undo(), t.can_redo())
+                            }
+                            (None, Some(c)) => {
+                                let c = c.read(cx);
+                                (c.can_undo(), c.can_redo())
+                            }
+                            (None, None) => (false, false),
+                        };
+                        let walk = |back: bool| {
+                            let (table, curve) = (table.clone(), curve.clone());
+                            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                                if let Some(table) = &table {
+                                    table.update(cx, |t, cx| t.walk(back, cx));
+                                } else if let Some(curve) = &curve {
+                                    curve.update(cx, |c, cx| c.walk(back, cx));
+                                }
+                            }
+                        };
+                        row.child(bar_separator(&lt))
+                            .child(
+                                bar_button("undo", icon::UNDO, None, "Undo", can_undo, &lt)
+                                    .when(can_undo, |b| b.on_click(walk(true))),
+                            )
+                            .child(
+                                bar_button("redo", icon::REDO, None, "Redo", can_redo, &lt)
+                                    .when(can_redo, |b| b.on_click(walk(false))),
+                            )
+                    })
+                    .child(bar_separator(&lt))
+                    .child(
+                        bar_button(
+                            "dashboard",
+                            icon::DASHBOARD,
+                            label(fit.view_labels, "Dashboard"),
+                            "Show the dashboard",
+                            true,
+                            &lt,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.panes.open(Content::Dashboard, "Dashboard");
+                            this.panes_changed(cx);
+                        })),
+                    )
+                    .child(bar_button(
+                        "autotune",
+                        icon::AUTOTUNE,
+                        label(fit.view_labels, "AutoTune"),
+                        "AutoTune (M7)",
+                        false,
+                        &lt,
+                    ))
+                    .child(bar_button(
+                        "log",
+                        icon::LOG,
+                        label(fit.view_labels, "Log"),
+                        "Data logging (M6)",
+                        false,
+                        &lt,
+                    ))
+                    .child(div().flex_1().min_w_0())
+                    .child(connection_pill(demo, live, fit.pill_text, &lt))
+                    .child(search_button(fit.search_prompt, &lt))
+                }),
         )
     }
 
@@ -2757,6 +3000,14 @@ impl Render for Workspace {
                 .h(px(TITLE_BAR_HEIGHT)),
         );
         let body = match &self.settings {
+            _ if self.settings.is_none() && self.welcome.is_some() => {
+                let (welcome, _) = self.welcome.as_ref().expect("checked");
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(welcome.clone())
+                    .into_any_element()
+            }
             Some(settings) => h_flex()
                 .flex_1()
                 .min_h_0()
@@ -2812,7 +3063,8 @@ impl Render for Workspace {
                     .into_any_element()
             }
         };
-        let status_bar = self.regions.status.clone();
+        // The welcome screen has no live values to show.
+        let status_bar = self.welcome.is_none().then(|| self.regions.status.clone());
         v_flex()
             .size_full()
             .track_focus(&self.focus)
@@ -2856,7 +3108,7 @@ impl Render for Workspace {
             .relative()
             .child(title_bar)
             .child(body)
-            .child(status_bar)
+            .children(status_bar)
             .children(self.loading_overlay(&lt))
     }
 }
@@ -2899,6 +3151,105 @@ impl Workspace {
             )
             .into_any_element(),
         )
+    }
+}
+
+/// What to open: the demo ECU, or the project in a folder.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Opening {
+    Demo,
+    Project(String),
+}
+
+/// What opens at start: the debug choice (`LIBRETUNE_DEBUG_START`), else
+/// the demo if it was open when the app quit, else the last project, else
+/// nothing (the welcome screen).
+fn first_opening(
+    debug: Option<String>,
+    demo_last: bool,
+    last_project: Option<String>,
+) -> Option<Opening> {
+    match debug.as_deref() {
+        Some("demo") => return Some(Opening::Demo),
+        Some("welcome") => return None,
+        Some(path) if !path.is_empty() => return Some(Opening::Project(path.to_string())),
+        _ => {}
+    }
+    if demo_last {
+        return Some(Opening::Demo);
+    }
+    last_project.filter(|p| !p.is_empty()).map(Opening::Project)
+}
+
+/// Debug builds: `LIBRETUNE_DEBUG_START=demo|welcome|last|<project folder>`
+/// picks what opens (`last`: as a normal start). A screenshot run (`LIBRETUNE_DEBUG_DATA`) starts the
+/// demo unless told otherwise, so the other hooks have a tune to work on.
+fn debug_start() -> Option<String> {
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(start) = std::env::var("LIBRETUNE_DEBUG_START") {
+            // `last`: what a normal start would open.
+            return (start != "last").then_some(start);
+        }
+        if std::env::var_os("LIBRETUNE_DEBUG_DATA").is_some() {
+            return Some("demo".into());
+        }
+    }
+    None
+}
+
+/// Everything the window shows about an open ECU definition.
+async fn load_session(
+    b: &libretune_backend::Backend,
+    project: Option<CurrentProjectInfo>,
+) -> Result<Loaded, libretune_backend::BackendError> {
+    let front = b
+        .get_frontpage()
+        .await?
+        .map(|f| f.gauges)
+        .unwrap_or_default();
+    let all = b.get_gauge_configs().await?;
+    Ok(Loaded {
+        project,
+        status: b.get_connection_status().await?,
+        gauges: front_page_gauges(&front, all),
+        channels: b.get_status_bar_defaults().await?,
+        channel_info: b.get_available_channels().await?,
+        menus: b.get_menu_tree(None).await?,
+        caps: b.get_ini_capabilities().await?,
+        curves: b.get_curves().await?.into_iter().map(|c| c.name).collect(),
+        // Searching by name still works without it.
+        index: b.get_searchable_index().await.unwrap_or_default(),
+    })
+}
+
+/// Whose tab layout and open folders these are: the demo's, or a
+/// project's (by its folder's name, which is unique among projects).
+fn session_key(project: Option<&CurrentProjectInfo>, status: Option<&ConnectionStatus>) -> String {
+    if let Some(p) = project {
+        let folder = std::path::Path::new(&p.path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| p.name.clone());
+        return format!("project-{folder}");
+    }
+    match status {
+        Some(s) if s.demo_mode => "demo".to_string(),
+        Some(s) => s.ini_name.clone().unwrap_or_else(|| "no-project".into()),
+        None => "no-project".into(),
+    }
+}
+
+impl Workspace {
+    /// What is open, by name: the project, "Demo ECU", or nothing.
+    fn session_name(&self) -> Option<&str> {
+        if let Some(p) = &self.project {
+            return Some(&p.name);
+        }
+        self.status
+            .as_ref()
+            .is_some_and(|s| s.demo_mode)
+            .then_some("Demo ECU")
     }
 }
 
@@ -2996,6 +3347,9 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
         });
     }
     on::<OpenSettings>(&workspace, cx, |w, cx| w.open_settings(cx));
+    on::<NewProject>(&workspace, cx, |w, cx| w.new_project(cx));
+    on::<OpenProject>(&workspace, cx, |w, cx| w.open_project_folder(cx));
+    on::<CloseProject>(&workspace, cx, |w, cx| w.close_project(cx));
     on::<CloseTab>(&workspace, cx, |w, cx| w.close_tab(cx));
     on::<NextTab>(&workspace, cx, |w, cx| w.cycle_tab(true, cx));
     on::<PreviousTab>(&workspace, cx, |w, cx| w.cycle_tab(false, cx));
@@ -3413,8 +3767,66 @@ fn front_page_gauges(front: &[String], all: Vec<GaugeInfo>) -> Vec<GaugeInfo> {
 mod tests {
     // Not `super::*`: that brings in gpui's own `test` macro.
     use super::{
-        arrives_in, front_page_gauges, kind_icon, kind_name, window_title, GaugeInfo, Kind,
+        arrives_in, first_opening, front_page_gauges, kind_icon, kind_name, session_key,
+        window_title, GaugeInfo, Kind, Opening,
     };
+    use libretune_backend::types::{
+        ConnectionSettingsResponse, ConnectionStatus, CurrentProjectInfo,
+    };
+    use libretune_core::protocol::ConnectionState;
+
+    #[test]
+    fn the_start_reopens_what_was_open() {
+        let last = || Some("/p/Track Car".to_string());
+        // The demo, if it was open when the app quit.
+        assert_eq!(first_opening(None, true, last()), Some(Opening::Demo));
+        // Else the last project; else the welcome screen.
+        assert_eq!(
+            first_opening(None, false, last()),
+            Some(Opening::Project("/p/Track Car".into()))
+        );
+        assert_eq!(first_opening(None, false, None), None);
+        assert_eq!(first_opening(None, false, Some(String::new())), None);
+        // The debug choice wins.
+        assert_eq!(first_opening(Some("welcome".into()), true, last()), None);
+        assert_eq!(
+            first_opening(Some("demo".into()), false, None),
+            Some(Opening::Demo)
+        );
+        assert_eq!(
+            first_opening(Some("/q".into()), true, None),
+            Some(Opening::Project("/q".into()))
+        );
+    }
+
+    #[test]
+    fn each_project_keeps_its_own_tabs() {
+        let project = |name: &str, path: &str| CurrentProjectInfo {
+            name: name.into(),
+            path: path.into(),
+            signature: "speeduino 202501".into(),
+            has_tune: true,
+            tune_modified: false,
+            connection: ConnectionSettingsResponse {
+                port: None,
+                baud_rate: 115_200,
+                auto_connect: false,
+            },
+        };
+        let demo = ConnectionStatus {
+            state: ConnectionState::Connected,
+            signature: None,
+            has_definition: true,
+            ini_name: None,
+            demo_mode: true,
+        };
+        let a = project("Track", "/projects/Track");
+        assert_eq!(session_key(Some(&a), Some(&demo)), "project-Track");
+        // Two projects with one name live in different folders.
+        let b = project("Track", "/projects/Track_2");
+        assert_eq!(session_key(Some(&b), None), "project-Track_2");
+        assert_eq!(session_key(None, Some(&demo)), "demo");
+    }
 
     #[test]
     fn the_window_is_titled_after_the_project() {

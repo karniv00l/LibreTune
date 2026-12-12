@@ -5247,6 +5247,7 @@ dependencies = [
 name = "libretune-gpui"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "dirs 5.0.1",
  "futures",
  "gpui-kit",

@@ -58,9 +58,17 @@ app data folder.
 `LIBRETUNE_DEBUG_TABLE_MODE=3d[:yaw,pitch]` opens tables as surfaces.
 `LIBRETUNE_DEBUG_OPEN=…,Tab:<duplicate|pin|unpin|left|right|pane|close|others>@<index>` runs a tab menu command on the focused pane's tab. `LIBRETUNE_DEBUG_OPEN=…,Curve:<name>` opens a curve; `LIBRETUNE_DEBUG_CURVE_OP=select:a,b|interpolate|smooth|set:<v>|x:<i>,<v>|drag:<i>,<fy>|undo` (`+` between) runs curve edits and prints `[curve]` lines. `LIBRETUNE_DEBUG_OPEN=…,Burn` burns 3 s after start and prints `[burn] <result>` (pins used twice raise a native prompt: don't use it in screenshot runs while the demo has them).
 
-Until M5 adds the project picker it starts the built-in demo ECU. It keeps
-its settings and projects in folders of its own (`LibreTune-gpui` in the app
-data folder, `LibreTuneProjects-gpui` in Documents), never the Tauri app's.
+At start it reopens what was open when it quit: the demo ECU, else the last
+project, else the welcome screen (New Project, Open Project…, Demo ECU and
+the recent projects). It keeps its settings and projects in folders of its
+own (`LibreTune-gpui` in the app data folder, `LibreTuneProjects-gpui` in
+Documents), never the Tauri app's; a `LIBRETUNE_DEBUG_DATA` run keeps its
+projects in `<folder>/projects`.
+`LIBRETUNE_DEBUG_START=demo|welcome|last|<project folder>` picks what opens
+(a screenshot run starts the demo unless told otherwise);
+`LIBRETUNE_DEBUG_NEW_PROJECT=1` opens New Project on the welcome screen and
+`LIBRETUNE_DEBUG_CREATE=<name>,<ini file>` imports the INI, makes a project
+with it and opens it.
 
 ## Status
 
