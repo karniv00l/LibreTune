@@ -56,8 +56,10 @@ impl Backend {
         expressions: Vec<String>,
         context: HashMap<String, f64>,
     ) -> BackendResult<Vec<Option<bool>>> {
-        let names: std::collections::HashSet<String> =
-            expressions.iter().flat_map(|e| referenced_identifiers(e)).collect();
+        let names: std::collections::HashSet<String> = expressions
+            .iter()
+            .flat_map(|e| referenced_identifiers(e))
+            .collect();
         let string_ctx = build_string_context_filtered(self, Some(&names)).await;
         let def_guard = self.definition.lock().await;
         let mut context = context;
@@ -74,7 +76,9 @@ impl Backend {
             .iter()
             .map(|e| {
                 let expr = Parser::new(e).parse().ok()?;
-                evaluate(&expr, &context, Some(&string_ctx)).ok().map(|v| v.as_bool())
+                evaluate(&expr, &context, Some(&string_ctx))
+                    .ok()
+                    .map(|v| v.as_bool())
             })
             .collect())
     }
@@ -375,7 +379,11 @@ mod tests {
         let session = with_definition(DIALOG_INI).await;
         let out = session
             .evaluate_conditions(
-                vec!["rpm > 1000".into(), "rpmDoubled == 3000".into(), "rpm >".into()],
+                vec![
+                    "rpm > 1000".into(),
+                    "rpmDoubled == 3000".into(),
+                    "rpm >".into(),
+                ],
                 context(&[("rpm", 1500.0)]),
             )
             .await

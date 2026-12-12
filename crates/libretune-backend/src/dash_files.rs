@@ -19,7 +19,11 @@ use std::path::{Path, PathBuf};
 pub fn apply_gauge_infos(file: &mut DashFile, gauges: &[GaugeInfo]) -> usize {
     let find = |key: &str, by: fn(&GaugeInfo) -> &str| {
         (!key.trim().is_empty())
-            .then(|| gauges.iter().find(|g| by(g).eq_ignore_ascii_case(key.trim())))
+            .then(|| {
+                gauges
+                    .iter()
+                    .find(|g| by(g).eq_ignore_ascii_case(key.trim()))
+            })
             .flatten()
     };
     let mut changed = 0;
@@ -28,7 +32,9 @@ pub fn apply_gauge_infos(file: &mut DashFile, gauges: &[GaugeInfo]) -> usize {
             let DashComponent::Gauge(g) = comp else {
                 continue;
             };
-            let Some(info) = find(&g.output_channel, |i| &i.channel).or_else(|| find(&g.title, |i| &i.name)) else {
+            let Some(info) =
+                find(&g.output_channel, |i| &i.channel).or_else(|| find(&g.title, |i| &i.name))
+            else {
                 continue;
             };
             let before = (
@@ -637,7 +643,9 @@ mod range_tests {
 
     fn file(g: GaugeConfig) -> DashFile {
         let mut f = DashFile::default();
-        f.gauge_cluster.components.push(DashComponent::Gauge(Box::new(g)));
+        f.gauge_cluster
+            .components
+            .push(DashComponent::Gauge(Box::new(g)));
         f
     }
 
@@ -659,8 +667,19 @@ mod range_tests {
         });
         assert_eq!(apply_gauge_infos(&mut f, &[info("clt")]), 1);
         let g = gauge(&f);
-        assert_eq!((g.title.as_str(), g.units.as_str(), g.min, g.max), ("Coolant Temp", "°C", -40., 120.));
-        assert_eq!((g.low_warning, g.high_warning, g.high_critical, g.value_digits), (Some(5.), Some(100.), Some(110.), 1));
+        assert_eq!(
+            (g.title.as_str(), g.units.as_str(), g.min, g.max),
+            ("Coolant Temp", "°C", -40., 120.)
+        );
+        assert_eq!(
+            (
+                g.low_warning,
+                g.high_warning,
+                g.high_critical,
+                g.value_digits
+            ),
+            (Some(5.), Some(100.), Some(110.), 1)
+        );
         // Again: nothing to change.
         assert_eq!(apply_gauge_infos(&mut f, &[info("clt")]), 0);
     }
