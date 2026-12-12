@@ -7,7 +7,7 @@
 //! reading order. A file saved by the app's designer can say both outright
 //! (`lt_kind`, `lt_tile`) and that its order is the grid's (`lt_grid`).
 
-use libretune_core::dash::{DashComponent, DashFile, GaugeConfig, GaugePainter};
+use libretune_core::dash::{DashComponent, DashFile, GaugeConfig, GaugePainter, IndicatorConfig};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -135,35 +135,79 @@ pub fn tile_of(g: &GaugeConfig, kind: Kind) -> Tile {
         .unwrap_or(by_kind)
 }
 
-/// The gauges in the order the cards go: the file's own when the app laid
-/// it out, else reading order on the file's canvas (rows top to bottom,
-/// then left to right). Indicators are left out (they are a strip of their
-/// own).
-pub fn gauge_order(file: &DashFile) -> Vec<&GaugeConfig> {
-    let mut gauges: Vec<&GaugeConfig> = file
-        .gauge_cluster
-        .components
-        .iter()
-        .filter_map(|c| match c {
-            DashComponent::Gauge(g) => Some(g.as_ref()),
-            DashComponent::Indicator(_) => None,
-        })
-        .collect();
-    let grid = file
-        .gauge_cluster
-        .extra_attrs
-        .get("lt_grid")
-        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-    if !grid {
-        // Rows: gauges whose tops are within 4 % of each other.
-        let band = |y: f64| (y / 0.04).round() as i64;
-        gauges.sort_by(|a, b| {
-            band(a.relative_y)
-                .cmp(&band(b.relative_y))
-                .then(a.relative_x.total_cmp(&b.relative_x))
-        });
+/// A gauge or indicator with the conditions that show it: its cluster's
+/// and its own (an INI expression each; shown while all are true).
+pub struct Placed<'a, T> {
+    pub item: &'a T,
+    pub conditions: Vec<String>,
+}
+
+fn conditions(cluster: &Option<String>, own: &Option<String>) -> Vec<String> {
+    [cluster, own]
+        .into_iter()
+        .flatten()
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
+/// Rows: tops within 4 % of each other, then left to right.
+fn reading_order<T>(items: &mut [Placed<'_, T>], at: impl Fn(&T) -> (f64, f64)) {
+    let band = |y: f64| (y / 0.04).round() as i64;
+    items.sort_by(|a, b| {
+        let ((ax, ay), (bx, by)) = (at(a.item), at(b.item));
+        band(ay).cmp(&band(by)).then(ax.total_cmp(&bx))
+    });
+}
+
+/// The gauges in the order the cards go, cluster by cluster: a cluster's
+/// own order when the app laid it out (`lt_grid`), else reading order on
+/// its canvas (rows top to bottom, then left to right).
+pub fn gauge_order(file: &DashFile) -> Vec<Placed<'_, GaugeConfig>> {
+    let mut out = Vec::new();
+    for cluster in file.clusters() {
+        let mut gauges: Vec<Placed<'_, GaugeConfig>> = cluster
+            .components
+            .iter()
+            .filter_map(|c| match c {
+                DashComponent::Gauge(g) => Some(Placed {
+                    item: g.as_ref(),
+                    conditions: conditions(&cluster.enabled_condition, &g.enabled_condition),
+                }),
+                DashComponent::Indicator(_) => None,
+            })
+            .collect();
+        let grid = cluster
+            .extra_attrs
+            .get("lt_grid")
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        if !grid {
+            reading_order(&mut gauges, |g| (g.relative_x, g.relative_y));
+        }
+        out.extend(gauges);
     }
-    gauges
+    out
+}
+
+/// The indicators in reading order, cluster by cluster.
+pub fn indicator_order(file: &DashFile) -> Vec<Placed<'_, IndicatorConfig>> {
+    let mut out = Vec::new();
+    for cluster in file.clusters() {
+        let mut lights: Vec<Placed<'_, IndicatorConfig>> = cluster
+            .components
+            .iter()
+            .filter_map(|c| match c {
+                DashComponent::Indicator(i) => Some(Placed {
+                    item: i.as_ref(),
+                    conditions: conditions(&cluster.enabled_condition, &i.enabled_condition),
+                }),
+                DashComponent::Gauge(_) => None,
+            })
+            .collect();
+        reading_order(&mut lights, |i| (i.relative_x, i.relative_y));
+        out.extend(lights);
+    }
+    out
 }
 
 /// Where each card goes on a grid `cols` wide: the first free place that
@@ -345,11 +389,20 @@ mod tests {
             at(0.0, 0.5, "a"),
             at(0.9, 0.0, "top"),
         ];
-        let ids: Vec<&str> = gauge_order(&file).iter().map(|g| g.id.as_str()).collect();
-        assert_eq!(ids, ["top", "a", "b"]);
+        let ids = |f: &DashFile| -> Vec<String> { gauge_order(f).iter().map(|g| g.item.id.clone()).collect() };
+        assert_eq!(ids(&file), ["top", "a", "b"]);
         file.gauge_cluster.extra_attrs.insert("lt_grid".into(), "1".into());
-        let ids: Vec<&str> = gauge_order(&file).iter().map(|g| g.id.as_str()).collect();
-        assert_eq!(ids, ["b", "a", "top"]);
+        assert_eq!(ids(&file), ["b", "a", "top"]);
+        // Further clusters follow, each with its condition on its gauges.
+        file.additional_clusters.push(libretune_core::dash::GaugeCluster {
+            enabled_condition: Some(" hasWideband ".into()),
+            components: vec![at(0., 0., "extra")],
+            ..Default::default()
+        });
+        let placed = gauge_order(&file);
+        assert_eq!(placed[3].item.id, "extra");
+        assert_eq!(placed[3].conditions, ["hasWideband"]);
+        assert!(placed[0].conditions.is_empty());
     }
 
     #[test]

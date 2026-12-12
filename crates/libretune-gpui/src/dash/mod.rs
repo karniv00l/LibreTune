@@ -19,7 +19,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use libretune_backend::dash_layout::DashFileInfo;
-use libretune_core::dash::{DashComponent, DashFile, GaugeConfig, IndicatorConfig, TsColor};
+use libretune_core::dash::{DashFile, GaugeConfig, IndicatorConfig, TsColor};
 use libretune_core::display_units::UnitPrefs;
 
 use crate::bridge::BackendHandle;
@@ -60,6 +60,8 @@ struct Gauge {
     series: Vec<SeriesSpec>,
     /// Whether a value has arrived.
     live: bool,
+    /// INI expressions that must all hold for the card to show.
+    conditions: Vec<String>,
     motion: Motion,
 }
 
@@ -76,7 +78,13 @@ pub struct DashView {
     problem: Option<String>,
     loading: bool,
     gauges: Vec<Gauge>,
-    indicators: Vec<IndicatorConfig>,
+    indicators: Vec<(IndicatorConfig, Vec<String>)>,
+    /// The enabled conditions' last results (one that can't be evaluated
+    /// shows its card), when they were asked last (ms), and whether an
+    /// answer is awaited.
+    condition_results: HashMap<String, bool>,
+    conditions_asked: f64,
+    conditions_pending: bool,
     values: HashMap<String, f64>,
     /// Recent values of the channels a graph shows, by channel key, as
     /// they arrive (in the ECU's units).
@@ -106,6 +114,9 @@ impl DashView {
             loading: true,
             gauges: Vec::new(),
             indicators: Vec::new(),
+            condition_results: HashMap::new(),
+            conditions_asked: f64::NEG_INFINITY,
+            conditions_pending: false,
             values: HashMap::new(),
             history: HashMap::new(),
             channel_units: HashMap::new(),
@@ -217,7 +228,8 @@ impl DashView {
         };
         self.gauges = model::gauge_order(&file)
             .into_iter()
-            .map(|g| {
+            .map(|placed| {
+                let g = placed.item;
                 let config = convert(g, &prefs);
                 let kind = model::kind_of(&config);
                 let start = config.min;
@@ -228,6 +240,7 @@ impl DashView {
                     series: model::series_specs(&config),
                     key: None,
                     live: false,
+                    conditions: placed.conditions,
                     motion: Motion {
                         shown: start,
                         target: start,
@@ -238,20 +251,10 @@ impl DashView {
                 }
             })
             .collect();
-        let mut indicators: Vec<IndicatorConfig> = file
-            .gauge_cluster
-            .components
-            .iter()
-            .filter_map(|c| match c {
-                DashComponent::Indicator(i) => Some(i.as_ref().clone()),
-                DashComponent::Gauge(_) => None,
-            })
+        let indicators = model::indicator_order(&file)
+            .into_iter()
+            .map(|p| (p.item.clone(), p.conditions))
             .collect();
-        indicators.sort_by(|a, b| {
-            a.relative_y
-                .total_cmp(&b.relative_y)
-                .then(a.relative_x.total_cmp(&b.relative_x))
-        });
         self.indicators = indicators;
         self.last_frame = None;
         let values = std::mem::take(&mut self.values);
@@ -648,7 +651,61 @@ impl DashView {
             }
         }
         self.values = values.clone();
+        self.ask_conditions(cx);
         cx.notify();
+    }
+
+    /// Every 250 ms, the enabled conditions again against the live values
+    /// (all of them in one backend call).
+    fn ask_conditions(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms();
+        if self.conditions_pending || now - self.conditions_asked < 250. {
+            return;
+        }
+        let mut exprs: Vec<String> = self
+            .gauges
+            .iter()
+            .flat_map(|g| g.conditions.iter())
+            .chain(self.indicators.iter().flat_map(|(_, c)| c.iter()))
+            .cloned()
+            .collect();
+        exprs.sort();
+        exprs.dedup();
+        if exprs.is_empty() {
+            return;
+        }
+        self.conditions_asked = now;
+        self.conditions_pending = true;
+        let (asked, values) = (exprs.clone(), self.values.clone());
+        let done = self
+            .backend
+            .run(move |b| async move { b.evaluate_conditions(asked, values).await.map_err(|e| e.to_string()) });
+        cx.spawn(async move |this, cx| {
+            let result = done.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| {
+                this.conditions_pending = false;
+                let Ok(results) = result else {
+                    return;
+                };
+                let next: HashMap<String, bool> = exprs
+                    .into_iter()
+                    .zip(results)
+                    .map(|(e, r)| (e, r.unwrap_or(true)))
+                    .collect();
+                if next != this.condition_results {
+                    this.condition_results = next;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Whether every condition holds (one not answered yet does).
+    fn enabled(&self, conditions: &[String]) -> bool {
+        conditions
+            .iter()
+            .all(|c| self.condition_results.get(c).copied().unwrap_or(true))
     }
 
     /// Move every graphic one frame on; true while any is still moving.
@@ -775,10 +832,16 @@ impl DashView {
 
     /// The indicators as a strip of lights.
     fn lights(&self, lt: &Lt) -> Option<AnyElement> {
-        if self.indicators.is_empty() {
+        let shown: Vec<&IndicatorConfig> = self
+            .indicators
+            .iter()
+            .filter(|(_, c)| self.enabled(c))
+            .map(|(i, _)| i)
+            .collect();
+        if shown.is_empty() {
             return None;
         }
-        let lights = self.indicators.iter().map(|i| {
+        let lights = shown.into_iter().map(|i| {
             let on = find_key(&self.values, &i.output_channel)
                 .and_then(|k| self.values.get(&k))
                 .is_some_and(|v| *v != 0.);
@@ -932,9 +995,10 @@ impl DashView {
         let cols = model::columns(width, MIN_CELL, GAP);
         let cell_w = (width - GAP * (cols - 1) as f32) / cols as f32;
         let row_h = (cell_w * 0.56).clamp(104., 150.);
-        let spans: Vec<(usize, usize)> = self.gauges.iter().map(|g| g.tile.span(cols)).collect();
+        let shown: Vec<&Gauge> = self.gauges.iter().filter(|g| self.enabled(&g.conditions)).collect();
+        let spans: Vec<(usize, usize)> = shown.iter().map(|g| g.tile.span(cols)).collect();
         let (places, rows) = model::pack(cols, &spans);
-        let cards = self.gauges.iter().zip(places.iter().zip(&spans)).map(|(gauge, (&(c, r), &(w, h)))| {
+        let cards = shown.into_iter().zip(places.iter().zip(&spans)).map(|(gauge, (&(c, r), &(w, h)))| {
             let w = w.min(cols);
             div()
                 .absolute()

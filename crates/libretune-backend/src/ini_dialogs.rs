@@ -46,6 +46,39 @@ impl Backend {
         Ok(val.as_bool())
     }
 
+    /// Evaluates several boolean INI expressions against one set of live
+    /// values (the dashboard's enabled conditions, every 250 ms): one
+    /// string context and one fold of the computed channels for all of
+    /// them. Each result is `None` when its expression can't be read or
+    /// evaluated.
+    pub async fn evaluate_conditions(
+        &self,
+        expressions: Vec<String>,
+        context: HashMap<String, f64>,
+    ) -> BackendResult<Vec<Option<bool>>> {
+        let names: std::collections::HashSet<String> =
+            expressions.iter().flat_map(|e| referenced_identifiers(e)).collect();
+        let string_ctx = build_string_context_filtered(self, Some(&names)).await;
+        let def_guard = self.definition.lock().await;
+        let mut context = context;
+        if let Some(def) = def_guard.as_ref() {
+            for (name, ch) in &def.output_channels {
+                if ch.is_computed() {
+                    context.remove(name);
+                }
+            }
+            def.fold_computed_output_channels(&mut context);
+        }
+        drop(def_guard);
+        Ok(expressions
+            .iter()
+            .map(|e| {
+                let expr = Parser::new(e).parse().ok()?;
+                evaluate(&expr, &context, Some(&string_ctx)).ok().map(|v| v.as_bool())
+            })
+            .collect())
+    }
+
     /// Evaluate a display string that may be a braced INI expression (e.g. gauge titles).
     pub async fn evaluate_string_expression(
         &self,
@@ -334,6 +367,20 @@ mod tests {
 
     fn context(pairs: &[(&str, f64)]) -> HashMap<String, f64> {
         pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect()
+    }
+
+    #[tokio::test]
+    async fn conditions_are_evaluated_together() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = with_definition(DIALOG_INI).await;
+        let out = session
+            .evaluate_conditions(
+                vec!["rpm > 1000".into(), "rpmDoubled == 3000".into(), "rpm >".into()],
+                context(&[("rpm", 1500.0)]),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out, [Some(true), Some(true), None]);
     }
 
     #[tokio::test]
