@@ -794,6 +794,22 @@ impl DialogView {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
+        // A panel of nothing but command buttons (a bench test's) is a
+        // grid of buttons named for what they do.
+        let spacer = |i: &Item| matches!(i, Item::Text { text, .. } if text.trim().is_empty());
+        let commands = panel
+            .items
+            .iter()
+            .filter(|i| matches!(i, Item::Command { .. }))
+            .count();
+        if commands >= 3
+            && panel
+                .items
+                .iter()
+                .all(|i| spacer(i) || matches!(i, Item::Command { .. }))
+        {
+            return self.command_grid(panel, lt, cx);
+        }
         // Rows, and runs of panels laid side by side or stacked.
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut columns: Vec<AnyElement> = Vec::new();
@@ -895,6 +911,52 @@ impl DialogView {
                 .child(body)
                 .into_any_element()
         }
+    }
+
+    fn command_grid(&self, panel: &Panel, _lt: &Lt, cx: &Context<Self>) -> AnyElement {
+        let buttons = panel.items.iter().filter_map(|item| {
+            let Item::Command {
+                label,
+                command,
+                enabled,
+            } = item
+            else {
+                return None;
+            };
+            let running = self.running.as_ref().is_some_and(|(c, _)| c == command);
+            let (label, command) = (label.clone(), command.clone());
+            Some(
+                div()
+                    .flex_grow(1.)
+                    .flex_basis(px(140.))
+                    .min_w(px(120.))
+                    .child(
+                        button(
+                            SharedString::from(format!("cmd-{command}")),
+                            if running {
+                                "Sending…".to_string()
+                            } else {
+                                label.clone()
+                            },
+                        )
+                        .w_full()
+                        .disabled(!enabled || self.running.is_some())
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.ask_to_send(command.clone(), label.clone(), window, cx)
+                            },
+                        )),
+                    ),
+            )
+        });
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .gap(px(8.))
+            .px(px(16.))
+            .py(px(12.))
+            .children(buttons)
+            .into_any_element()
     }
 
     fn card(&self, title: Option<String>, rows: Vec<AnyElement>, lt: &Lt) -> AnyElement {
