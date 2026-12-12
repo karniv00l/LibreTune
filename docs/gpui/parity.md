@@ -437,7 +437,7 @@ dropped.
   - [ ] Cancel / Continue Anyway / Use Selected INI (`update_project_ini` with resync)
 - [ ] Search for INI Online dialog: filter, "Use local file…", Refresh (cache fallback notice), last-updated line, Download & Use — `components/dialogs/OnlineIniDialog.tsx`
 - [ ] Background stale INI-listing refresh every 30 min (`refresh_online_inis_if_stale`)
-- [ ] Tune mismatch "Difference Report" after sync: one changed INI dialog per page, project vs ECU side by side (read-only, changed fields highlighted), Previous/Next, Use LibreTune Settings / Ignore / Use ECU Settings — `components/dialogs/TuneMismatchDialog.tsx`
+- [ ] Tune mismatch "Difference Report" after sync: one changed INI dialog per page, project vs ECU side by side (read-only, changed fields highlighted), Previous/Next, Use LibreTune Settings / Ignore / Use ECU Settings — `components/dialogs/TuneMismatchDialog.tsx` — *built, waiting for the hand test (`tune_diff.rs`): changed: a list of the dialogs that differ (named as in the sidebar) and, for the one picked, only its changed settings, project beside ECU (a table or array as "N values differ"); Decide Later / Use the ECU's / Use the Project's (writes and burns)*
 - [ ] INI changed while connected → "Syncing with ECU…" and resync; demo mode change → refresh — `hooks/useEcuEventListeners.ts`
 
 ### Tune files

@@ -228,6 +228,23 @@ pub fn find_target<'a>(nodes: &'a [Node], target: &str) -> Option<&'a Node> {
     })
 }
 
+/// What the sidebar calls each thing it opens: INI name → label (the
+/// first entry wins when two open the same thing).
+pub fn target_labels(nodes: &[Node]) -> HashMap<String, String> {
+    fn walk(nodes: &[Node], out: &mut HashMap<String, String>) {
+        for n in nodes {
+            if n.kind != Kind::Group && !n.target.is_empty() {
+                out.entry(n.target.clone())
+                    .or_insert_with(|| n.label.clone());
+            }
+            walk(&n.children, out);
+        }
+    }
+    let mut out = HashMap::new();
+    walk(nodes, &mut out);
+    out
+}
+
 /// What the sidebar shows for a search.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Found {

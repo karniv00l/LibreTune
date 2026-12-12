@@ -417,6 +417,41 @@ impl Workspace {
             UiEvent::Backend(libretune_backend::Event::RealtimeError(message)) => {
                 self.error = Some(message)
             }
+            UiEvent::Backend(libretune_backend::Event::TuneMismatch(pages)) => {
+                #[cfg(debug_assertions)]
+                eprintln!("[tune-diff] pages {:?}", pages.diff_pages);
+                let _ = pages;
+                let backend = self.backend.clone();
+                let this = cx.entity().downgrade();
+                let w = self.window;
+                let labels = menu_tree::target_labels(&self.nodes);
+                // Debug: LIBRETUNE_DEBUG_TUNE_DIFF=ecu|project picks at once.
+                #[cfg(debug_assertions)]
+                if let Ok(pick) = std::env::var("LIBRETUNE_DEBUG_TUNE_DIFF") {
+                    let ecu = pick == "ecu";
+                    cx.spawn(async move |this, cx| {
+                        let r = backend
+                            .run(move |b| async move {
+                                if ecu {
+                                    b.use_ecu_tune().await
+                                } else {
+                                    b.use_project_tune().await
+                                }
+                            })
+                            .await
+                            .and_then(|r| r.map_err(String::from));
+                        eprintln!("[tune-diff] use {pick}: {r:?}");
+                        let _ = this.update(cx, |w, cx| w.tune_diff_settled(ecu, cx));
+                    })
+                    .detach();
+                    return;
+                }
+                cx.defer(move |cx| {
+                    let _ = w.update(cx, |_, window, cx| {
+                        crate::tune_diff::open(backend, labels, this, window, cx)
+                    });
+                });
+            }
             UiEvent::Backend(libretune_backend::Event::SyncProgress(p)) => {
                 if !p.complete && self.link != Link::Idle {
                     self.link = Link::Syncing(sync_percent(p.bytes_read, p.total_bytes));
@@ -817,6 +852,22 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The tune difference was settled: the open views read the tune again.
+    pub fn tune_diff_settled(&mut self, ecu: bool, cx: &mut Context<Self>) {
+        if !ecu {
+            // Written and burned.
+            self.unburned = false;
+        }
+        self.reload_all(cx);
+        let message = if ecu {
+            "The project now has the ECU's tune"
+        } else {
+            "Wrote the project's tune to the ECU and burned it"
+        };
+        notify::toast(self.window, Toast::Success, message, cx);
+        cx.notify();
     }
 
     /// ECU › Disconnect: ask about an unburned tune first.
