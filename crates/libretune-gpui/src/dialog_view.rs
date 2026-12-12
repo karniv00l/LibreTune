@@ -51,6 +51,11 @@ pub struct DialogView {
     /// The last write was refused, or a value was kept in range.
     problem: Option<String>,
     notice: Option<String>,
+    /// The command being sent, and which send it is.
+    running: Option<(String, u64)>,
+    sends: u64,
+    /// "Always Allow" was chosen on the command warning (a setting).
+    commands_allowed: bool,
     /// Number and text fields' inputs, by constant.
     inputs: HashMap<String, (Entity<InputState>, Subscription)>,
     /// Text for an input at the next draw: its field was read again.
@@ -68,6 +73,8 @@ pub struct DialogView {
     shown_live: Vec<String>,
     #[cfg(debug_assertions)]
     debug_op: Option<String>,
+    #[cfg(debug_assertions)]
+    debug_ask: Option<String>,
 }
 
 impl DialogView {
@@ -89,12 +96,17 @@ impl DialogView {
             stale: HashMap::new(),
             picked: None,
             loads: 0,
+            running: None,
+            sends: 0,
+            commands_allowed: false,
             watch: Default::default(),
             live: HashMap::new(),
             exprs: HashMap::new(),
             shown_live: Vec::new(),
             #[cfg(debug_assertions)]
             debug_op: std::env::var("LIBRETUNE_DEBUG_DIALOG_OP").ok(),
+            #[cfg(debug_assertions)]
+            debug_ask: None,
         };
         cx.observe_global::<Units>(|this, cx| {
             // Shown values follow the units.
@@ -105,7 +117,135 @@ impl DialogView {
         })
         .detach();
         view.load(cx);
+        let read = view
+            .backend
+            .run(|b| async move { b.get_settings().await.ok() });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Some(settings)) = read.await {
+                let _ = this.update(cx, |this, _| {
+                    this.commands_allowed = settings.controller_commands_allowed
+                });
+            }
+        })
+        .detach();
         view
+    }
+
+    /// A command button: send at once if commands are allowed, else warn
+    /// first (Cancel / Send Once / Always Allow).
+    fn ask_to_send(
+        &mut self,
+        command: String,
+        label: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_kit::component::button::{Button, ButtonVariants as _};
+        use gpui_kit::component::WindowExt as _;
+        if self.commands_allowed {
+            self.send(command, label, cx);
+            return;
+        }
+        let this = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let lt = Lt::get(cx).clone();
+            let (once, always) = (this.clone(), this.clone());
+            let (c1, l1, c2, l2) = (command.clone(), label.clone(), command.clone(), label.clone());
+            dialog
+                .w(px(480.))
+                .title(format!("Send “{label}” to the ECU?"))
+                .child(
+                    v_flex()
+                        .gap(px(10.))
+                        .text_size(lt.text(text::BODY))
+                        .child("This button sends a raw command straight to the ECU. It bypasses the tune's memory sync and may:")
+                        .child(
+                            v_flex()
+                                .pl(px(12.))
+                                .gap(px(2.))
+                                .text_color(lt.colors.muted)
+                                .child("• leave the tune out of step with the ECU")
+                                .child("• switch outputs on (injectors, coils…)")
+                                .child("• change how the ECU behaves"),
+                        )
+                        .child("Send it only if you know what it does."),
+                )
+                .footer(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(button("cmd-cancel", "Cancel").on_click(|_, window, cx| window.close_dialog(cx)))
+                        .child(button("cmd-once", "Send Once").on_click(move |_, window, cx| {
+                            window.close_dialog(cx);
+                            let _ = once.update(cx, |v, cx| v.send(c1.clone(), l1.clone(), cx));
+                        }))
+                        .child(Button::new("cmd-always").danger().label("Always Allow").on_click(
+                            move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = always.update(cx, |v, cx| {
+                                    v.allow_commands(cx);
+                                    v.send(c2.clone(), l2.clone(), cx)
+                                });
+                            },
+                        )),
+                )
+        });
+    }
+
+    fn allow_commands(&mut self, cx: &mut Context<Self>) {
+        self.commands_allowed = true;
+        let saved = self.backend.run(|b| async move {
+            b.update_setting("controller_commands_allowed".into(), "true".into())
+                .await
+                .map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |_, _| {
+            let _ = saved.await;
+        })
+        .detach();
+    }
+
+    /// Send a controller command; give up waiting after 20 s.
+    fn send(&mut self, command: String, label: String, cx: &mut Context<Self>) {
+        self.sends += 1;
+        let send = self.sends;
+        self.running = Some((command.clone(), send));
+        self.problem = None;
+        self.notice = None;
+        cx.notify();
+        let sent = self.backend.run(move |b| async move {
+            b.execute_controller_command(command)
+                .await
+                .map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = sent.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| {
+                if this.running.as_ref().is_some_and(|(_, s)| *s == send) {
+                    this.running = None;
+                    match result {
+                        Ok(()) => this.notice = Some(format!("Sent “{label}”")),
+                        Err(e) => this.problem = Some(format!("Couldn't send “{label}”: {e}")),
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(20))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.running.as_ref().is_some_and(|(_, s)| *s == send) {
+                    this.running = None;
+                    this.problem = Some("The ECU didn't answer within 20 s".into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Read the page from the backend.
@@ -610,18 +750,31 @@ impl DialogView {
                     6.,
                 ))
                 .into_any_element(),
-            Item::Command { label, command, .. } => field_row(
-                label.clone(),
-                button(SharedString::from(format!("cmd-{command}")), "Run")
+            Item::Command {
+                label,
+                command,
+                enabled,
+            } => {
+                let running = self.running.as_ref().is_some_and(|(c, _)| c == command);
+                let (label, command) = (label.clone(), command.clone());
+                field_row(
+                    label.clone(),
+                    button(
+                        SharedString::from(format!("cmd-{command}")),
+                        if running { "Sending…" } else { "Send" },
+                    )
                     .w_full()
-                    .disabled(true)
-                    .tooltip("ECU commands arrive later in M3"),
-                false,
-                false,
-                false,
-                lt,
-            )
-            .into_any_element(),
+                    .disabled(!enabled || self.running.is_some())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask_to_send(command.clone(), label.clone(), window, cx)
+                    })),
+                    false,
+                    !enabled,
+                    false,
+                    lt,
+                )
+                .into_any_element()
+            }
             Item::Other { what, name } => div()
                 .px(px(16.))
                 .py(px(6.))
@@ -784,6 +937,11 @@ impl DialogView {
             }
             return;
         };
+        if let Some(command) = op.strip_prefix("ask:") {
+            // Opened at the next draw, where there is a window.
+            self.debug_ask = Some(command.to_string());
+            cx.notify();
+        }
         if let Some((name, value)) = op.strip_prefix("set:").and_then(|s| s.split_once(',')) {
             if let Ok(v) = value.parse::<f64>() {
                 self.write(name.to_string(), v, cx);
@@ -891,6 +1049,10 @@ fn texts(page: &DialogPage, cx: &App) -> HashMap<String, String> {
 impl Render for DialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare(window, cx);
+        #[cfg(debug_assertions)]
+        if let Some(command) = self.debug_ask.take() {
+            self.ask_to_send(command.clone(), command, window, cx);
+        }
         let lt = Lt::get(cx).clone();
         let Some(page) = &self.page else {
             return v_flex()

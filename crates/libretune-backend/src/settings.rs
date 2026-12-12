@@ -94,6 +94,11 @@ pub struct Settings {
     #[serde(default = "default_trail_fade_sec")]
     pub table_trail_fade_sec: f64,
 
+    /// The user chose "Always Allow" on the controller-command warning:
+    /// command buttons in dialogs run without asking.
+    #[serde(default)]
+    pub controller_commands_allowed: bool,
+
     // Heatmap color scheme settings
     #[serde(default = "default_heatmap_scheme")]
     pub heatmap_value_scheme: String, // Scheme for VE/timing tables
@@ -398,6 +403,7 @@ fn default_settings() -> Settings {
         table_cursor_color: String::new(),
         table_trail_color: String::new(),
         table_trail_fade_sec: default_trail_fade_sec(),
+        controller_commands_allowed: false,
         heatmap_value_scheme: default_heatmap_scheme(),
         heatmap_change_scheme: default_heatmap_scheme(),
         heatmap_coverage_scheme: default_heatmap_scheme(),
@@ -694,6 +700,10 @@ fn apply_setting(settings: &mut Settings, key: &str, value: &str) -> Result<(), 
         "table_trail_color" => settings.table_trail_color = value.to_string(),
         "table_trail_fade_sec" => {
             settings.table_trail_fade_sec = value.parse().map_err(|_| "Invalid number")?
+        }
+        "controller_commands_allowed" => {
+            settings.controller_commands_allowed =
+                value.parse().map_err(|_| "Invalid boolean value")?
         }
         // Session persistence
         "last_project_path" => {
@@ -1088,6 +1098,7 @@ mod command_tests {
             ("table_cursor_color", "#fff", json!("#fff")),
             ("table_trail_color", "#000", json!("#000")),
             ("table_trail_fade_sec", "3.5", json!(3.5)),
+            ("controller_commands_allowed", "true", json!(true)),
             ("last_project_path", "/p", json!("/p")),
             ("last_active_tab", "ve", json!("ve")),
             ("sidebar_visible", "false", json!(false)),
