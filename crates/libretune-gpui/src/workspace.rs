@@ -1263,6 +1263,9 @@ impl Workspace {
         for (view, _) in self.dialog_views.values() {
             view.update(cx, |v, cx| v.load(cx));
         }
+        if let Some((view, _)) = &self.tps {
+            view.update(cx, |v, cx| v.load(cx));
+        }
     }
 
     /// A dialog wrote a constant: other dialogs read theirs again (their

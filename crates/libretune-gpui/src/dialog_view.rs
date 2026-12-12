@@ -12,7 +12,8 @@ use std::collections::HashMap;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
-use gpui_kit::component::{h_flex, v_flex, Disableable as _};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use libretune_backend::dialog_page::{
@@ -21,6 +22,7 @@ use libretune_backend::dialog_page::{
 use libretune_core::ini::expression::{evaluate, identifiers, Expr, Parser};
 use libretune_core::table_grid;
 
+use crate::assets::icon;
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::menu_tree::Kind;
@@ -1017,9 +1019,32 @@ impl DialogView {
                 .child(format!("{count} values"))
                 .into_any_element(),
         };
+        // A field with help has a "?": hover shows the help, a click on
+        // the row puts it under the page.
+        let help = field
+            .help
+            .as_ref()
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty());
         let label = v_flex()
             .gap(px(2.))
-            .child(field.label.clone())
+            .child(
+                h_flex()
+                    .gap(px(6.))
+                    .child(field.label.clone())
+                    .children(help.map(|help| {
+                        div()
+                            .id(SharedString::from(format!("help-{name}")))
+                            .flex_shrink_0()
+                            .child(
+                                Icon::empty()
+                                    .path(icon::HELP)
+                                    .size(px(14.))
+                                    .text_color(lt.colors.faint),
+                            )
+                            .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
+                    })),
+            )
             .when(field.power_cycle, |l| {
                 l.child(div().child(tag("Needs a power cycle", Tone::Warn, lt)))
             });
