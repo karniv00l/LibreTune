@@ -226,7 +226,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Generate table (VE, ignition, AFR): fuel, aspiration, stroke, idle/redline RPM, boost (when boosted), chamber/octane/compression (ignition), WOT AFR (AFR/VE), "Rebuild RPM/Load axes" (rebins first) (`generate_table_values`) — `components/dialogs/GenerateTableDialog.tsx`
 - [ ] Load Table from File / Save Table to File (`.table`, TS-compatible; import requires the same size) (`import_table_from_file`, `export_table_to_file`)
 - [ ] Ask AI: opens the assistant with the table, title, axes and selection as context and a prefilled "About <table>: " (event `agent:ask`)
-- [ ] Burn button (opens the Burn dialog)
+- [ ] Burn button (opens the Burn dialog) *(GPUI: the title bar's Burn, for every table at once (a burn writes the whole tune); built, waiting for the hand test)*
 - [ ] Open in new tab (from an embedded table)
 
 ### Live position
@@ -251,7 +251,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Percent change threshold (`alert_large_change_percent`, 10)
 
 ### Burn
-- [ ] Burn dialog: not-connected warning or explanation; pin-conflict check (`check_pin_conflicts`) listing pins with an "I understand — burn anyway" checkbox; success / error text (`burn_to_ecu`) — `components/tuner-ui/dialogs/BurnDialog.tsx`
+- [ ] Burn dialog: not-connected warning or explanation; pin-conflict check (`check_pin_conflicts`) listing pins with an "I understand — burn anyway" checkbox; success / error text (`burn_to_ecu`) — `components/tuner-ui/dialogs/BurnDialog.tsx` *(GPUI: no dialog: Burn (title bar, ⌘B, Edit menu) burns at once, dimmed with no ECU; pins used twice ask first, listing them, Cancel / Burn Anyway; a toast when done, a dialog with the reason when not. The demo's false pin conflict is fixed in #431; built, waiting for the hand test)*
 - [ ] Unsaved/unburned state polled (`get_tune_info`) and shown on the toolbar burn button and the Burn menu item — `hooks/useTuneModified.ts`
 
 ### Curve editor — `components/curves/CurveEditor.tsx`

@@ -143,6 +143,8 @@ pub struct Workspace {
     /// window close once it's settled.
     leaving: bool,
     leave_confirmed: bool,
+    /// A burn is under way.
+    burning: bool,
     #[cfg(not(target_os = "macos"))]
     menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>,
 }
@@ -250,6 +252,7 @@ impl Workspace {
             resizing: false,
             window: window.window_handle(),
             leaving: false,
+            burning: false,
             leave_confirmed: false,
             #[cfg(not(target_os = "macos"))]
             menu_bar: gpui_kit::component::menu::AppMenuBar::new(cx),
@@ -682,6 +685,13 @@ impl Workspace {
                     name,
                 );
                 self.panes_changed(cx);
+            } else if label == "Burn" {
+                // "Burn": burn once the connection is up.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(3)).await;
+                    let _ = this.update(cx, |this, cx| this.burn(cx));
+                })
+                .detach();
             } else if let Some(op) = label.strip_prefix("Tab:") {
                 // A tab menu's command on the focused pane's tab:
                 // "Tab:duplicate@2", pin, unpin, left, right, pane, close,
@@ -1132,6 +1142,86 @@ impl Workspace {
         .detach();
     }
 
+    /// Whether the ECU is connected (the demo counts).
+    fn connected(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_some_and(|s| s.state == ConnectionState::Connected)
+    }
+
+    /// Burn: the ECU writes what it is running to its flash, so it starts
+    /// with it after the next key-off. Pins assigned twice are asked about
+    /// first (Cancel or Burn Anyway); then a toast says it's done, or a
+    /// dialog says why not.
+    pub fn burn(&mut self, cx: &mut Context<Self>) {
+        if self.burning {
+            return;
+        }
+        let w = self.window;
+        if !self.connected() {
+            notify::toast(w, Toast::Warning, "Connect to an ECU to burn", cx);
+            return;
+        }
+        self.burning = true;
+        cx.notify();
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            // Pins used twice are asked about first: a burn anyway is the
+            // user's call.
+            let report = backend
+                .run(|b| async move { b.check_pin_conflicts().await })
+                .await
+                .ok()
+                .and_then(|r| r.ok());
+            let mut force = false;
+            if let Some(report) = report.filter(|r| r.has_conflicts()) {
+                let summary = report.summary();
+                let asked = w.update(cx, |_, window, cx| {
+                    window.prompt(
+                        PromptLevel::Warning,
+                        "The same pin is used twice",
+                        Some(&summary),
+                        &["Cancel", "Burn Anyway"],
+                        cx,
+                    )
+                });
+                let answer = match asked {
+                    Ok(answer) => answer.await.unwrap_or(0),
+                    Err(_) => 0,
+                };
+                if answer != 1 {
+                    let _ = this.update(cx, |this, cx| {
+                        this.burning = false;
+                        cx.notify();
+                    });
+                    return;
+                }
+                force = true;
+            }
+            let result = backend
+                .run(move |b| async move { b.burn_to_ecu(Some(force)).await })
+                .await
+                .and_then(|r| r.map_err(String::from));
+            #[cfg(debug_assertions)]
+            eprintln!("[burn] {result:?}");
+            let _ = this.update(cx, |this, cx| {
+                this.burning = false;
+                match result {
+                    Ok(()) => notify::toast(w, Toast::Success, "Burned to the ECU", cx),
+                    Err(e) => notify::error_dialog(
+                        w,
+                        "Couldn't burn",
+                        "The ECU keeps running the changes, but they won't outlast a key-off.",
+                        Some(e),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn window_handle(&self) -> AnyWindowHandle {
         self.window
     }
@@ -1314,7 +1404,10 @@ impl Workspace {
                         }),
                 )
                 // No Save button: changes are kept as they happen (M5).
-                .child(burn_button(fit.burn_label, &lt))
+                .child(
+                    burn_button(fit.burn_label, self.connected(), self.burning, &lt)
+                        .on_click(cx.listener(|this, _, _, cx| this.burn(cx))),
+                )
                 .when(fit.history, |row| {
                     // Undo and redo follow the table in the focused pane
                     // (one history for the whole tune comes with M5).
@@ -2558,6 +2651,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<MoveTabToNextPane>(&workspace, cx, |w, cx| w.move_tab_to_next_pane(true, cx));
     on::<MoveTabToPreviousPane>(&workspace, cx, |w, cx| w.move_tab_to_next_pane(false, cx));
     on::<MergePanes>(&workspace, cx, |w, cx| w.merge_panes(cx));
+    on::<crate::app_menus::BurnTune>(&workspace, cx, |w, cx| w.burn(cx));
     {
         let workspace = workspace.clone();
         cx.on_action(move |a: &OpenTool, cx| {
@@ -2617,8 +2711,17 @@ fn tree_item(node: &Node, open: &BTreeSet<String>, filtering: bool) -> TreeItem 
         .children(node.children.iter().map(|n| tree_item(n, open, filtering)))
 }
 
-fn burn_button(with_label: bool, lt: &Lt) -> impl IntoElement {
+/// The title bar's Burn: dimmed while there is no ECU to burn to, and
+/// while a burn is under way.
+fn burn_button(with_label: bool, connected: bool, burning: bool, lt: &Lt) -> Stateful<Div> {
     let colors = lt.colors;
+    let tip: SharedString = if burning {
+        "Burning…".into()
+    } else if connected {
+        "Burn to ECU: keep these changes after the next key-off".into()
+    } else {
+        "Burn to ECU (connect first)".into()
+    };
     h_flex()
         .id("burn")
         .flex_shrink_0()
@@ -2630,10 +2733,15 @@ fn burn_button(with_label: bool, lt: &Lt) -> impl IntoElement {
         .text_color(colors.on_accent)
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(lt.text(text::CONTROL))
-        .opacity(0.45)
+        .opacity(if connected && !burning { 1. } else { 0.45 })
+        .when(connected && !burning, |b| {
+            b.cursor_pointer().hover(|b| b.bg(colors.accent_hover))
+        })
         .child(Icon::empty().path(icon::BURN).size(px(15.)))
-        .when(with_label, |b| b.child("Burn"))
-        .tooltip(|window, cx| Tooltip::new("Burn to ECU (M5)").build(window, cx))
+        .when(with_label, |b| {
+            b.child(if burning { "Burning…" } else { "Burn" })
+        })
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 
 fn connection_pill(demo: bool, live: bool, with_text: bool, lt: &Lt) -> impl IntoElement {
