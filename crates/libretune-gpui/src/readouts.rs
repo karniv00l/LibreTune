@@ -1,29 +1,12 @@
-//! What the M0 window shows for a live channel, and how fast data arrives.
+//! How a live channel is shown (status bar), and how fast data arrives.
 //! Pure functions, so they are tested without a window.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use libretune_backend::channels::ChannelInfo;
 use libretune_backend::ini_meta::GaugeInfo;
 use libretune_core::display_units::{Quantity, UnitPrefs};
-
-/// How a value sits against its gauge's limits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Level {
-    Normal,
-    Warn,
-    Danger,
-}
-
-/// One live value, ready to draw.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Readout {
-    pub label: String,
-    pub value: String,
-    pub units: String,
-    pub level: Level,
-}
 
 /// A value and its unit as the user wants them: converted when `units` is
 /// one the user shows differently (°C as °F, AFR as λ). With `digits` (the
@@ -53,28 +36,6 @@ pub fn shown(
     (value, units)
 }
 
-/// A readout for an INI gauge: its title, units, decimal places and
-/// warning / danger limits, in the user's units. The level is worked out
-/// in the INI's units, where the limits are.
-pub fn gauge_readout(
-    gauge: &GaugeInfo,
-    values: &HashMap<String, f64>,
-    prefs: &UnitPrefs,
-) -> Readout {
-    let raw = values.get(&gauge.channel).copied();
-    let (value, units) = shown(raw, &gauge.units, Some(gauge.digits), prefs);
-    Readout {
-        label: if gauge.title.trim().is_empty() {
-            gauge.channel.clone()
-        } else {
-            gauge.title.clone()
-        },
-        value,
-        units,
-        level: raw.map(|v| level(gauge, v)).unwrap_or(Level::Normal),
-    }
-}
-
 /// A channel's unit: from a gauge that shows it, else the INI's channel
 /// definition.
 pub fn channel_units<'a>(name: &str, gauges: &'a [GaugeInfo], infos: &'a [ChannelInfo]) -> &'a str {
@@ -91,7 +52,6 @@ pub fn channel_units<'a>(name: &str, gauges: &'a [GaugeInfo], infos: &'a [Channe
         .unwrap_or("")
 }
 
-/// A readout for a bare channel (no INI gauge): its INI label and units.
 /// A short, readable name for a channel: the title of a gauge that shows it,
 /// else the INI's label for it, else its name. (Status-bar channels are raw
 /// names like `RPMValue`.)
@@ -108,44 +68,6 @@ pub fn channel_label(name: &str, gauges: &[GaugeInfo], infos: &[ChannelInfo]) ->
         })
         .filter(|l| !l.trim().is_empty())
         .unwrap_or_else(|| name.to_string())
-}
-
-pub fn channel_readout(
-    name: &str,
-    infos: &[ChannelInfo],
-    values: &HashMap<String, f64>,
-    prefs: &UnitPrefs,
-) -> Readout {
-    let info = infos.iter().find(|i| i.name == name);
-    let ini_units = info.map(|i| i.units.as_str()).unwrap_or("");
-    let (value, units) = shown(values.get(name).copied(), ini_units, None, prefs);
-    Readout {
-        label: info
-            .and_then(|i| i.label.clone())
-            .filter(|l| !l.trim().is_empty())
-            .unwrap_or_else(|| name.to_string()),
-        value,
-        units,
-        level: Level::Normal,
-    }
-}
-
-/// Danger beats warning. A limit is ignored when the INI leaves it
-/// unresolved (NaN), when it sits at the gauge's own end ("no limit" in most
-/// INIs), or when it can't be meant: a high limit at or below the gauge's low
-/// end, or a low limit at or above its high end. That last case happens when a
-/// limit is an expression over a tune value that is still zero, e.g. RPM's
-/// `{rpmHardLimit}` with no tune loaded.
-pub fn level(g: &GaugeInfo, v: f64) -> Level {
-    let low = |limit: f64| limit.is_finite() && limit != g.lo && limit < g.hi && v <= limit;
-    let high = |limit: f64| limit.is_finite() && limit != g.hi && limit > g.lo && v >= limit;
-    if low(g.low_danger) || high(g.high_danger) {
-        Level::Danger
-    } else if low(g.low_warning) || high(g.high_warning) {
-        Level::Warn
-    } else {
-        Level::Normal
-    }
 }
 
 /// `v` with exactly `digits` decimals, as the INI asks.
@@ -260,113 +182,6 @@ mod tests {
         assert_eq!(channel_label("coolant", &[gauge()], &infos), "Coolant temp");
         assert_eq!(channel_label("TPSValue", &[gauge()], &infos), "Throttle");
         assert_eq!(channel_label("RPMValue", &[gauge()], &infos), "RPMValue");
-    }
-
-    #[test]
-    fn a_gauge_readout_uses_the_ini_title_units_and_digits() {
-        let values = HashMap::from([("coolant".to_string(), 87.26)]);
-        assert_eq!(
-            gauge_readout(&gauge(), &values, &UnitPrefs::metric()),
-            Readout {
-                label: "Coolant temp".into(),
-                value: "87.3".into(),
-                units: "°C".into(),
-                level: Level::Normal
-            }
-        );
-        let no_title = GaugeInfo {
-            title: " ".into(),
-            ..gauge()
-        };
-        let r = gauge_readout(&no_title, &HashMap::new(), &UnitPrefs::metric());
-        assert_eq!((r.label.as_str(), r.value.as_str()), ("coolant", "—"));
-    }
-
-    #[test]
-    fn readouts_are_shown_in_the_users_units() {
-        let values = HashMap::from([("coolant".to_string(), 87.26)]);
-        let r = gauge_readout(&gauge(), &values, &UnitPrefs::imperial());
-        assert_eq!((r.value.as_str(), r.units.as_str()), ("189.1", "°F"));
-        // Limits stay in the INI's units: 87 °C is still normal.
-        assert_eq!(r.level, Level::Normal);
-        let lambda = UnitPrefs {
-            mixture: libretune_core::display_units::Mixture::Lambda,
-            ..UnitPrefs::metric()
-        };
-        assert_eq!(
-            shown(Some(14.7), "AFR", Some(1), &lambda),
-            ("1.00".to_string(), "λ".to_string())
-        );
-        // Units it doesn't know are left alone.
-        assert_eq!(
-            shown(Some(12.5), "deg", Some(1), &UnitPrefs::imperial()),
-            ("12.5".to_string(), "deg".to_string())
-        );
-        assert_eq!(
-            shown(Some(77.0), "C", None, &UnitPrefs::metric()),
-            ("77.0".to_string(), "°C".to_string())
-        );
-        assert_eq!(channel_units("coolant", &[gauge()], &[]), "°C");
-        assert_eq!(channel_units("nothing", &[gauge()], &[]), "");
-    }
-
-    #[test]
-    fn levels_follow_the_gauge_limits() {
-        let g = gauge();
-        assert_eq!(level(&g, 50.0), Level::Normal);
-        assert_eq!(level(&g, 5.0), Level::Warn);
-        assert_eq!(level(&g, 100.0), Level::Warn);
-        assert_eq!(level(&g, 115.0), Level::Danger);
-        // low_danger sits at the gauge's own low end: no limit.
-        assert_eq!(level(&g, -40.0), Level::Warn);
-        let unresolved = GaugeInfo {
-            high_danger: f64::NAN,
-            ..gauge()
-        };
-        assert_eq!(level(&unresolved, 115.0), Level::Warn);
-    }
-
-    #[test]
-    fn limits_that_cannot_be_meant_are_ignored() {
-        // The demo INI's RPM gauge with an all-zero tune: rpmHardLimit = 0.
-        let rpm = GaugeInfo {
-            lo: 0.0,
-            hi: 2000.0,
-            low_danger: 200.0,
-            low_warning: 0.0,
-            high_warning: -500.0,
-            high_danger: 0.0,
-            digits: 0,
-            ..gauge()
-        };
-        assert_eq!(level(&rpm, 632.0), Level::Normal);
-        assert_eq!(level(&rpm, 150.0), Level::Danger);
-        let low_above_top = GaugeInfo {
-            low_warning: 500.0,
-            ..gauge()
-        };
-        assert_eq!(level(&low_above_top, 50.0), Level::Normal);
-    }
-
-    #[test]
-    fn a_channel_readout_uses_the_ini_label_and_units() {
-        let infos = vec![ChannelInfo {
-            name: "RPMValue".into(),
-            label: Some("Engine speed".into()),
-            units: "RPM".into(),
-            scale: 1.0,
-            translate: 0.0,
-        }];
-        let values = HashMap::from([("RPMValue".to_string(), 912.4)]);
-        let r = channel_readout("RPMValue", &infos, &values, &UnitPrefs::metric());
-        assert_eq!(
-            (r.label.as_str(), r.value.as_str(), r.units.as_str()),
-            ("Engine speed", "912", "RPM")
-        );
-        assert_eq!(
-            channel_readout("x", &infos, &values, &UnitPrefs::metric()).label,
-            "x"
-        );
     }
 
     #[test]

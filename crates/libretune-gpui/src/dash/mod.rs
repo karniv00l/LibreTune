@@ -1,0 +1,768 @@
+//! The dashboard: a `.ltdash.xml` / `.dash` file's gauges as instrument
+//! cards on a grid that reflows with the window.
+//!
+//! [`model`] turns the file's gauges into cards (kind, tile size, order);
+//! the cards themselves are `ui::gauge`. Numbers show the latest value;
+//! arcs and bars glide to it with a time-constant smoothing and stop asking
+//! for frames once they arrive.
+
+pub mod geom;
+pub mod model;
+
+use std::cell::Cell;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
+use std::time::Instant;
+
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use libretune_backend::dash_layout::DashFileInfo;
+use libretune_core::dash::{DashComponent, DashFile, GaugeConfig, IndicatorConfig, TsColor};
+use libretune_core::display_units::UnitPrefs;
+
+use crate::bridge::BackendHandle;
+use crate::look::Lt;
+use crate::theme::text;
+use crate::ui;
+use crate::units::Units;
+use geom::{ema_step, fixed, settled, zone, Peak, Zone};
+use model::{Kind, SeriesSpec, Tile};
+
+/// How many samples a channel's history keeps (at 20 Hz, 15 s).
+const HISTORY: usize = 300;
+/// The grid: its padding, the gap between cards, a cell's narrowest width.
+const PAD: f32 = 16.;
+const GAP: f32 = 12.;
+const MIN_CELL: f32 = 190.;
+
+/// A gauge's moving parts between frames.
+struct Motion {
+    /// Where the graphic stands, gliding towards `target`.
+    shown: f64,
+    target: f64,
+    peak: Peak,
+    zone: Zone,
+}
+
+/// A gauge as shown: its file settings in the preferred units.
+struct Gauge {
+    config: GaugeConfig,
+    kind: Kind,
+    tile: Tile,
+    /// The file's units for the gauge, which its channel's values are in.
+    source_units: String,
+    /// Its channel's key in the live values, once found.
+    key: Option<String>,
+    /// A trend's further lines.
+    series: Vec<SeriesSpec>,
+    /// Whether a value has arrived.
+    live: bool,
+    motion: Motion,
+}
+
+pub struct DashView {
+    backend: BackendHandle,
+    list: Vec<DashFileInfo>,
+    /// The dashboard shown: its path and file as read.
+    path: Option<String>,
+    file: Option<Rc<DashFile>>,
+    problem: Option<String>,
+    loading: bool,
+    gauges: Vec<Gauge>,
+    indicators: Vec<IndicatorConfig>,
+    values: HashMap<String, f64>,
+    /// Recent values of the channels a graph shows, by channel key, as
+    /// they arrive (in the ECU's units).
+    history: HashMap<String, VecDeque<f64>>,
+    /// Each channel's units in the INI, for trend lines (which name a
+    /// channel but no units).
+    channel_units: HashMap<String, String>,
+    started: Instant,
+    last_frame: Option<f64>,
+    /// The units the gauges were converted to.
+    prefs: Option<UnitPrefs>,
+    /// The grid's width as last measured.
+    width: Rc<Cell<f32>>,
+}
+
+impl DashView {
+    pub fn new(backend: BackendHandle, cx: &mut Context<Self>) -> Self {
+        cx.observe_global::<Units>(|this, cx| this.rebuild(cx)).detach();
+        let mut this = Self {
+            backend,
+            list: Vec::new(),
+            path: None,
+            file: None,
+            problem: None,
+            loading: true,
+            gauges: Vec::new(),
+            indicators: Vec::new(),
+            values: HashMap::new(),
+            history: HashMap::new(),
+            channel_units: HashMap::new(),
+            started: Instant::now(),
+            last_frame: None,
+            prefs: None,
+            width: Rc::new(Cell::new(0.)),
+        };
+        this.start(cx);
+        this
+    }
+
+    fn now_ms(&self) -> f64 {
+        self.started.elapsed().as_secs_f64() * 1000.
+    }
+
+    /// The dashboards there are, and the one to start with: the last one
+    /// chosen, else Telemetry Live, Basic, the first LibreTune one, the
+    /// first.
+    fn start(&mut self, cx: &mut Context<Self>) {
+        let read = self.backend.run(|b| async move {
+            let list = b.list_available_dashes().await.map_err(|e| e.to_string())?;
+            let settings = b.get_settings().await.ok();
+            Ok::<_, String>((list, settings))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = read.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| match result {
+                Ok((list, settings)) => {
+                    let saved = settings.as_ref().and_then(|s| s.selected_dashboard.clone());
+                    // Debug runs can ask for one by name (screenshots).
+                    let asked = cfg!(debug_assertions)
+                        .then(|| std::env::var("LIBRETUNE_DEBUG_DASH").ok())
+                        .flatten()
+                        .and_then(|n| list.iter().find(|d| dash_name(&d.path) == n).map(|d| d.path.clone()));
+                    let pick = asked.or_else(|| start_dashboard(&list, saved.as_deref()));
+                    this.list = list;
+                    match pick {
+                        Some(path) => this.open(path, false, cx),
+                        None => {
+                            this.loading = false;
+                            cx.notify();
+                        }
+                    }
+                }
+                Err(e) => {
+                    this.loading = false;
+                    this.problem = Some(e);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Show a dashboard; `remember` saves it as the one to start with.
+    pub fn open(&mut self, path: String, remember: bool, cx: &mut Context<Self>) {
+        self.loading = true;
+        self.path = Some(path.clone());
+        let p = path.clone();
+        let read = self.backend.run(|b| async move {
+            let file = b.get_dash_file(p.clone()).await.map_err(|e| e.to_string())?;
+            if remember {
+                let name = std::path::Path::new(&p)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let _ = b.update_setting("selected_dashboard".into(), name).await;
+            }
+            Ok::<_, String>(file)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = read.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| {
+                if this.path.as_deref() != Some(path.as_str()) {
+                    return;
+                }
+                this.loading = false;
+                match result {
+                    Ok(file) => {
+                        this.problem = None;
+                        this.file = Some(Rc::new(file));
+                        this.rebuild(cx);
+                    }
+                    Err(e) => {
+                        this.file = None;
+                        this.gauges.clear();
+                        this.indicators.clear();
+                        this.problem = Some(e);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The cards again from the file, in the preferred units.
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        let prefs = Units::get(cx);
+        self.prefs = Some(prefs);
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        self.gauges = model::gauge_order(&file)
+            .into_iter()
+            .map(|g| {
+                let config = convert(g, &prefs);
+                let kind = model::kind_of(&config);
+                let start = config.min;
+                Gauge {
+                    kind,
+                    tile: model::tile_of(&config, kind),
+                    source_units: g.units.clone(),
+                    series: model::series_specs(&config),
+                    key: None,
+                    live: false,
+                    motion: Motion {
+                        shown: start,
+                        target: start,
+                        peak: Peak::seed(&config, start),
+                        zone: Zone::Normal,
+                    },
+                    config,
+                }
+            })
+            .collect();
+        let mut indicators: Vec<IndicatorConfig> = file
+            .gauge_cluster
+            .components
+            .iter()
+            .filter_map(|c| match c {
+                DashComponent::Indicator(i) => Some(i.as_ref().clone()),
+                DashComponent::Gauge(_) => None,
+            })
+            .collect();
+        indicators.sort_by(|a, b| {
+            a.relative_y
+                .total_cmp(&b.relative_y)
+                .then(a.relative_x.total_cmp(&b.relative_x))
+        });
+        self.indicators = indicators;
+        self.last_frame = None;
+        let values = std::mem::take(&mut self.values);
+        self.set_live(&values, cx);
+        cx.notify();
+    }
+
+    /// The INI's channels' units.
+    pub fn set_channel_units(&mut self, units: HashMap<String, String>, cx: &mut Context<Self>) {
+        self.channel_units = units;
+        self.rebuild(cx);
+    }
+
+    /// A channel's units, by its key in the live values: the INI's, else
+    /// those of a gauge here showing it (an ECU's common names, such as
+    /// `map`, are not in its INI).
+    fn units_of(&self, key: &str) -> String {
+        self.channel_units
+            .get(key)
+            .filter(|u| !u.is_empty())
+            .cloned()
+            .or_else(|| {
+                self.gauges
+                    .iter()
+                    .find(|g| g.key.as_deref() == Some(key) && !g.source_units.is_empty())
+                    .map(|g| g.source_units.clone())
+            })
+            .unwrap_or_default()
+    }
+
+    /// New live values: gauges head for them, graphs take a sample.
+    pub fn set_live(&mut self, values: &HashMap<String, f64>, cx: &mut Context<Self>) {
+        let prefs = self.prefs.unwrap_or_else(|| Units::get(cx));
+        let mut graphed: Vec<String> = Vec::new();
+        for gauge in &mut self.gauges {
+            let g = &gauge.config;
+            if gauge.key.as_ref().is_none_or(|k| !values.contains_key(k)) {
+                gauge.key = find_key(values, &g.output_channel);
+            }
+            if let Some(v) = gauge.key.as_ref().and_then(|k| values.get(k)) {
+                // The file's units decide the conversion, as for its limits.
+                let v = to_preferred(*v, &gauge.source_units, &prefs);
+                let m = &mut gauge.motion;
+                m.target = if g.peg_limits {
+                    v.clamp(g.min.min(g.max), g.max.max(g.min))
+                } else {
+                    v
+                };
+                m.zone = zone(g, m.target, m.zone);
+                gauge.live = true;
+            }
+            if gauge.kind.graphs() {
+                graphed.extend(gauge.key.clone());
+                graphed.extend(gauge.series.iter().filter_map(|s| find_key(values, &s.channel)));
+            }
+        }
+        graphed.sort();
+        graphed.dedup();
+        for key in graphed {
+            if let Some(&v) = values.get(&key) {
+                let h = self.history.entry(key).or_default();
+                if h.len() == HISTORY {
+                    h.pop_front();
+                }
+                h.push_back(v);
+            }
+        }
+        self.values = values.clone();
+        cx.notify();
+    }
+
+    /// Move every graphic one frame on; true while any is still moving.
+    fn step(&mut self) -> bool {
+        let now = self.now_ms();
+        let dt = self.last_frame.map_or(1000. / 60., |t| now - t);
+        self.last_frame = Some(now);
+        let mut moving = false;
+        for gauge in &mut self.gauges {
+            let g = &gauge.config;
+            let m = &mut gauge.motion;
+            m.peak = m.peak.next(m.target, now, g.history_delay);
+            if settled(m.shown, m.target, g) {
+                m.shown = m.target;
+            } else {
+                m.shown = ema_step(m.shown, m.target, dt);
+                moving = true;
+            }
+        }
+        if !moving {
+            self.last_frame = None;
+        }
+        moving
+    }
+
+    /// A channel's recent values as fractions of `lo`..`hi`, converted
+    /// from `units` first.
+    fn history_of(&self, key: Option<&str>, units: &str, lo: f64, hi: f64, prefs: &UnitPrefs) -> Vec<f32> {
+        let span = if (hi - lo).abs() < f64::EPSILON { 1. } else { hi - lo };
+        key.and_then(|k| self.history.get(k))
+            .map(|h| {
+                h.iter()
+                    .map(|v| ((to_preferred(*v, units, prefs) - lo) / span) as f32)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// One gauge's card.
+    fn card(&self, gauge: &Gauge, prefs: &UnitPrefs, lt: &Lt) -> AnyElement {
+        let g = &gauge.config;
+        let level = level_of(gauge.motion.zone);
+        let reading = ui::Reading {
+            label: model::label_of(g).into(),
+            value: if gauge.live {
+                fixed(gauge.motion.target, g.value_digits).into()
+            } else {
+                "—".into()
+            },
+            units: g.units.clone().into(),
+            level,
+        };
+        let zones: Vec<(f32, f32, ui::Level)> = model::zones(g)
+            .into_iter()
+            .map(|(a, b, l)| (a, b, level_of_model(l)))
+            .collect();
+        let scale = || ui::Scale {
+            fill: geom::fraction(g, gauge.motion.shown),
+            zones: zones.clone(),
+            peak: g.peak_hold.then(|| geom::fraction(g, gauge.motion.peak.value)),
+            ends: (
+                fixed(g.min, g.label_digits).into(),
+                fixed(g.max, g.label_digits).into(),
+            ),
+        };
+        match gauge.kind {
+            Kind::Number => ui::number_card(&reading, lt),
+            Kind::Bar => ui::bar_card(&reading, &scale(), lt),
+            Kind::Dial => ui::dial_card(&reading, &scale(), lt),
+            Kind::Graph => {
+                // A limit line where each stretch past a limit begins.
+                let mut limits: Vec<(f32, ui::Level)> = zones
+                    .iter()
+                    .map(|(a, b, l)| (if *a <= 0. { *b } else { *a }, *l))
+                    .collect();
+                limits.dedup_by(|x, y| (x.0 - y.0).abs() < 1e-4);
+                let history = ui::History {
+                    points: self.history_of(gauge.key.as_deref(), &gauge.source_units, g.min, g.max, prefs),
+                    limits,
+                };
+                ui::graph_card(&reading, &history, lt)
+            }
+            Kind::Trend => {
+                let first = ui::TrendLine {
+                    label: model::first_series_label(g).into(),
+                    value: reading.value.clone(),
+                    color: lt.colors.series[0],
+                    points: self.history_of(gauge.key.as_deref(), &gauge.source_units, g.min, g.max, prefs),
+                };
+                let rest = gauge.series.iter().enumerate().map(|(i, s)| {
+                    let key = find_key(&self.values, &s.channel);
+                    let units = key.as_deref().map(|k| self.units_of(k)).unwrap_or_default();
+                    let to = |v: f64| to_preferred(v, &units, prefs);
+                    let (lo, hi) = (to(s.min), to(s.max));
+                    let latest = key.as_ref().and_then(|k| self.values.get(k)).map(|v| to(*v));
+                    let shown_units = prefs
+                        .conversion(&units)
+                        .filter(|_| !units.is_empty())
+                        .map_or(units.clone(), |c| c.units.to_string());
+                    ui::TrendLine {
+                        label: s.label.clone().into(),
+                        value: latest
+                            .map(|v| format!("{} {}", fixed(v, digits_for(hi - lo)), shown_units).trim().to_string())
+                            .unwrap_or_else(|| "—".into())
+                            .into(),
+                        color: lt.colors.series[(i + 1) % lt.colors.series.len()],
+                        points: self.history_of(key.as_deref(), &units, lo, hi, prefs),
+                    }
+                });
+                let lines: Vec<ui::TrendLine> = std::iter::once(first).chain(rest).collect();
+                ui::trend_card(model::label_of(g).into(), &lines, lt)
+            }
+        }
+    }
+
+    /// The indicators as a strip of lights.
+    fn lights(&self, lt: &Lt) -> Option<AnyElement> {
+        if self.indicators.is_empty() {
+            return None;
+        }
+        let lights = self.indicators.iter().map(|i| {
+            let on = find_key(&self.values, &i.output_channel)
+                .and_then(|k| self.values.get(&k))
+                .is_some_and(|v| *v != 0.);
+            let label = if on || i.off_text.trim().is_empty() {
+                i.on_text.trim()
+            } else {
+                i.off_text.trim()
+            };
+            let label = if label.is_empty() { i.output_channel.as_str() } else { label };
+            ui::indicator(label.to_string().into(), on, light_level(&i.on_background_color), lt)
+        });
+        Some(
+            h_flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .px(px(PAD))
+                .pb(px(4.))
+                .children(lights)
+                .into_any_element(),
+        )
+    }
+
+    fn header(&self, lt: &Lt) -> impl IntoElement {
+        let colors = lt.colors;
+        let name = self
+            .path
+            .as_deref()
+            .map(dash_name)
+            .unwrap_or_else(|| "Dashboard".into());
+        h_flex()
+            .flex_shrink_0()
+            .px(px(PAD))
+            .pt(px(12.))
+            .pb(px(8.))
+            .gap(px(10.))
+            .child(
+                div()
+                    .text_size(lt.text(text::TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.text)
+                    .child(name),
+            )
+    }
+
+    fn message(&self, title: &str, detail: String, lt: &Lt) -> AnyElement {
+        let colors = lt.colors;
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .child(
+                div()
+                    .text_size(lt.text(text::BODY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.text)
+                    .child(title.to_string()),
+            )
+            .child(
+                div()
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.muted)
+                    .child(detail),
+            )
+            .into_any_element()
+    }
+
+    /// The cards on the grid, packed for the measured width.
+    fn grid(&self, prefs: &UnitPrefs, lt: &Lt) -> AnyElement {
+        let width = (self.width.get() - 2. * PAD).max(MIN_CELL);
+        let cols = model::columns(width, MIN_CELL, GAP);
+        let cell_w = (width - GAP * (cols - 1) as f32) / cols as f32;
+        let row_h = (cell_w * 0.56).clamp(104., 150.);
+        let spans: Vec<(usize, usize)> = self.gauges.iter().map(|g| g.tile.span(cols)).collect();
+        let (places, rows) = model::pack(cols, &spans);
+        let cards = self.gauges.iter().zip(places.iter().zip(&spans)).map(|(gauge, (&(c, r), &(w, h)))| {
+            let w = w.min(cols);
+            div()
+                .absolute()
+                .left(px(PAD + c as f32 * (cell_w + GAP)))
+                .top(px(r as f32 * (row_h + GAP)))
+                .w(px(w as f32 * cell_w + (w - 1) as f32 * GAP))
+                .h(px(h as f32 * row_h + (h - 1) as f32 * GAP))
+                .child(self.card(gauge, prefs, lt))
+        });
+        let tall = rows as f32 * (row_h + GAP);
+        let measured = self.width.clone();
+        let measure = canvas(
+            move |bounds, window, _| {
+                let w = f32::from(bounds.size.width);
+                // A new width packs the cards again at the next frame.
+                if (w - measured.get()).abs() > 0.5 {
+                    measured.set(w);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .h(px(1.));
+        div()
+            .id("dashboard")
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap(px(8.))
+                    .pb(px(PAD))
+                    .children(self.lights(lt))
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(tall))
+                            .child(measure)
+                            .children(cards),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for DashView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let lt = Lt::get(cx).clone();
+        let body = if let Some(problem) = &self.problem {
+            self.message("The dashboard couldn't be read", problem.clone(), &lt)
+        } else if self.file.is_none() && self.loading {
+            self.message("Loading the dashboard…", String::new(), &lt)
+        } else if self.file.is_some() {
+            if self.step() {
+                window.request_animation_frame();
+            }
+            let prefs = self.prefs.unwrap_or_else(|| Units::get(cx));
+            if self.gauges.is_empty() && self.indicators.is_empty() {
+                self.message("This dashboard is empty", String::new(), &lt)
+            } else {
+                self.grid(&prefs, &lt)
+            }
+        } else {
+            self.message("No dashboards", "The dashboards folder is empty.".into(), &lt)
+        };
+        v_flex()
+            .size_full()
+            .bg(lt.colors.bg)
+            .child(self.header(&lt))
+            .child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+fn level_of(z: Zone) -> ui::Level {
+    match z {
+        Zone::Normal => ui::Level::Normal,
+        Zone::Warn => ui::Level::Warn,
+        Zone::Critical => ui::Level::Danger,
+    }
+}
+
+fn level_of_model(l: model::Level) -> ui::Level {
+    match l {
+        model::Level::Warn => ui::Level::Warn,
+        model::Level::Danger => ui::Level::Danger,
+    }
+}
+
+/// Decimals for a trend line by its range.
+fn digits_for(span: f64) -> i32 {
+    match span.abs() {
+        s if s <= 10. => 2,
+        s if s <= 100. => 1,
+        _ => 0,
+    }
+}
+
+/// What a lit indicator means, from the colour the file lights it with:
+/// red is a fault, amber a warning, anything else plain on.
+fn light_level(c: &TsColor) -> ui::Level {
+    let (r, g, b) = (c.red as f32, c.green as f32, c.blue as f32);
+    if r > 150. && g < 110. && b < 110. {
+        ui::Level::Danger
+    } else if r > 170. && g > 110. && b < 90. {
+        ui::Level::Warn
+    } else {
+        ui::Level::Normal
+    }
+}
+
+/// A value in `units`, in the preferred units.
+fn to_preferred(v: f64, units: &str, prefs: &UnitPrefs) -> f64 {
+    match prefs.conversion(units) {
+        Some(c) if !units.is_empty() => c.apply(v),
+        _ => v,
+    }
+}
+
+/// A channel's key in the live values: as written, else ignoring case.
+fn find_key(values: &HashMap<String, f64>, channel: &str) -> Option<String> {
+    if channel.is_empty() {
+        return None;
+    }
+    if values.contains_key(channel) {
+        return Some(channel.to_string());
+    }
+    values
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case(channel))
+        .cloned()
+}
+
+/// A gauge in the preferred units: its ends, limits and unit label
+/// converted when its units have a preferred alternative.
+fn convert(g: &GaugeConfig, prefs: &UnitPrefs) -> GaugeConfig {
+    let mut g = g.clone();
+    if g.units.is_empty() {
+        return g;
+    }
+    let Some(c) = prefs.conversion(&g.units) else {
+        return g;
+    };
+    let f = |v: f64| c.apply(v);
+    g.min = f(g.min);
+    g.max = f(g.max);
+    for limit in [
+        &mut g.low_warning,
+        &mut g.high_warning,
+        &mut g.low_critical,
+        &mut g.high_critical,
+    ] {
+        *limit = limit.map(f);
+    }
+    g.hysteresis = g.hysteresis.map(|h| h * c.scale);
+    if g.major_ticks > 0. {
+        g.major_ticks *= c.scale;
+    }
+    g.value_digits = c.digits(g.value_digits.max(0) as u8) as i32;
+    g.label_digits = c.digits(g.label_digits.max(0) as u8) as i32;
+    g.history_value = f(g.history_value);
+    g.units = c.units.to_string();
+    g
+}
+
+/// A dashboard's name: its file name without the extension.
+pub fn dash_name(path: &str) -> String {
+    let name = std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string());
+    for ext in [".ltdash.xml", ".dash", ".gauge", ".xml"] {
+        if name.to_lowercase().ends_with(ext) {
+            return name[..name.len() - ext.len()].to_string();
+        }
+    }
+    name
+}
+
+/// The dashboard to start with: the one chosen last, else Telemetry Live,
+/// Basic, the first LibreTune one, the first.
+fn start_dashboard(list: &[DashFileInfo], saved: Option<&str>) -> Option<String> {
+    let by_name = |n: &str| list.iter().find(|d| d.name == n).map(|d| d.path.clone());
+    saved
+        .and_then(by_name)
+        .or_else(|| by_name("Telemetry Live.ltdash.xml"))
+        .or_else(|| by_name("Basic.ltdash.xml"))
+        .or_else(|| {
+            list.iter()
+                .find(|d| d.category == "LibreTune")
+                .map(|d| d.path.clone())
+        })
+        .or_else(|| list.first().map(|d| d.path.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{convert, dash_name, find_key, start_dashboard};
+    use libretune_backend::dash_layout::DashFileInfo;
+    use libretune_core::dash::GaugeConfig;
+    use libretune_core::display_units::UnitPrefs;
+    use std::collections::HashMap;
+
+    fn info(name: &str, category: &str) -> DashFileInfo {
+        DashFileInfo {
+            name: name.into(),
+            path: format!("/d/{name}"),
+            category: category.into(),
+        }
+    }
+
+    #[test]
+    fn the_start_dashboard_is_the_last_one_then_the_defaults() {
+        let list = vec![
+            info("A.dash", "Legacy (TunerStudio)"),
+            info("Basic.ltdash.xml", "LibreTune"),
+            info("Telemetry Live.ltdash.xml", "LibreTune"),
+        ];
+        assert_eq!(start_dashboard(&list, Some("A.dash")).as_deref(), Some("/d/A.dash"));
+        assert_eq!(
+            start_dashboard(&list, Some("Gone.dash")).as_deref(),
+            Some("/d/Telemetry Live.ltdash.xml")
+        );
+        assert_eq!(start_dashboard(&list[..2], None).as_deref(), Some("/d/Basic.ltdash.xml"));
+        assert_eq!(start_dashboard(&list[..1], None).as_deref(), Some("/d/A.dash"));
+        assert_eq!(start_dashboard(&[], None), None);
+    }
+
+    #[test]
+    fn names_drop_the_extension() {
+        assert_eq!(dash_name("/x/Telemetry Live.ltdash.xml"), "Telemetry Live");
+        assert_eq!(dash_name("C:/x/My.DASH"), "My");
+    }
+
+    #[test]
+    fn channels_are_found_ignoring_case() {
+        let values = HashMap::from([("RPM".to_string(), 1.)]);
+        assert_eq!(find_key(&values, "rpm").as_deref(), Some("RPM"));
+        assert_eq!(find_key(&values, "map"), None);
+    }
+
+    #[test]
+    fn a_gauge_converts_with_its_units() {
+        let g = GaugeConfig {
+            units: "°C".into(),
+            min: -40.,
+            max: 120.,
+            high_warning: Some(100.),
+            ..GaugeConfig::default()
+        };
+        let f = convert(&g, &UnitPrefs::imperial());
+        assert_eq!(f.units, "°F");
+        assert!((f.min - -40.).abs() < 1e-9 && (f.max - 248.).abs() < 1e-9);
+        assert!((f.high_warning.unwrap() - 212.).abs() < 1e-9);
+        assert_eq!(convert(&g, &UnitPrefs::metric()).units, "°C");
+    }
+}

@@ -25,7 +25,7 @@ The GPUI migration is done when every box in this file is ticked
 - [x] ⌘Q quits (native LibreTune app menu) — `menus/useNativeMacMenu.ts`
 - [x] Night/day appearance follows the system (Graphite night + day palette from `lt.css`) — `themes/`
 - [x] Backend bridge: realtime updates coalesced to one UI update per frame — `hooks/useRealtimeStream.ts`, `stores/realtimeStore.ts`
-- [x] INI front-page gauges shown live as readouts (INI title, units, digits, warn/danger colours) — `components/dashboards/TsDashboard.tsx`
+- [x] INI front-page gauges shown live as readouts (INI title, units, digits, warn/danger colours) — `components/dashboards/TsDashboard.tsx` *(M0 stand-in; replaced in M4 by the dashboard's cards)*
 - [x] Status bar: live / waiting / error state, stream rate — `components/tuner-ui/StatusBar.tsx`
 - [x] Demo badge and ECU signature in the header — `components/WelcomeView.tsx`
 
@@ -327,8 +327,19 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 
 ## M4 — dashboard
 
+Redesigned, not ported (decided 2026-12-12): the React gauges (metal
+bezels, LCD frames, needles) and TS's free-placed look are not carried
+over. Every dashboard, ours or an imported `.dash`, is shown as flat
+instrument cards in the app's colours on a grid that reflows with the
+window. Each TS painter maps to the nearest of five cards (dial, bar,
+number, graph, trend); a file keeps its channels, titles, ranges, limits,
+digits, peak hold and reading order, and drops its colours, fonts, images
+and geometry. Rows that only made sense for TS's look moved to "Decide" as
+dropped.
+
+
 ### Dashboard tab — `components/dashboards/TsDashboard.tsx`
-- [ ] Dashboard tab (not closable); starting dashboard: last selected (`selected_dashboard`) → Telemetry Live → Basic → first LibreTune → first
+- [ ] Dashboard tab (not closable); starting dashboard: last selected (`selected_dashboard`) → Telemetry Live → Basic → first LibreTune → first *(GPUI: built, waiting for the hand test)*
 - [ ] Loading, error (with "Select Dashboard") and empty states
 - [ ] Header: title and "Change ▼" — `components/dashboards/components/DashboardHeader.tsx`
 - [ ] Selector grouped by category (User, Reference, A–Z) with counts, current highlighted, path tooltip, "Import TS Dashboard Files…" — `components/DashboardSelectorOverlay.tsx`
@@ -336,61 +347,41 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Export to `.ltdash.xml` / `.dash` / `.gauge` (`export_dashboard`)
 - [ ] Sync Ranges from INI `[GaugeConfigurations]` (min/max, warn/danger, units, title, digits); automatic on load and INI change when `auto_sync_gauge_ranges` — `hooks/useGaugeRangeSync.ts`
 - [ ] Validate (nE/nW) button and panel of errors/warnings (`validate_dashboard`) — `components/ValidationPanel.tsx`
-- [ ] Legacy layout toggle (TS geometry; on automatically for `.dash`/`.gauge`) — `DashboardHeader.tsx`
-- [ ] Dismissable compatibility banner for unsupported painters — `components/CompatibilityBar.tsx`
-- [ ] Background colour, dither, embedded image (Stretch/Fit/Center/Tile); aspect from the gauges' bounding box — `components/DashboardCanvas.tsx`
-- [ ] Fit-to-view scaling down to 0.78, then vertical scroll — `hooks/useDashboardScale.ts`
 - [ ] Per-gauge `enabled_condition` (re-evaluated every 250 ms) and extra clusters with their own conditions — `hooks/useEnabledCondition.ts`
-- [ ] Startup needle sweep when the engine is off — `hooks/useGaugeSweep.ts`
+- [ ] Startup sweep of the dials and bars when the engine is off — `hooks/useGaugeSweep.ts`
 - [ ] Gauge Demo (all gauges sweep through their range) — `hooks/useGaugeDemo.ts`
 - [ ] Changes outside the designer (sync ranges, background, replace gauge) are saved *(React: memory only until a designer Save)*
-- [ ] Default dashboards Basic, Tuning, Racing (and Telemetry Live) match today's — `src-tauri/src/lib.rs`, `crates/libretune-core/src/dash/layout.rs`
+- [ ] Default dashboards Basic, Tuning and Telemetry Live show the same channels, ranges and limits as today's, as cards — `src-tauri/src/lib.rs`, `crates/libretune-core/src/dash/layout.rs` *(changed: not their look; Racing is already retired by the backend; GPUI: built, waiting for the hand test)*
 - [ ] Reset dashboards to defaults (`reset_dashboards_to_defaults`; no React UI)
 
 ### Gauge context menu — `components/dashboards/GaugeContextMenu.tsx`
 - [ ] Reload Default Gauges
 - [ ] Replace gauge from INI gauge categories (designer mode) *(React: calls the unregistered `get_gauge_categories`, so only a hardcoded fallback list works)*
 - [ ] Reset Value (peak) *(React: logs only)*
-- [ ] Background ▸ Set Background Color, Set Dither Color
-- [ ] Background ▸ Set Background Image…, Image Position Stretch / Tile / Center *(React: no handlers)*
-- [ ] Antialiasing toggle *(React: no visible effect)*
 - [ ] Designer Mode toggle
 - [ ] Gauge Demo / Stop Gauge Demo
 
-### Gauge types — `components/gauges/painters/`
-- [ ] AnalogGauge (also BasicAnalogGauge, CircleAnalogGauge)
-- [ ] AsymmetricSweepGauge
-- [ ] BasicReadout
-- [ ] HorizontalBarGauge
-- [ ] HorizontalDashedBar
-- [ ] VerticalBarGauge
-- [ ] VerticalDashedBar
-- [ ] HorizontalLineGauge
-- [ ] AnalogBarGauge
-- [ ] AnalogMovingBarGauge
-- [ ] Histogram (real value distribution) *(React: draws a fake bell curve)*
-- [ ] LineGraph (channel history)
-- [ ] RoundGauge
-- [ ] RoundDashedGauge
-- [ ] FuelMeter
-- [ ] Tachometer
-- [ ] TelemetryStat (LibreTune tile with accent stripe and range bar)
-- [ ] MultiChannelTrend (up to 3 channels, own ranges, legend)
-- [ ] Unknown painter names fall back to BasicReadout — `painters/index.ts`
-- [ ] Shared: TS geometry (face angle, start, sweep, counter-clockwise), warn/critical zones low and high with hysteresis, peak hold with TS history decay, EMA smoothing, spike flash, `peg_limits`, embedded TTF fonts and images, per-gauge antialiasing — `TsGauge.tsx`, `useGaugeRenderer.ts`, `painters/gaugeGeometry.ts`
-- [ ] Indicators: BasicRectangleIndicator, BulbIndicator (glow), image on/off, Led — `components/gauges/TsIndicator.tsx`
+### Gauge cards — `ui/gauge.rs` (replace `components/gauges/painters/`)
+- [ ] Dial (thin 270° arc, number inside, limit stretches as an outer ring, peak tick): AnalogGauge, BasicAnalogGauge, CircleAnalogGauge, AsymmetricSweepGauge, Tachometer, RoundGauge, RoundDashedGauge, FuelMeter, AnalogBarGauge, AnalogMovingBarGauge *(GPUI: built, waiting for the hand test)*
+- [ ] Bar (number over a thin bar, limit marks, ends below): HorizontalBarGauge, VerticalBarGauge, HorizontalLineGauge, HorizontalDashedBar, VerticalDashedBar *(GPUI: built, waiting for the hand test)*
+- [ ] Number (label and big number): BasicReadout *(GPUI: built, waiting for the hand test)*
+- [ ] Graph (number over the channel's last 15 s, limit lines): LineGraph, TelemetryStat (one cell); Histogram *(changed: shown as its history line, not a distribution; React drew a fake bell curve)* *(GPUI: built, waiting for the hand test)*
+- [ ] Trend (several channels, each on its own range, legend with latest values in preferred units; app series colours): MultiChannelTrend, series 2–12 *(GPUI: built, waiting for the hand test)*
+- [ ] Unknown painter names fall back to Number — `painters/index.ts`
+- [ ] Shared: warn/critical zones low and high with hysteresis (limits outside the range ignored), peak hold with TS history decay, EMA smoothing of the graphic only (numbers show the latest value), `peg_limits`, unit preferences *(GPUI: built, waiting for the hand test; changed: no spike flash)*
+- [ ] Indicators as a strip of lights above the cards (lit: tinted pill, red/amber/accent from the file's on colour) — `components/gauges/TsIndicator.tsx` *(GPUI: built, waiting for the hand test)*
+- [ ] Grid: cards packed in reading order (the file's canvas order, or the designer's), small cards fill gaps, 190 px minimum cell, reflows with the width, scrolls *(GPUI: built, waiting for the hand test)*
 
 ### Designer — `components/dashboards/DashboardDesigner.tsx`, `designer/`
-- [ ] Toolbar: Undo, Redo, Copy, Paste, Delete, grid toggle, Snap None/1/2/5/10 %, Align left/center/right/top/middle/bottom, Save, Exit — `DesignerToolbar.tsx`
+- [ ] Toolbar: Undo, Redo, Copy, Paste, Delete, Save, Exit — `DesignerToolbar.tsx` *(changed: no grid toggle, snap or align: the grid places cards)*
 - [ ] Keys: Del/Backspace, Ctrl/⌘+Z, Ctrl+Shift+Z / Ctrl+Y, Ctrl/⌘+C / V, Ctrl/⌘+S, Esc deselect — `useDesignerKeyboard.ts`
-- [ ] Undo history; paste gets a new id and a +5 % nudge — `useDesignerHistory.ts`
-- [ ] Select, drag to move with snap, 8 resize handles, 5 % minimum — `useDesignerDragResize.ts`
-- [ ] Gauge palette: drag any of the 20 painters onto the canvas — `GaugePalette.tsx`
+- [ ] Undo history; paste gets a new id and goes after the copied card — `useDesignerHistory.ts`
+- [ ] Select, drag to reorder on the grid, tile size Small / Wide / Large / Full — `useDesignerDragResize.ts` *(changed from free move and resize handles)*
+- [ ] Card palette: the five cards — `GaugePalette.tsx` *(changed from the 20 TS painters)*
 - [ ] Drop a channel to create a readout (range from INI scale/translate) — `useDesignerDrop.ts`
-- [ ] Layers: stack order, select, ▲/▼, hide/show, delete — `LayerPanel.tsx`
-- [ ] Gauge properties: title, channel, min, max, reset range, units, warning, critical, type, digits, lock aspect, X/Y/W/H %, enabled condition, peak hold, hysteresis; MultiChannelTrend series 2–3 (channel, label, min, max, colour) — `PropertyEditor.tsx`
-- [ ] Indicator properties: channel, on/off labels, type (Rectangle/Bulb/LED), enabled condition, X/Y/W/H % — `PropertyEditor.tsx`
-- [ ] Asset manager: add PNG/GIF/TTF (several at once), thumbnail and size, edit id, delete — `AssetManager.tsx`
+- [ ] Card list: order, select, ▲/▼, hide/show, delete — `LayerPanel.tsx` *(changed: no stacking, cards don't overlap)*
+- [ ] Card properties: title, channel, min, max, reset range, units, warning, critical, kind, tile size, digits, enabled condition, peak hold, hysteresis; trend lines 2–12 (channel, label, min, max) — `PropertyEditor.tsx` *(changed: no X/Y/W/H, aspect or line colours)*
+- [ ] Indicator properties: channel, on/off labels, colour (plain / warning / fault), enabled condition — `PropertyEditor.tsx` *(changed: one light style, no position)*
 
 ### Import `.dash` — `components/dialogs/ImportDashboardDialog.tsx`
 - [ ] Pick several `.dash`/`.xml` files; status per file (checking / conflict / ready / importing / done / error); remove from list
@@ -398,12 +389,8 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Counts, "Import N Files", Done; selects the first imported dashboard
 
 ### Dashboard settings (Settings → General → Dashboard)
-- [ ] Snap gauges to grid (`gauge_snap_to_grid`) *(React: saved, never read)*
-- [ ] Free move, ignoring snap (`gauge_free_move`) *(React: never read)*
-- [ ] Lock gauge positions (`gauge_lock`) *(React: never read)*
 - [ ] Auto-sync gauge ranges from INI (`auto_sync_gauge_ranges`, on)
 - [ ] Gauge refresh rate 10 / 15 / 20 / 25 / 30 Hz (`dashboard_refresh_hz`, 30)
-- [ ] Right-align gauge values (`gauge_right_align_values`)
 
 ## M5 — project and connection flows
 
@@ -683,6 +670,18 @@ Not reachable by users in React, saved but unused, or only documented.
 - [ ] Hotkey editor "Custom" category and scheme import (promised, missing) — `components/dialogs/HotkeyEditor.tsx`
 - [ ] Debug hook `window.__libretune_debug()` (single realtime read, `debug_single_realtime_read`) — `App.tsx`
 - [x] Dropped (decided 2026-12-12): Port editor tab (`std_port_edit` / `[PortEditor]`): function search, groups (Injectors/Ignition/Aux/Inputs), per-function pin dropdown, Required badge, unassigned-required warnings, pinout grid with legend, Reset, Save Configuration (`save_port_editor_assignments`), Cancel — `components/hardware/PortEditor.tsx` *(React: pins and functions are hardcoded, not from the INI)* *(GPUI: `std_port_edit` opens a note that pins are assigned in the ECU's own dialogs; the backend's port-editor store stays for the Tauri app until M10)*
+- [x] Dropped (decided 2026-12-12, dashboard redesign): Legacy layout toggle (TS geometry; on automatically for `.dash`/`.gauge`) — `DashboardHeader.tsx`
+- [x] Dropped (decided 2026-12-12, dashboard redesign): Dismissable compatibility banner for unsupported painters — `components/CompatibilityBar.tsx`
+- [x] Dropped (decided 2026-12-12, dashboard redesign): Background colour, dither, embedded image (Stretch/Fit/Center/Tile); aspect from the gauges' bounding box — `components/DashboardCanvas.tsx`
+- [x] Dropped (decided 2026-12-12, dashboard redesign): Fit-to-view scaling down to 0.78, then vertical scroll — `hooks/useDashboardScale.ts`
+- [x] Dropped (decided 2026-12-12, dashboard redesign): Background ▸ Set Background Color, Set Dither Color
+- [x] Dropped (decided 2026-12-12, dashboard redesign): Background ▸ Set Background Image…, Image Position Stretch / Tile / Center *(React: no handlers)*
+- [x] Dropped (decided 2026-12-12, dashboard redesign): Antialiasing toggle *(React: no visible effect)*
+- [x] Dropped (decided 2026-12-12, dashboard redesign): Asset manager: add PNG/GIF/TTF (several at once), thumbnail and size, edit id, delete — `AssetManager.tsx`
+- [x] Dropped (decided 2026-12-12, dashboard redesign): Snap gauges to grid (`gauge_snap_to_grid`) *(React: saved, never read)*
+- [x] Dropped (decided 2026-12-12, dashboard redesign): Free move, ignoring snap (`gauge_free_move`) *(React: never read)*
+- [x] Dropped (decided 2026-12-12, dashboard redesign): Lock gauge positions (`gauge_lock`) *(React: never read)*
+- [x] Dropped (decided 2026-12-12, dashboard redesign): Right-align gauge values (`gauge_right_align_values`)
 
 ## Appendix — backend commands
 

@@ -210,6 +210,27 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .bar{position:relative;height:6px;border-radius:3px;background:var(--raised)}
 .bar > span{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--accent)}
 .bar > i{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--warn)}
+/* Dashboard instruments (ui/gauge.rs, added 2026-12). Flat cards on a grid that reflows (cells ≥190px, 12px gaps, rows 104–150px; tiles 1×1, 2×1, 2×2, full×2). Label --muted 12px; number --font-num semibold, --text, turning --warn / --danger past a limit; units --muted 12px on its baseline. Only graphics glide; numbers show the latest value */
+.gauge{background:var(--panel);border:1px solid var(--border);border-radius:var(--r-xl);padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0;box-sizing:border-box;overflow:hidden}
+.gauge .lab{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gauge .num{font-family:var(--font-num);font-weight:600;font-size:24px;line-height:1.05;color:var(--text)}
+.gauge .num.big{font-size:30px}
+.gauge .num.warn{color:var(--warn)} .gauge .num.danger{color:var(--danger)}
+.gauge .num small{font-family:var(--font-ui);font-weight:400;font-size:12px;color:var(--muted);margin-left:5px}
+/* bar: 6px --raised track, --accent fill (the level's colour past a limit), 2×12px marks where limits begin in --warn/--danger, a --muted peak mark; ends below in --faint mono 11px */
+.gauge .bar{height:6px;border-radius:3px;background:var(--raised);position:relative}
+.gauge .bar > span{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--accent)}
+.gauge .bar > i{position:absolute;top:-3px;bottom:-3px;width:2px}
+.gauge .ends{display:flex;justify-content:space-between;font-family:var(--font-num);font-size:11px;color:var(--faint)}
+/* dial: a 270° arc open at the bottom, stroke 4.5% of the box (5–9px), --raised track, round-ended value arc in --accent; stretches past the limits as a 2px ring 4px outside; a --muted peak tick; the number inside (42% of the radius, at most 44px), units under it; ends under the arc's tips */
+/* spark: the history as a 1.5px line in --accent (or the level's colour) over a fill fading from 26% to 0, a 3px dot at the latest, limit lines dashed at 50% */
+/* trend: 1px --border grid lines at quarters, one line per channel in --series-1…6 on its own range, legend of dots, labels and latest values above */
+/* indicators: a strip of 26px pills above the cards; lit: the tint of --accent / --warn / --danger with a 7px dot in the colour; dark: --raised with a --faint dot and --muted text */
+.gauge-light{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:var(--r-full);background:var(--raised);color:var(--muted);font-size:12px}
+.gauge-light::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--faint)}
+.gauge-light.on{background:var(--accent-tint);color:var(--text)} .gauge-light.on::before{background:var(--accent)}
+.gauge-light.warn{background:var(--warn-tint)} .gauge-light.warn::before{background:var(--warn)}
+.gauge-light.danger{background:var(--danger-tint)} .gauge-light.danger::before{background:var(--danger)}
 
 /* Page controls (added with the GPUI app, 2026-12). The chrome sizes above
    (28 px .btn, 24 px .btn.sm, 20 px .kbd-key) read as too small on full

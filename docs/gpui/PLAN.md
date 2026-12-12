@@ -265,7 +265,7 @@ Measured on the demo, release build: ~3 % CPU on the dashboard.
 | M1 | App frame: native macOS menu bar / title-bar menus elsewhere, toolbar, sidebar tree from the INI with icons, tabs, status bar, theme settings (incl. text size) | Every sidebar item opens something, even a placeholder |
 | M2 | Table editor (VE first): heatmap, Set Equal / Scale / Interpolate / Smooth / Re-bin, copy/paste, keyboard, live cursor and trail, undo (through the change history), burn, `.table` import/export, 2D curves | VE table edited against the simulator and burned |
 | M3 | INI dialogs: every field type, enable conditions, panels, indicator panels, synthesized `std_*` panels | Most of the sidebar tree works |
-| M4 | Dashboard: all 13 gauge types, `.dash` import, designer mode | The three default dashboards match today's |
+| M4 | Dashboard, redesigned (2026-12-12): flat instrument cards on a reflowing grid; every TS painter maps to one of five cards; `.dash` import re-skinned; designer for order, tile size and properties | The default dashboards show today's channels, ranges and limits as cards |
 | M5 | Project and connection flows: welcome / project picker, new project, connect wizard, signature mismatch, ECU sync, autosave and the change history (replacing Save, restore points and tune history), TS project import | A full new-project-to-tuning loop |
 | M6 | Logging: data log + playback, log charts, tooth / composite logger | |
 | M7 | AutoTune and the AFR delay test | |

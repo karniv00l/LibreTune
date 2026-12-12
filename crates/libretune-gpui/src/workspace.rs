@@ -31,6 +31,7 @@ use crate::app_menus::{
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
+use crate::dash::DashView;
 use crate::curve_view::{CurveEvent, CurveView};
 use crate::dialog_view::{DialogEvent, DialogView};
 use crate::help_view::HelpView;
@@ -43,8 +44,8 @@ use crate::menu_tree::{self, Kind, Node};
 use crate::notify::{self, Kind as Toast};
 use crate::panes::{self, drop_zone, Axis, Edge, PaneId, Panes, Zone};
 use crate::readouts::{
-    channel_label, channel_readout, channel_units, gauge_readout, logging_dot_lit, logging_label,
-    shown, Level, RateMeter, Readout,
+    channel_label, channel_units, logging_dot_lit, logging_label,
+    shown, RateMeter,
 };
 use crate::settings_model::Section;
 use crate::settings_view::SettingsView;
@@ -112,6 +113,8 @@ pub struct Workspace {
     dialog_views: HashMap<(String, u32), (Entity<DialogView>, Subscription)>,
     /// A page for every open INI help topic.
     help_views: HashMap<(String, u32), Entity<HelpView>>,
+    /// The dashboard tab's view.
+    dash: Entity<DashView>,
     /// Tools › Calibrate Throttle Sensor, while its tab is open.
     tps: Option<(Entity<TpsView>, Subscription)>,
     /// Calibrate AFR Sensor (`std_ms2geno2`), while its tab is open.
@@ -238,9 +241,11 @@ impl Workspace {
             })
             .unwrap_or(true)
         });
+        let dash = cx.new(|cx| DashView::new(backend.clone(), cx));
         Self {
             backend,
             focus,
+            dash,
             settings: None,
             status: None,
             gauges: Vec::new(),
@@ -372,6 +377,7 @@ impl Workspace {
                 // and tables are left as they were.
                 self.regions.live(cx);
                 self.live_changed(cx);
+                self.dash.update(cx, |d, cx| d.set_live(&self.values, cx));
                 // Tables on screen move their live cell; each redraws
                 // only when it moved.
                 for table in self.visible_tables() {
@@ -456,6 +462,12 @@ impl Workspace {
         self.gauges = loaded.gauges;
         self.channels = loaded.channels;
         self.channel_info = loaded.channel_info;
+        let units: HashMap<String, String> = self
+            .channel_info
+            .iter()
+            .map(|c| (c.name.clone(), c.units.clone()))
+            .collect();
+        self.dash.update(cx, |d, cx| d.set_channel_units(units, cx));
         self.nodes = menu_tree::build(&loaded.menus, &loaded.curves);
         self.search_index = loaded.index;
         self.set_tools_menu(&loaded.caps, cx);
@@ -1676,21 +1688,6 @@ impl Workspace {
         }
     }
 
-    fn readouts(&self, cx: &App) -> Vec<Readout> {
-        let prefs = Units::get(cx);
-        if self.gauges.is_empty() {
-            self.channels
-                .iter()
-                .map(|c| channel_readout(c, &self.channel_info, &self.values, &prefs))
-                .collect()
-        } else {
-            self.gauges
-                .iter()
-                .map(|g| gauge_readout(g, &self.values, &prefs))
-                .collect()
-        }
-    }
-
     // ---- title bar -------------------------------------------------------
 
     fn title_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2585,7 +2582,7 @@ impl Workspace {
                 .child(note("⌘W closes this pane.", lt))
                 .into_any_element(),
             Some(tab) => match tab.content {
-                Content::Dashboard => self.regions.dashboard.clone().into_any_element(),
+                Content::Dashboard => self.dash.clone().into_any_element(),
                 Content::Ini {
                     kind: Kind::Table,
                     ref target,
@@ -2673,54 +2670,6 @@ impl Workspace {
             .bg(lt.colors.bg)
             .child(page)
             .into_any_element()
-    }
-
-    fn dashboard(&self, lt: &Lt, cx: &App) -> impl IntoElement {
-        let colors = lt.colors;
-        h_flex().flex_wrap().content_start().gap(px(12.)).children(
-            self.readouts(cx).into_iter().map(|r| {
-                let value_color = match r.level {
-                    Level::Normal => colors.text,
-                    Level::Warn => colors.warn,
-                    Level::Danger => colors.danger,
-                };
-                v_flex()
-                    .w(px(220.))
-                    .px(px(14.))
-                    .py(px(12.))
-                    .gap(px(4.))
-                    .rounded(px(10.))
-                    .bg(colors.panel)
-                    .border_1()
-                    .border_color(colors.border)
-                    .child(
-                        div()
-                            .text_size(lt.text(text::SMALL))
-                            .text_color(colors.muted)
-                            .child(r.label),
-                    )
-                    .child(
-                        h_flex()
-                            .items_baseline()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .font_family(text::NUM_FONT)
-                                    .text_size(lt.text(text::NUM_XL))
-                                    .line_height(relative(1.1))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(value_color)
-                                    .child(r.value),
-                            )
-                            .child(
-                                div()
-                                    .text_size(lt.text(text::SMALL))
-                                    .text_color(colors.muted)
-                                    .child(r.units),
-                            ),
-                    )
-            }),
-        )
     }
 
     // ---- status bar ------------------------------------------------------
@@ -3547,7 +3496,6 @@ enum Part {
     Sidebar,
     Panes,
     Status,
-    Dashboard,
 }
 
 impl Region {
@@ -3574,10 +3522,6 @@ impl Render for Region {
                     w.node(&root, Vec::new(), window, cx)
                 }
                 Part::Status => w.status_bar(cx).into_any_element(),
-                Part::Dashboard => {
-                    let lt = Lt::get(cx).clone();
-                    w.dashboard(&lt, cx).into_any_element()
-                }
             })
             .unwrap_or_else(|_| div().into_any_element())
     }
@@ -3588,7 +3532,6 @@ struct Regions {
     sidebar: Entity<Region>,
     panes: Entity<Region>,
     status: Entity<Region>,
-    dashboard: Entity<Region>,
     /// When the status bar last redrew for live data.
     status_drawn: Instant,
 }
@@ -3605,7 +3548,6 @@ impl Regions {
             sidebar: region(Part::Sidebar),
             panes: region(Part::Panes),
             status: region(Part::Status),
-            dashboard: region(Part::Dashboard),
             status_drawn: Instant::now(),
         }
     }
@@ -3620,6 +3562,5 @@ impl Regions {
             self.status_drawn = now;
             self.status.update(cx, |_, cx| cx.notify());
         }
-        self.dashboard.update(cx, |_, cx| cx.notify());
     }
 }
