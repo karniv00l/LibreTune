@@ -19,6 +19,7 @@ mod look;
 mod menu_tree;
 mod new_project;
 mod notify;
+mod online_ini;
 mod panes;
 mod readouts;
 mod settings_model;

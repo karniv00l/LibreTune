@@ -26,8 +26,8 @@ use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
     CloseProject, CloseTab, CloseWindow, Connect, Disconnect, FocusNextPane, FocusPreviousPane,
     MergePanes, Minimize, MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NextTab,
-    OpenProject, OpenSettings, OpenTool, PreviousTab, Quit, SearchSidebar, SidebarOnLeft,
-    SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen, ToggleSidebar, Zoom,
+    OpenProject, OpenSettings, OpenTool, PreviousTab, Quit, SearchIniOnline, SearchSidebar,
+    SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen, ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -632,6 +632,61 @@ impl Workspace {
         });
     }
 
+    /// File › Search for INI Online….
+    pub fn search_ini_online(&mut self, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        let backend = self.backend.clone();
+        let handle = self.window;
+        let project = self.project.is_some();
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                crate::online_ini::open(backend, this, project, window, cx);
+            });
+        });
+    }
+
+    /// The project took another definition (outside a connect): a link made
+    /// under the old one is closed (its protocol came from it), and what
+    /// comes from the definition is read again.
+    pub fn definition_switched(&mut self, cx: &mut Context<Self>) {
+        let connected = self.ecu_connected();
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            if connected {
+                let _ = backend
+                    .run(|b| async move {
+                        let _ = b.stop_realtime_stream().await;
+                        b.disconnect_ecu().await
+                    })
+                    .await;
+            }
+            let loaded = backend
+                .run(|b| async move {
+                    let project = b.get_current_project().await?;
+                    load_session(&b, project).await
+                })
+                .await
+                .and_then(|r| r.map_err(String::from));
+            let _ = this.update(cx, |this, cx| {
+                if connected {
+                    this.dash.update(cx, |d, cx| d.clear_live(cx));
+                    notify::toast(
+                        this.window,
+                        Toast::Warning,
+                        "Disconnected: connect again to read the ECU with the new definition.",
+                        cx,
+                    );
+                }
+                match loaded {
+                    Ok(loaded) => this.definition_changed(loaded, cx),
+                    Err(e) => notify::toast(this.window, Toast::Error, e, cx),
+                }
+                this.refresh_status(cx);
+            });
+        })
+        .detach();
+    }
+
     /// ECU › Connect…: the Connect dialog, set up from the project.
     pub fn open_connect(&mut self, cx: &mut Context<Self>) {
         let w = self.window;
@@ -1149,6 +1204,11 @@ impl Workspace {
         self.debug_open(cx);
         #[cfg(debug_assertions)]
         self.debug_connect(cx);
+        // Debug: LIBRETUNE_DEBUG_ONLINE_INI=1 opens Search for INI Online.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("LIBRETUNE_DEBUG_ONLINE_INI").is_some() {
+            self.search_ini_online(cx);
+        }
     }
 
     /// Debug: `LIBRETUNE_DEBUG_CONNECT=dialog` opens the Connect dialog once a
@@ -3953,6 +4013,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<NewProject>(&workspace, cx, |w, cx| w.new_project(cx));
     on::<OpenProject>(&workspace, cx, |w, cx| w.open_project_folder(cx));
     on::<CloseProject>(&workspace, cx, |w, cx| w.close_project(cx));
+    on::<SearchIniOnline>(&workspace, cx, |w, cx| w.search_ini_online(cx));
     on::<Connect>(&workspace, cx, |w, cx| w.open_connect(cx));
     on::<Disconnect>(&workspace, cx, |w, cx| w.disconnect(cx));
     on::<CloseTab>(&workspace, cx, |w, cx| w.close_tab(cx));
