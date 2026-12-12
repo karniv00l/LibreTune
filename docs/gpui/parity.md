@@ -190,7 +190,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] VE tables size their cells to fit the view, with a minimum size and scrolling — `tables/TableGrid.tsx` *(GPUI: every table, cells 52–88 px; built, waiting for the hand test)*
 - [ ] Editor status line: table name, "Selected: N cell(s)", units — `tuner-ui/TableEditor.tsx` *(GPUI: under the grid, with the size, the cell's value and the allowed range; built, waiting for the hand test)*
 - [ ] Error state "Table Data Error" with Go Back — `tables/TableEditor2D.tsx` *(GPUI: the reason and Try again, in the tab; built, waiting for the hand test)*
-- [ ] Open tables reload on `tune:loaded` and when their tab is activated — `hooks/useTableCurveRefresh.ts`
+- [ ] Open tables reload on `tune:loaded` and when their tab is activated — `hooks/useTableCurveRefresh.ts` *(GPUI: tables and curves read again on TuneLoaded and when the page cache finishes loading, and when their tab comes to the front; built, waiting for the hand test)*
 
 ### Selection and editing
 - [ ] Click; drag a rectangle; Shift+click extends from the anchor — `tables/TableGrid.tsx` *(GPUI: built, waiting for the hand test)*
@@ -252,7 +252,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 
 ### Burn
 - [ ] Burn dialog: not-connected warning or explanation; pin-conflict check (`check_pin_conflicts`) listing pins with an "I understand — burn anyway" checkbox; success / error text (`burn_to_ecu`) — `components/tuner-ui/dialogs/BurnDialog.tsx` *(GPUI: no dialog: Burn (title bar, ⌘B, Edit menu) burns at once, dimmed with no ECU; pins used twice ask first, listing them, Cancel / Burn Anyway; a toast when done, a dialog with the reason when not. The demo's false pin conflict is fixed in #431; built, waiting for the hand test)*
-- [ ] Unsaved/unburned state polled (`get_tune_info`) and shown on the toolbar burn button and the Burn menu item — `hooks/useTuneModified.ts`
+- [ ] Unsaved/unburned state polled (`get_tune_info`) and shown on the toolbar burn button and the Burn menu item — `hooks/useTuneModified.ts` *(GPUI: not polled: the workspace marks table and curve writes, a burn clears them; the title bar's Burn fills with the accent while some aren't burned, plain otherwise, with a tooltip that says which. Not on the native Edit menu's item. Constant writes join in M3; built, waiting for the hand test)*
 
 ### Curve editor — `components/curves/CurveEditor.tsx`
 - [ ] Opens as a tab and embedded in dialogs; title "Label (name)"; error state with diagnostic details *(GPUI: as a tab (title, then "Curve · name"), error with Try again; inside dialogs comes with M3; built, waiting for the hand test)*

@@ -97,6 +97,9 @@ pub struct Workspace {
     tables: HashMap<(String, u32), Entity<TableView>>,
     /// Each table view's events: its undo/redo changed (the title bar).
     table_events: HashMap<(String, u32), Subscription>,
+    /// The table and curve tabs at the front of their panes, by kind,
+    /// target and copy: one coming to the front reads its values again.
+    in_front: HashSet<(Kind, String, u32)>,
     /// The open curve tabs' views and their events, as for tables.
     curve_views: HashMap<(String, u32), (Entity<CurveView>, Subscription)>,
     /// For each open dialog tab, the table it is built around, once the
@@ -148,6 +151,9 @@ pub struct Workspace {
     leave_confirmed: bool,
     /// A burn is under way.
     burning: bool,
+    /// Changes written to the ECU since the last burn: they go at
+    /// key-off unless burned. The Burn button fills with the accent.
+    unburned: bool,
     #[cfg(not(target_os = "macos"))]
     menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>,
 }
@@ -233,6 +239,7 @@ impl Workspace {
             tables: HashMap::new(),
             table_events: HashMap::new(),
             curve_views: HashMap::new(),
+            in_front: HashSet::new(),
             dialog_tables: HashMap::new(),
             found: menu_tree::Found::default(),
             tree,
@@ -257,6 +264,7 @@ impl Workspace {
             window: window.window_handle(),
             leaving: false,
             burning: false,
+            unburned: false,
             leave_confirmed: false,
             #[cfg(not(target_os = "macos"))]
             menu_bar: gpui_kit::component::menu::AppMenuBar::new(cx),
@@ -357,6 +365,10 @@ impl Workspace {
             UiEvent::Backend(libretune_backend::Event::RealtimeError(message)) => {
                 self.error = Some(message)
             }
+            UiEvent::Backend(
+                libretune_backend::Event::TuneLoaded(_)
+                | libretune_backend::Event::PageLoadingComplete,
+            ) => self.reload_all(cx),
             UiEvent::Backend(_) => {}
         }
         cx.notify();
@@ -919,6 +931,7 @@ impl Workspace {
     /// The pane layout changed: keep it and redraw.
     fn panes_changed(&mut self, cx: &mut Context<Self>) {
         self.sync_views(cx);
+        self.reload_brought_forward(cx);
         if let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>()) {
             if let Err(e) = self.panes.save(dir, key) {
                 notify::toast(
@@ -1011,7 +1024,10 @@ impl Workspace {
                 let events =
                     cx.subscribe(&view, move |this, _, event: &CurveEvent, cx| match event {
                         CurveEvent::History => cx.notify(),
-                        CurveEvent::Written => this.curve_written(&from, cx),
+                        CurveEvent::Written => {
+                            this.unburned = true;
+                            this.curve_written(&from, cx)
+                        }
                     });
                 self.curve_views.insert(key, (view, events));
             }
@@ -1027,7 +1043,10 @@ impl Workspace {
                 let events =
                     cx.subscribe(&view, move |this, _, event: &TableEvent, cx| match event {
                         TableEvent::History => cx.notify(),
-                        TableEvent::Written => this.table_written(&from, cx),
+                        TableEvent::Written => {
+                            this.unburned = true;
+                            this.table_written(&from, cx)
+                        }
                     });
                 self.table_events.insert(key.clone(), events);
                 self.tables.insert(key, view);
@@ -1041,6 +1060,50 @@ impl Workspace {
             if key.0 == from.0 && key != from {
                 view.update(cx, |view, cx| view.load(cx));
             }
+        }
+    }
+
+    /// Tables and curves whose tab just came to the front read their values
+    /// again (something else may have changed them meanwhile). New views
+    /// read on their own.
+    fn reload_brought_forward(&mut self, cx: &mut Context<Self>) {
+        let now: HashSet<(Kind, String, u32)> = self
+            .panes
+            .order()
+            .into_iter()
+            .filter_map(|pane| self.panes.tabs(pane)?.active().cloned())
+            .filter_map(|tab| match tab.content {
+                Content::Ini { kind, target } if matches!(kind, Kind::Table | Kind::Curve) => {
+                    Some((kind, target, tab.copy))
+                }
+                _ => None,
+            })
+            .collect();
+        for (kind, target, copy) in now.difference(&self.in_front) {
+            let key = (target.clone(), *copy);
+            match kind {
+                Kind::Table => {
+                    if let Some(view) = self.tables.get(&key) {
+                        view.update(cx, |v, cx| v.load(cx));
+                    }
+                }
+                _ => {
+                    if let Some((view, _)) = self.curve_views.get(&key) {
+                        view.update(cx, |v, cx| v.load(cx));
+                    }
+                }
+            }
+        }
+        self.in_front = now;
+    }
+
+    /// The tune changed under every open table and curve: they read again.
+    fn reload_all(&mut self, cx: &mut Context<Self>) {
+        for view in self.tables.values() {
+            view.update(cx, |v, cx| v.load(cx));
+        }
+        for (view, _) in self.curve_views.values() {
+            view.update(cx, |v, cx| v.load(cx));
         }
     }
 
@@ -1270,7 +1333,10 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| {
                 this.burning = false;
                 match result {
-                    Ok(()) => notify::toast(w, Toast::Success, "Burned to the ECU", cx),
+                    Ok(()) => {
+                        this.unburned = false;
+                        notify::toast(w, Toast::Success, "Burned to the ECU", cx)
+                    }
                     Err(e) => notify::error_dialog(
                         w,
                         "Couldn't burn",
@@ -1468,8 +1534,14 @@ impl Workspace {
                 )
                 // No Save button: changes are kept as they happen (M5).
                 .child(
-                    burn_button(fit.burn_label, self.connected(), self.burning, &lt)
-                        .on_click(cx.listener(|this, _, _, cx| this.burn(cx))),
+                    burn_button(
+                        fit.burn_label,
+                        self.connected(),
+                        self.burning,
+                        self.unburned,
+                        &lt,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.burn(cx))),
                 )
                 .when(fit.history, |row| {
                     // Undo and redo follow the table in the focused pane
@@ -2792,14 +2864,31 @@ fn tree_item(node: &Node, open: &BTreeSet<String>, filtering: bool) -> TreeItem 
 
 /// The title bar's Burn: dimmed while there is no ECU to burn to, and
 /// while a burn is under way.
-fn burn_button(with_label: bool, connected: bool, burning: bool, lt: &Lt) -> Stateful<Div> {
+/// The title bar's Burn: filled with the accent while there are changes
+/// the ECU would lose at key-off (`unburned`), a plain button otherwise;
+/// dimmed with no ECU or while burning.
+fn burn_button(
+    with_label: bool,
+    connected: bool,
+    burning: bool,
+    unburned: bool,
+    lt: &Lt,
+) -> Stateful<Div> {
     let colors = lt.colors;
     let tip: SharedString = if burning {
         "Burning…".into()
-    } else if connected {
-        "Burn to ECU: keep these changes after the next key-off".into()
-    } else {
+    } else if !connected {
         "Burn to ECU (connect first)".into()
+    } else if unburned {
+        "Changes not burned yet: burn to keep them after the next key-off".into()
+    } else {
+        "Burn to ECU: nothing new since the last burn".into()
+    };
+    let live = connected && !burning;
+    let (bg, hover, fg) = if unburned {
+        (colors.accent, colors.accent_hover, colors.on_accent)
+    } else {
+        (colors.raised, colors.overlay, colors.text)
     };
     h_flex()
         .id("burn")
@@ -2808,14 +2897,15 @@ fn burn_button(with_label: bool, connected: bool, burning: bool, lt: &Lt) -> Sta
         .px(px(if with_label { 10. } else { 7. }))
         .gap(px(6.))
         .rounded(px(6.))
-        .bg(colors.accent)
-        .text_color(colors.on_accent)
+        .bg(bg)
+        // A border either way, so the button keeps its size.
+        .border_1()
+        .border_color(if unburned { bg } else { colors.border })
+        .text_color(fg)
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(lt.text(text::CONTROL))
-        .opacity(if connected && !burning { 1. } else { 0.45 })
-        .when(connected && !burning, |b| {
-            b.cursor_pointer().hover(|b| b.bg(colors.accent_hover))
-        })
+        .opacity(if live { 1. } else { 0.45 })
+        .when(live, |b| b.cursor_pointer().hover(move |b| b.bg(hover)))
         .child(Icon::empty().path(icon::BURN).size(px(15.)))
         .when(with_label, |b| {
             b.child(if burning { "Burning…" } else { "Burn" })
