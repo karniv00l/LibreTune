@@ -69,6 +69,10 @@ pub struct DashView {
     /// The dashboard shown: its path and file as read.
     path: Option<String>,
     file: Option<Rc<DashFile>>,
+    /// The file with its gauges' ranges from the INI, when synced.
+    synced: Option<Rc<DashFile>>,
+    /// Sync ranges from the INI on loading (`auto_sync_gauge_ranges`).
+    auto_sync: bool,
     problem: Option<String>,
     loading: bool,
     gauges: Vec<Gauge>,
@@ -96,6 +100,8 @@ impl DashView {
             list: Vec::new(),
             path: None,
             file: None,
+            synced: None,
+            auto_sync: true,
             problem: None,
             loading: true,
             gauges: Vec::new(),
@@ -130,6 +136,7 @@ impl DashView {
             let _ = this.update(cx, |this, cx| match result {
                 Ok((list, settings)) => {
                     let saved = settings.as_ref().and_then(|s| s.selected_dashboard.clone());
+                    this.auto_sync = settings.as_ref().is_none_or(|s| s.auto_sync_gauge_ranges);
                     // Debug runs can ask for one by name (screenshots).
                     let asked = cfg!(debug_assertions)
                         .then(|| std::env::var("LIBRETUNE_DEBUG_DASH").ok())
@@ -182,7 +189,11 @@ impl DashView {
                     Ok(file) => {
                         this.problem = None;
                         this.file = Some(Rc::new(file));
+                        this.synced = None;
                         this.rebuild(cx);
+                        if this.auto_sync {
+                            this.sync_ranges(None, cx);
+                        }
                     }
                     Err(e) => {
                         this.file = None;
@@ -201,7 +212,7 @@ impl DashView {
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let prefs = Units::get(cx);
         self.prefs = Some(prefs);
-        let Some(file) = self.file.clone() else {
+        let Some(file) = self.synced.clone().or_else(|| self.file.clone()) else {
             return;
         };
         self.gauges = model::gauge_order(&file)
@@ -270,6 +281,7 @@ impl DashView {
                         None => {
                             this.path = None;
                             this.file = None;
+                            this.synced = None;
                             this.gauges.clear();
                             this.indicators.clear();
                             cx.notify();
@@ -519,9 +531,66 @@ impl DashView {
     }
 
     /// The INI's channels' units.
+    /// A new INI: its channels' units, and the gauges' ranges again.
     pub fn set_channel_units(&mut self, units: HashMap<String, String>, cx: &mut Context<Self>) {
         self.channel_units = units;
         self.rebuild(cx);
+        if self.auto_sync {
+            self.sync_ranges(None, cx);
+        }
+    }
+
+    /// Bring the gauges' ranges in line with the INI. With a window (the
+    /// menu's Sync Ranges from INI) the result is saved to the file and a
+    /// toast says how many changed; otherwise (on loading) it's only shown.
+    fn sync_ranges(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let (Some(file), Some(path)) = (self.file.clone(), self.path.clone()) else {
+            return;
+        };
+        let handle = window.map(|w| w.window_handle());
+        let save = handle.is_some();
+        let target = path.clone();
+        let file = (*file).clone();
+        let done = self.backend.run(move |b| async move {
+            let (synced, changed) = b.sync_dash_ranges(file).await.map_err(|e| e.to_string())?;
+            if save && changed > 0 {
+                b.save_dash_file(target, synced.clone()).await.map_err(|e| e.to_string())?;
+            }
+            Ok::<_, String>((synced, changed))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = done.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| {
+                if this.path.as_deref() != Some(path.as_str()) {
+                    return;
+                }
+                match result {
+                    Ok((synced, changed)) => {
+                        let synced = Rc::new(synced);
+                        if save {
+                            this.file = Some(synced.clone());
+                        }
+                        this.synced = Some(synced);
+                        this.rebuild(cx);
+                        if let Some(handle) = handle {
+                            let msg = match changed {
+                                0 => "The gauges already match the INI".to_string(),
+                                1 => "1 gauge updated from the INI".to_string(),
+                                n => format!("{n} gauges updated from the INI"),
+                            };
+                            notify::toast(handle, Toast::Success, msg, cx);
+                        }
+                    }
+                    // Without an INI there is nothing to sync from.
+                    Err(e) => {
+                        if let Some(handle) = handle {
+                            notify::toast(handle, Toast::Error, format!("Couldn't sync the ranges: {e}"), cx);
+                        }
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// A channel's units, by its key in the live values: the INI's, else
@@ -621,6 +690,15 @@ impl DashView {
     /// One gauge's card.
     fn card(&self, gauge: &Gauge, prefs: &UnitPrefs, lt: &Lt) -> AnyElement {
         let g = &gauge.config;
+        // Data is coming, but not for this gauge's channel.
+        if !self.values.is_empty() && gauge.key.is_none() && gauge.kind != Kind::Trend {
+            let why = if g.output_channel.trim().is_empty() {
+                "No channel chosen".to_string()
+            } else {
+                format!("This ECU doesn't send “{}”", g.output_channel.trim())
+            };
+            return ui::missing_card(model::label_of(g).into(), why.into(), lt);
+        }
         let level = level_of(gauge.motion.zone);
         let reading = ui::Reading {
             label: model::label_of(g).into(),
@@ -804,6 +882,8 @@ impl DashView {
                 .item(item("Duplicate…", has_file, |v, w, cx| v.duplicate(w, cx)))
                 .item(item("Rename…", has_file, |v, w, cx| v.rename(w, cx)))
                 .item(item("Delete…", has_file, |v, w, cx| v.delete(w, cx)))
+                .separator()
+                .item(item("Sync Ranges from INI", has_file, |v, w, cx| v.sync_ranges(Some(w), cx)))
                 .separator()
                 .item(item("Import Dashboards…", true, |v, w, cx| v.import(w, cx)))
                 .item(item("Export…", has_file, |v, w, cx| v.export(w, cx)))

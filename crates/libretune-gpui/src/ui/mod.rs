@@ -15,7 +15,7 @@
 //! | `feedback.rs` | [`note`], [`tag`] ([`Tone`]), [`dot`], [`light`] | `.note`, `.tag.lg`, `.light` |
 //! | `keycap.rs` | [`keycaps`] | `.kbd-key.lg` |
 //! | `grid.rs` | [`grid_frame`], [`grid_row`], [`grid_head`], [`grid_corner`], [`grid_cell`] ([`CellLook`]), [`grid_editor`], [`grid_trail`] | `.grid`, `.trail`, `th`, `td.sel/.live/.lock/.mod/.bad/.pending/.editing`, `.h0`–`.h7` |
-//! | `gauge.rs` | [`number_card`], [`bar_card`], [`dial_card`], [`graph_card`], [`trend_card`] ([`Reading`], [`Scale`], [`History`], [`TrendLine`], [`Level`]), [`indicator`] | `.gauge`, `.gauge .bar/.dial/.spark/.trend`, `.gauge-light` |
+//! | `gauge.rs` | [`number_card`], [`missing_card`], [`bar_card`], [`dial_card`], [`graph_card`], [`trend_card`] ([`Reading`], [`Scale`], [`History`], [`TrendLine`], [`Level`]), [`indicator`] | `.gauge`, `.gauge .bar/.dial/.spark/.trend`, `.gauge-light` |
 //! | `pen.rs` | [`pen::Pen`]: canvas drawing (boxes, arcs, bands, lines, text) for the graphics above | — |
 //! | `plot.rs` | [`curve_plot`] ([`PlotData`]) | `.plot` |
 //! | `surface.rs` | [`table_surface`] ([`SurfaceLook`]), [`surface_marks`] ([`Picked`]), [`surface_info`] | `.surface`, `.surface-info` |

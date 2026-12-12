@@ -117,6 +117,22 @@ pub fn number_card(r: &Reading, lt: &Lt) -> AnyElement {
         .into_any_element()
 }
 
+/// A card for a gauge with nothing to show: its label and why, faint.
+pub fn missing_card(label_text: SharedString, why: SharedString, lt: &Lt) -> AnyElement {
+    card(lt)
+        .child(label(label_text, lt))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .text_size(lt.text(text::SMALL))
+                .text_color(lt.colors.faint)
+                .child(why),
+        )
+        .into_any_element()
+}
+
 /// The fill's colour: the accent, or the level's.
 fn fill_color(level: Level, lt: &Lt) -> Hsla {
     level.color(lt.colors.accent, lt)

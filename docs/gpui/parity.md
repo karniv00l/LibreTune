@@ -345,12 +345,12 @@ dropped.
 - [ ] Selector grouped by category (User, Reference, A–Z) with counts, current highlighted, path tooltip, "Import TS Dashboard Files…" — `components/DashboardSelectorOverlay.tsx` *(GPUI: a menu under the title: LibreTune, then Imported from TS, by name, the current one ticked, Import Dashboards… last; changed: no counts or path tooltips; built, waiting for the hand test)*
 - [ ] New dashboard (name, from the Basic template), Duplicate ("(Copy)"), Rename, Delete with confirm — `components/dashboards/hooks/useDashboardCRUD.ts`, `components/DashboardManagementDialogs.tsx` *(GPUI: built, waiting for the hand test)*
 - [ ] Export to `.ltdash.xml` / `.dash` / `.gauge` (`export_dashboard`) *(GPUI: a save dialog in Documents; the extension picks the format; built, waiting for the hand test)*
-- [ ] Sync Ranges from INI `[GaugeConfigurations]` (min/max, warn/danger, units, title, digits); automatic on load and INI change when `auto_sync_gauge_ranges` — `hooks/useGaugeRangeSync.ts`
-- [ ] Validate (nE/nW) button and panel of errors/warnings (`validate_dashboard`) — `components/ValidationPanel.tsx`
+- [ ] Sync Ranges from INI `[GaugeConfigurations]` (min/max, warn/danger, units, title, digits); automatic on load and INI change when `auto_sync_gauge_ranges` — `hooks/useGaugeRangeSync.ts` *(GPUI: moved to the backend, `sync_dash_ranges`; automatic on loading a dashboard or an INI, shown only; ⋯ › Sync Ranges from INI also saves the file and says how many changed; built, waiting for the hand test)*
+- [ ] Validate (nE/nW) button and panel of errors/warnings (`validate_dashboard`) — `components/ValidationPanel.tsx` *(changed: no Validate panel; its warnings (overlap, tiny, contrast, out of bounds) can't happen on the grid, and a card whose channel the ECU doesn't send says so in place ("This ECU doesn't send …"); GPUI: built, waiting for the hand test)*
 - [ ] Per-gauge `enabled_condition` (re-evaluated every 250 ms) and extra clusters with their own conditions — `hooks/useEnabledCondition.ts`
 - [ ] Startup sweep of the dials and bars when the engine is off — `hooks/useGaugeSweep.ts`
 - [ ] Gauge Demo (all gauges sweep through their range) — `hooks/useGaugeDemo.ts`
-- [ ] Changes outside the designer (sync ranges, background, replace gauge) are saved *(React: memory only until a designer Save)*
+- [ ] Changes outside the designer (sync ranges, background, replace gauge) are saved *(React: memory only until a designer Save)* *(GPUI: Sync Ranges from INI saves; the automatic sync doesn't, so a TS file isn't rewritten just by opening it)*
 - [ ] Default dashboards Basic, Tuning and Telemetry Live show the same channels, ranges and limits as today's, as cards — `src-tauri/src/lib.rs`, `crates/libretune-core/src/dash/layout.rs` *(changed: not their look; Racing is already retired by the backend; GPUI: built, waiting for the hand test)*
 - [ ] Reset dashboards to defaults (`reset_dashboards_to_defaults`; no React UI) *(GPUI: ⋯ › Reset Dashboards to Defaults…, with a confirm; built, waiting for the hand test)*
 
