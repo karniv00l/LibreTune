@@ -197,7 +197,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Click a row/column header selects the row/column; drag across headers; Shift+click extends — `tables/TableGrid.tsx` *(GPUI: Shift+click or Shift+drag adds a cell, block, row or column to the selection instead of stretching it (the user's choice; Shift+arrows still stretch); dragging across headers not yet; waiting for the hand test)*
 - [ ] Arrow keys move; Shift+arrow extends ("up" follows the Y orientation); Ctrl/⌘+A selects all; Esc clears — `tuner-ui/TableEditor.tsx` *(GPUI: Esc, or clicking outside the table, leaves nothing selected; a click, ⌘A or an arrow brings it back; built, waiting for the hand test)*
 - [ ] Type or Enter / double-click edits a cell in place; Enter/blur commits, Esc cancels — `tuner-ui/TableEditor.tsx` *(GPUI: also F2, and Backspace starts blank; only digits, minus and one decimal mark go in; every selected cell shows the value as it is typed and gets it; typed in the preferred units; a refused value stays open on Enter with the reason under the grid; built, waiting for the hand test)*
-- [ ] Cell edit dialog: [col,row], X/Y bin values, −1 / −.1 / +.1 / +1, validation against INI min/max — `components/dialogs/CellEditDialog.tsx`
+- [ ] Cell edit dialog: [col,row], X/Y bin values, −1 / −.1 / +.1 / +1, validation against INI min/max — `components/dialogs/CellEditDialog.tsx` *(changed: cells are typed in place, with the reason under the grid when refused; no separate dialog)*
 - [ ] Axis bin editing: double-click a header, Enter/blur commits, Esc cancels, saved to the ECU *(React: local only, never saved)* — `tables/TableGrid.tsx` *(GPUI: typed in the axis's preferred units; refused outside its INI range or out of order with its neighbours (core `table_grid::check_bin`), the reason under the grid; written with the backend's `update_table_axis`, then the table is read again and other copies follow. Not in undo yet; built, waiting for the hand test)*
 - [ ] Esc on a selection resets those cells to their values when the editor opened ("Reset to Original") — `tuner-ui/TableEditor.tsx` *(GPUI: changed: "Back to When Opened" in the cell menu (Esc clears the selection, as everywhere else); one step to undo; built, waiting for the hand test)*
 - [ ] Every edit is written to ECU RAM at once (`update_table_data`); failures show a toast — `tables/TableEditor2D.tsx` *(GPUI: the cells change at once, a refused write puts them back and says why under the grid; then the table is read back; built, waiting for the hand test)*
@@ -206,16 +206,16 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 
 ### Operations (toolbar, keys, context menu) — `tables/TableToolbar.tsx`, `tuner-ui/table-editor/TableToolbar.tsx`, `tables/TableEditor2D.tsx`
 - [ ] Set Equal (=): average of the selection (`set_cells_equal`); also "Set Value…" to type a value *(GPUI: `=` or the toolbar's Set Equal opens the cell editor on the selection's average, Enter sets every selected cell to it or to what is typed over it; built, waiting for the hand test)*
-- [ ] Increase / Decrease (> . q / < , - _): step by a percentage (1%, Ctrl 5%) or an absolute step (0.1, Shift 1) — React's two editors differ; pick one and make it configurable
-- [ ] "+" bigger step (10%, Ctrl 50%)
-- [ ] PageUp/PageDown ±0.1 (Shift ±1, Ctrl ±0.05)
+- [ ] Increase / Decrease (> . q / < , - _): step by a percentage (1%, Ctrl 5%) or an absolute step (0.1, Shift 1) — React's two editors differ; pick one and make it configurable *(GPUI picked the absolute step: one unit of the last digit shown, Shift ten; Multiply… covers percentages. Making it configurable waits for the hand test)*
+- [ ] "+" bigger step (10%, Ctrl 50%) *(left out with the step choice above)*
+- [ ] PageUp/PageDown ±0.1 (Shift ±1, Ctrl ±0.05) *(left out with the step choice above)*
 - [ ] Add Amount / Subtract Amount / Multiply (×, `*`) dialog: rejects ≤0, VE 0–255, λ 0.55–1.55, shows the cell count, Enter applies — `components/tables/TableAdjustDialog.tsx` *(GPUI: in the toolbar rather than a dialog: Multiply… (`*`) or Add… shows Multiply | Add, the amount (in the preferred units, the last one offered again), the cell count, Apply and Cancel; Multiply refuses 0 and below, a minus subtracts; Enter applies, Esc closes; built, waiting for the hand test)*
 - [ ] Scale / Offset with an inline value (context menu) (`scale_cells`, `add_offset`) *(GPUI: the toolbar's Multiply / Add, above; built, waiting for the hand test)*
 - [ ] Interpolate between corners (/) (`interpolate_cells`) *(GPUI: per block of the selection; a single row or column from its ends (core `table_grid::apply`); built, waiting for the hand test)*
 - [ ] Interpolate along rows (H) and along columns (V) (`interpolate_linear`) *(GPUI: toolbar Across / Down; built, waiting for the hand test)*
 - [ ] Smooth (S) (`smooth_table`) *(GPUI: toolbar Smooth; built, waiting for the hand test)*
 - [ ] Fill Row Right / Fill Col Down (`fill_region`); Flood Fill *(GPUI: Fill Right / Fill Down in the cell menu, core `table_grid::fill`, Down from the top row as shown (follows "zero at bottom"); no Flood Fill; built, waiting for the hand test)*
-- [ ] Set step amount, step multiplier (Ctrl), step percent (Shift) *(React: saved but never used)* — `tuner-ui/table-editor/TableContextMenu.tsx`
+- [ ] Set step amount, step multiplier (Ctrl), step percent (Shift) *(React: saved but never used)* — `tuner-ui/table-editor/TableContextMenu.tsx` *(left out: React saved them but never used them)*
 - [ ] Lock / Unlock cells (grey with a lock mark); locked cells are skipped by every operation *(React: locks only the right-clicked cell, stops only paste, and is not saved)* *(GPUI: from the cell menu; Lock on cells all locked unlocks them; every change (typing, steps, operations, paste) leaves them; saved per project (`locks/<project>.json`). Changed cells get a dot (`.mod`, against the values when the table opened); built, waiting for the hand test)*
 - [ ] Copy (Ctrl/⌘+C): TSV to the OS clipboard at full precision *(GPUI: one block, rows as the grid shows them, in the preferred units, up to six decimals; also Edit › Copy; built, waiting for the hand test)*
 - [ ] Paste (Ctrl/⌘+V): TSV or CSV from the OS clipboard, anchored at the selection, clipped at the edges, skips locked cells, selects the pasted area *(GPUI: tab-, comma-, semicolon- or space-separated, decimal commas read; at the selection's top left on screen; one value fills the selection; values stop at the table's limits; also Edit › Paste; built, waiting for the hand test)*
@@ -225,9 +225,9 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Set table size (resizable tables): columns/rows with cell-budget validation (`resize_table_size`) — `components/dialogs/SetTableSizeDialog.tsx` *(GPUI: ⋯ › Set Table Size… on tables the INI lets resize: columns and rows with their ranges, checked by core's `TableSizeInfo::allows` (limits and cell budget); not undoable, says so. Not run: the demo INI has no resizable tables; built, waiting for the hand test)*
 - [ ] Generate table (VE, ignition, AFR): fuel, aspiration, stroke, idle/redline RPM, boost (when boosted), chamber/octane/compression (ignition), WOT AFR (AFR/VE), "Rebuild RPM/Load axes" (rebins first) (`generate_table_values`) — `components/dialogs/GenerateTableDialog.tsx` *(GPUI: ⋯ › Generate…, only on tables the backend has a generator for (new `table_generator`); boost in the preferred pressure units above atmosphere, the WOT target in the preferred mixture units; one step to undo. "Rebuild the bins" is off by default (React: on) and, unlike React, writes the new bins to the tune; then the history starts again; built, waiting for the hand test)*
 - [ ] Load Table from File / Save Table to File (`.table`, TS-compatible; import requires the same size) (`import_table_from_file`, `export_table_to_file`) *(GPUI: in the toolbar's ⋯ menu; native file pickers; Save suggests `<table>.table` in Documents; a load is one step to undo (values), reread, and other copies of the table follow; the result or the reason under the grid; built, waiting for the hand test)*
-- [ ] Ask AI: opens the assistant with the table, title, axes and selection as context and a prefilled "About <table>: " (event `agent:ask`)
+- [ ] Ask AI: opens the assistant with the table, title, axes and selection as context and a prefilled "About <table>: " (event `agent:ask`) *(M8, with the assistant)*
 - [ ] Burn button (opens the Burn dialog) *(GPUI: the title bar's Burn, for every table at once (a burn writes the whole tune); built, waiting for the hand test)*
-- [ ] Open in new tab (from an embedded table)
+- [ ] Open in new tab (from an embedded table) *(M3, with dialogs that embed tables)*
 
 ### Live position
 - [ ] Follow mode (F; on by default): live cursor at the interpolated position from the table's axis channels, rpm/map fallback, handles descending bins and clamps at the edges — `tables/TableEditor2D.tsx` *(GPUI: live cell in the grid and live point on the surface (core `table_surface::bin_position`, rpm/map fallback, falling bins, clamped); F or the toolbar's Follow turns the live cell, point and trail off and on; the live cell takes the cursor colour setting; built, waiting for the hand test)*
@@ -265,8 +265,8 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Context menu: Set Equal…, Increase, Decrease, Scale…, Interpolate, Smooth, Clear Selection; Y and X axis Set Min/Max…, Auto Scale
 - [ ] Undo / Redo (Ctrl/⌘+Z / Y) *(GPUI: also the title bar's buttons and Edit menu; built, waiting for the hand test)*
 - [ ] Burn button (no Save: edits are kept as they happen) *(changed: PLAN "Autosave and history")*
-- [ ] Gauge next to the curve (INI `gauge`) — `components/gauges/GaugeLiveReadout.tsx`
-- [ ] Read-only mode (tune-diff preview)
+- [ ] Gauge next to the curve (INI `gauge`) — `components/gauges/GaugeLiveReadout.tsx` *(M4, with the gauges)*
+- [ ] Read-only mode (tune-diff preview) *(with the tune-diff view (M5))*
 
 ## M3 — INI dialogs
 
