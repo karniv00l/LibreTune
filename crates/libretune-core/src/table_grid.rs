@@ -708,8 +708,8 @@ pub fn fill(z: &mut [Vec<f64>], selection: &Selection, down: bool, zero_at_botto
             let source = if zero_at_bottom { r1 } else { r0 };
             for col in c0..=c1 {
                 let v = z[source][col];
-                for row in r0..=r1 {
-                    z[row][col] = v;
+                for row in &mut z[r0..=r1] {
+                    row[col] = v;
                 }
             }
         } else {
