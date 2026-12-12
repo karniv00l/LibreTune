@@ -296,8 +296,9 @@ impl Quantity {
         let lower = u.to_lowercase();
         let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
         Some(match u {
-            "C" | "°C" | "ºC" => Quantity::Temperature(Temperature::Celsius),
-            "F" | "°F" | "ºF" => Quantity::Temperature(Temperature::Fahrenheit),
+            // rusEFI-family INIs write "*C" for the degree sign.
+            "C" | "°C" | "ºC" | "*C" => Quantity::Temperature(Temperature::Celsius),
+            "F" | "°F" | "ºF" | "*F" => Quantity::Temperature(Temperature::Fahrenheit),
             "K" => Quantity::Temperature(Temperature::Kelvin),
             _ => match compact.as_str() {
                 "degc" | "celsius" => Quantity::Temperature(Temperature::Celsius),
@@ -319,6 +320,19 @@ impl Quantity {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_star_stands_for_the_degree_sign() {
+        assert_eq!(
+            Quantity::parse("*C"),
+            Some(Quantity::Temperature(Temperature::Celsius))
+        );
+        assert_eq!(
+            Quantity::parse("*F"),
+            Some(Quantity::Temperature(Temperature::Fahrenheit))
+        );
+        assert_eq!(Quantity::parse("*"), None);
+    }
     use super::*;
 
     fn close(a: f64, b: f64) -> bool {

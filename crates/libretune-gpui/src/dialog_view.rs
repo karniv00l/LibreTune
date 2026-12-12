@@ -497,6 +497,14 @@ impl DialogView {
         self.after_write(written, cx);
     }
 
+    fn apply_preset(&mut self, assignments: Vec<(String, f64)>, cx: &mut Context<Self>) {
+        self.problem = None;
+        let written = self.backend.run(move |b| async move {
+            b.apply_preset(assignments).await.map_err(|e| e.to_string())
+        });
+        self.after_write(written, cx);
+    }
+
     fn write_text(&mut self, name: String, value: String, cx: &mut Context<Self>) {
         self.problem = None;
         let written = self.backend.run(move |b| async move {
@@ -732,6 +740,40 @@ impl DialogView {
                     })
                     .collect();
                 in_columns(rows, (*columns).max(1) as usize, 0.)
+            }
+            Item::Presets {
+                label,
+                options,
+                current,
+            } => {
+                let shown = current
+                    .and_then(|i| options.get(i))
+                    .map_or_else(|| "Custom".to_string(), |o| o.label.clone());
+                let options = options.clone();
+                let this = cx.entity().downgrade();
+                let lt2 = lt.clone();
+                field_row(
+                    label.clone(),
+                    select_button(SharedString::from(format!("preset-{label}")), shown)
+                        .dropdown_menu(move |popup, _, _| {
+                            options.iter().fold(popup.max_h(px(360.)), |popup, option| {
+                                let (this, assignments) =
+                                    (this.clone(), option.assignments.clone());
+                                popup.item(menu_row(option.label.clone(), &lt2).on_click(
+                                    move |_, _, cx| {
+                                        let _ = this.update(cx, |v, cx| {
+                                            v.apply_preset(assignments.clone(), cx)
+                                        });
+                                    },
+                                ))
+                            })
+                        }),
+                    false,
+                    false,
+                    false,
+                    lt,
+                )
+                .into_any_element()
             }
             Item::Indicator(light) => div()
                 .px(px(16.))

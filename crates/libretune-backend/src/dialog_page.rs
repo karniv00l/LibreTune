@@ -62,6 +62,13 @@ pub enum Item {
         channel: String,
         units: String,
     },
+    /// A `settingSelector`: options that each set several constants; the
+    /// one the tune matches now, if any (else it reads "Custom").
+    Presets {
+        label: String,
+        options: Vec<Preset>,
+        current: Option<usize>,
+    },
     /// One light (`indicator`).
     Indicator(Light),
     /// An `indicatorPanel`: lights in `columns` columns.
@@ -85,6 +92,23 @@ pub enum Item {
         what: String,
         name: String,
     },
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Preset {
+    pub label: String,
+    /// (constant, value) pairs it writes.
+    pub assignments: Vec<(String, f64)>,
+}
+
+impl Backend {
+    /// Write a preset's constants, in order; stop at the first refused.
+    pub async fn apply_preset(&self, assignments: Vec<(String, f64)>) -> BackendResult<()> {
+        for (name, value) in assignments {
+            self.update_constant(name, value).await?;
+        }
+        Ok(())
+    }
 }
 
 /// An on/off light: lit while `expression` (over live channels and the
@@ -436,10 +460,40 @@ impl<J: Judge> Walk<'_, J> {
                     }
                 }
             }
-            C::SettingSelector { label, .. } => Some(Item::Other {
-                what: "settingSelector".into(),
-                name: label.clone(),
-            }),
+            C::SettingSelector {
+                label,
+                options,
+                visibility_condition,
+            } => {
+                if !self.shown(visibility_condition) {
+                    return None;
+                }
+                let options: Vec<Preset> = options
+                    .iter()
+                    .map(|o| Preset {
+                        label: self.judge.display(&o.label),
+                        assignments: o
+                            .assignments
+                            .iter()
+                            .map(|a| (a.name.clone(), a.value))
+                            .collect(),
+                    })
+                    .collect();
+                let current = self.values.as_ref().and_then(|v| {
+                    options.iter().position(|o| {
+                        !o.assignments.is_empty()
+                            && o.assignments.iter().all(|(name, want)| {
+                                let now = v.number(name);
+                                (now - want).abs() <= 1e-6 * want.abs().max(1.0)
+                            })
+                    })
+                });
+                Some(Item::Presets {
+                    label: self.judge.display(label),
+                    options,
+                    current,
+                })
+            }
             C::RuntimeValue {
                 label,
                 name,
@@ -793,6 +847,11 @@ greyed = scalar, U08, 3, "ms", 1, 0, 0, 255, 0
 dialog = inner, "Inner settings"
     field = "Greyed when off", greyed, { mode == 2 }
 
+dialog = presets, "Presets"
+    settingSelector = "Common setups"
+        settingOption = "Zero", level=0, greyed=0
+        settingOption = "Some", level=1.5, greyed=3
+
 dialog = outer, "Outer"
     field = "#Heading"
     field = "Mode", mode
@@ -816,6 +875,40 @@ dialog = outer, "Outer"
                 (3, "Not Assigned".into())
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_preset_reads_as_picked_while_the_tune_matches_it() {
+        let session = Backend::new(crate::testing::RecordingHost::new());
+        let def = crate::test_fixtures::parse(DIALOG_INI);
+        let mut cache = libretune_core::tune::TuneCache::from_definition(&def);
+        cache.load_page(def.constants["mode"].page, vec![0; 16]);
+        *session.tune_cache.lock().await = Some(cache);
+        *session.definition.lock().await = Some(def);
+        let current = |page: DialogPage| match &page.body.items[0] {
+            Item::Presets { current, .. } => *current,
+            other => panic!("{other:?}"),
+        };
+        let page = session.dialog_page("presets".into()).await.unwrap();
+        assert_eq!(current(page), Some(0), "all zero");
+        let Item::Presets { options, .. } = &session
+            .dialog_page("presets".into())
+            .await
+            .unwrap()
+            .body
+            .items[0]
+        else {
+            unreachable!()
+        };
+        session
+            .apply_preset(options[1].assignments.clone())
+            .await
+            .unwrap();
+        let page = session.dialog_page("presets".into()).await.unwrap();
+        assert_eq!(current(page), Some(1));
+        session.update_constant("greyed".into(), 4.0).await.unwrap();
+        let page = session.dialog_page("presets".into()).await.unwrap();
+        assert_eq!(current(page), None, "Custom");
     }
 
     #[test]
