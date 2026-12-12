@@ -972,7 +972,8 @@ impl Workspace {
         for key in tables {
             if !self.tables.contains_key(&key) {
                 let backend = self.backend.clone();
-                let view = cx.new(|cx| TableView::new(backend, key.0.clone(), cx));
+                let project = self.project_key.clone();
+                let view = cx.new(|cx| TableView::new(backend, key.0.clone(), project, cx));
                 let from = key.clone();
                 let events =
                     cx.subscribe(&view, move |this, _, event: &TableEvent, cx| match event {

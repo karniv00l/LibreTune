@@ -7,6 +7,7 @@ mod crash;
 mod keys;
 mod layout;
 mod leaving;
+mod locks;
 mod look;
 mod menu_tree;
 mod notify;

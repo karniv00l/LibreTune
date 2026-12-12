@@ -405,6 +405,150 @@ pub fn apply(z: &mut [Vec<f64>], selection: &Selection, op: Operation, lo: f64, 
     stopped
 }
 
+/// A value as copied: up to six decimals, without trailing zeros, so
+/// nothing shown is lost and float noise is.
+pub fn copy_value(value: f64) -> String {
+    let text = format!("{:.6}", value);
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" {
+        "0".into()
+    } else {
+        text.into()
+    }
+}
+
+/// `block` as tab-separated text, one line per row as the grid shows them
+/// (`zero_at_bottom` puts the last row first), each value through `shown`.
+pub fn copy_text(
+    z: &[Vec<f64>],
+    ((x0, y0), (x1, y1)): Block,
+    zero_at_bottom: bool,
+    shown: impl Fn(f64) -> f64,
+) -> String {
+    let mut rows: Vec<usize> = (y0..=y1).collect();
+    if zero_at_bottom {
+        rows.reverse();
+    }
+    rows.iter()
+        .filter_map(|&row| z.get(row))
+        .map(|r| {
+            (x0..=x1)
+                .filter_map(|col| r.get(col))
+                .map(|&v| copy_value(shown(v)))
+                .collect::<Vec<_>>()
+                .join("\t")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Pasted text as rows of numbers: tab-separated (a spreadsheet), else
+/// comma- or semicolon-separated, else spaces. Decimal commas are read in
+/// tab-, semicolon- and space-separated text. `None` when any piece is not
+/// a number or nothing is there.
+pub fn parse_pasted(text: &str) -> Option<Vec<Vec<f64>>> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let split: fn(&str) -> Vec<&str> = if text.contains('\t') {
+        |l| l.split('\t').collect()
+    } else if text.contains(';') {
+        |l| l.split(';').collect()
+    } else if text.contains(',') && text.contains(' ') && !text.contains(", ") {
+        // "1,5 2,5": decimal commas between spaces.
+        |l| l.split_whitespace().collect()
+    } else if text.contains(',') {
+        |l| l.split(',').collect()
+    } else {
+        |l| l.split_whitespace().collect()
+    };
+    lines
+        .iter()
+        .map(|line| {
+            split(line)
+                .into_iter()
+                .map(|piece| parse_entry(piece.trim()).ok())
+                .collect::<Option<Vec<f64>>>()
+        })
+        .collect()
+}
+
+/// Paste `values` (rows as the grid shows them, top first) with their top
+/// left at the selection's top left on screen; what falls off the table is
+/// dropped. One value fills the whole selection instead. Each value goes
+/// through `stored` and is kept within `lo..=hi`; cells `locked` are
+/// skipped. Returns the cells pasted over (to select them) and how many
+/// stopped at a limit.
+#[allow(clippy::too_many_arguments)]
+pub fn paste(
+    z: &mut [Vec<f64>],
+    selection: &Selection,
+    values: &[Vec<f64>],
+    zero_at_bottom: bool,
+    lo: f64,
+    hi: f64,
+    stored: impl Fn(f64) -> f64,
+    locked: impl Fn(Cell) -> bool,
+) -> (Selection, usize) {
+    let rows = z.len();
+    let cols = z.first().map_or(0, Vec::len);
+    let mut stopped = 0;
+    let mut put = |z: &mut [Vec<f64>], (col, row): Cell, value: f64| {
+        if locked((col, row)) {
+            return;
+        }
+        if let Some(cell) = z.get_mut(row).and_then(|r| r.get_mut(col)) {
+            let wanted = stored(value);
+            if !wanted.is_finite() {
+                return;
+            }
+            *cell = wanted.clamp(lo.min(hi), hi.max(lo));
+            if *cell != wanted {
+                stopped += 1;
+            }
+        }
+    };
+    if let [row] = values {
+        if let [value] = row.as_slice() {
+            for cell in selection.cells() {
+                put(z, cell, *value);
+            }
+            return (selection.clone(), stopped);
+        }
+    }
+    if rows == 0 || cols == 0 {
+        return (selection.clone(), 0);
+    }
+    // Where the selection's top left is drawn, in screen rows.
+    let ((x0, y0), (_, y1)) = selection.bounds();
+    let top = if zero_at_bottom { y1 } else { y0 };
+    let screen_top = if zero_at_bottom { rows - 1 - top } else { top };
+    let width = values.iter().map(Vec::len).max().unwrap_or(0);
+    let last_col = (x0 + width).min(cols) - 1;
+    let last_screen = (screen_top + values.len()).min(rows) - 1;
+    for (i, line) in values.iter().enumerate() {
+        let screen = screen_top + i;
+        if screen >= rows {
+            break;
+        }
+        let row = data_row(screen, rows, zero_at_bottom);
+        for (j, &value) in line.iter().enumerate() {
+            let col = x0 + j;
+            if col < cols {
+                put(z, (col, row), value);
+            }
+        }
+    }
+    let first = (x0, data_row(screen_top, rows, zero_at_bottom));
+    let last = (last_col, data_row(last_screen, rows, zero_at_bottom));
+    (Selection::cell(first).extend_to(last), stopped)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,5 +770,81 @@ mod tests {
         assert_eq!(adjust_cells(&mut z, &both, 0.0, 255.0, |v| v * 1.5), 1);
         assert_eq!(z[0], vec![150.0, 255.0]);
         assert_eq!(mean(&z, &both), Some(202.5));
+    }
+
+    #[test]
+    fn copying_gives_the_rows_as_shown_and_pasting_puts_them_back() {
+        let z = vec![
+            vec![1.0, 2.0, 3.0],
+            vec![4.0, 5.5, 6.0],
+            vec![7.0, 8.0, 9.125],
+        ];
+        let block = ((1, 0), (2, 2));
+        assert_eq!(copy_text(&z, block, false, |v| v), "2\t3\n5.5\t6\n8\t9.125");
+        // Zero at the bottom: the last row is on top.
+        let text = copy_text(&z, block, true, |v| v);
+        assert_eq!(text, "8\t9.125\n5.5\t6\n2\t3");
+        let mut grid = vec![vec![0.0; 3]; 3];
+        let at = Selection::cell((0, 2)); // the top left on screen
+        let (pasted, stopped) = paste(
+            &mut grid,
+            &at,
+            &parse_pasted(&text).unwrap(),
+            true,
+            0.0,
+            100.0,
+            |v| v,
+            |_| false,
+        );
+        assert_eq!(stopped, 0);
+        assert_eq!(grid[2], vec![8.0, 9.125, 0.0]);
+        assert_eq!(grid[0], vec![2.0, 3.0, 0.0]);
+        assert_eq!(pasted.bounds(), ((0, 0), (1, 2)));
+    }
+
+    #[test]
+    fn pasting_clips_at_the_edges_skips_locked_cells_and_one_value_fills() {
+        let mut z = vec![vec![0.0; 3]; 2];
+        let values = parse_pasted("1\t2\t3\t4\n5\t6\t7\t8\n9\t9\t9\t9").unwrap();
+        let (pasted, _) = paste(
+            &mut z,
+            &Selection::cell((1, 0)),
+            &values,
+            false,
+            0.0,
+            100.0,
+            |v| v,
+            |cell| cell == (2, 1),
+        );
+        assert_eq!(z, vec![vec![0.0, 1.0, 2.0], vec![0.0, 5.0, 0.0]]);
+        assert_eq!(pasted.bounds(), ((1, 0), (2, 1)));
+        let all = Selection::all(3, 2);
+        let (_, stopped) = paste(
+            &mut z,
+            &all,
+            &[vec![500.0]],
+            false,
+            0.0,
+            100.0,
+            |v| v,
+            |_| false,
+        );
+        assert_eq!(stopped, 6);
+        assert!(z.iter().flatten().all(|&v| v == 100.0));
+    }
+
+    #[test]
+    fn pasted_text_is_read_from_spreadsheets_and_lists() {
+        assert_eq!(
+            parse_pasted("1\t2,5\r\n3\t4\n"),
+            Some(vec![vec![1.0, 2.5], vec![3.0, 4.0]])
+        );
+        assert_eq!(parse_pasted("1,2,3"), Some(vec![vec![1.0, 2.0, 3.0]]));
+        assert_eq!(parse_pasted("1;2,5"), Some(vec![vec![1.0, 2.5]]));
+        assert_eq!(parse_pasted("1.5 2.5"), Some(vec![vec![1.5, 2.5]]));
+        assert_eq!(parse_pasted("1 abc"), None);
+        assert_eq!(parse_pasted("  \n"), None);
+        assert_eq!(copy_value(61.94999999999), "61.95");
+        assert_eq!(copy_value(-0.0000001), "0");
     }
 }

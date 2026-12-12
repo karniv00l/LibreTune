@@ -18,15 +18,18 @@
 //! labels, which way Y runs), how the selection moves and what a typed value
 //! means are `libretune_core::table_grid`'s.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::input::{InputEvent, InputState, Position, Redo, Undo};
+use gpui_kit::component::input::{Copy, InputEvent, InputState, Paste, Position, Redo, Undo};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    div, px, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Keystroke,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ScrollHandle, SharedString, Subscription, Window,
+    div, px, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, ScrollHandle,
+    SharedString, Subscription, Window,
 };
 use libretune_backend::table_internals::{TableData, ValueFormat};
 use libretune_core::display_units::{Conversion, UnitPrefs};
@@ -34,12 +37,13 @@ use libretune_core::hotkeys::{self, SHORTCUTS};
 use libretune_core::table_grid::{self, Cell, EntryError, History, Operation, Selection};
 
 use crate::bridge::BackendHandle;
-use crate::look::Lt;
+use crate::locks::Locks;
+use crate::look::{AppData, Lt};
 use crate::theme::text;
 use crate::ui::{
-    button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, note,
-    number_field, page_heading, primary_button, segmented, surface_info, surface_marks,
-    table_surface, CellLook, Picked, SurfaceLook, CELL_MAX_W, CELL_MIN_W, HEAD_W,
+    button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, menu_heading,
+    menu_row_keyed, note, number_field, page_heading, primary_button, segmented, surface_info,
+    surface_marks, table_surface, CellLook, Picked, SurfaceLook, CELL_MAX_W, CELL_MIN_W, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::tooltip::Tooltip;
@@ -62,6 +66,10 @@ pub struct TableView {
     backend: BackendHandle,
     /// The table's INI name (or map name) as the sidebar gave it.
     target: String,
+    /// The project, for where its locked cells are saved.
+    project_key: Option<String>,
+    /// Cells every change leaves as they are.
+    locked: BTreeSet<Cell>,
     data: Option<TableData>,
     error: Option<String>,
     /// Where the first Y bin is drawn (Settings: "Table Y axis zero at
@@ -192,10 +200,17 @@ struct Edit {
 }
 
 impl TableView {
-    pub fn new(backend: BackendHandle, target: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        backend: BackendHandle,
+        target: String,
+        project_key: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut view = Self {
             backend,
             target,
+            project_key,
+            locked: BTreeSet::new(),
             data: None,
             error: None,
             zero_at_bottom: false,
@@ -281,6 +296,7 @@ impl TableView {
                         if this.opened.is_none() {
                             this.opened = Some(data.z_values.clone());
                         }
+                        this.locked = this.saved_locks(&data.name, cx);
                         this.data = Some(data);
                         this.error = None;
                         // Debug: LIBRETUNE_DEBUG_TABLE_SCROLL=x,y starts
@@ -711,6 +727,220 @@ impl TableView {
         self.last_step = Some((sign, Instant::now()));
     }
 
+    /// The table's locked cells as saved for this project.
+    fn saved_locks(&self, table: &str, cx: &App) -> BTreeSet<Cell> {
+        match (&self.project_key, cx.try_global::<AppData>()) {
+            (Some(key), Some(AppData(dir))) => Locks::of(dir, key, table),
+            _ => BTreeSet::new(),
+        }
+    }
+
+    /// Whether every selected cell is locked (then Lock means Unlock).
+    fn selection_locked(&self) -> bool {
+        self.selected
+            && self
+                .selection
+                .cells()
+                .iter()
+                .all(|cell| self.locked.contains(cell))
+    }
+
+    /// Lock the selected cells, or unlock them when all are locked; saved
+    /// for the project at once.
+    fn toggle_lock(&mut self, cx: &mut Context<Self>) {
+        let Some(data) = self.data.as_ref().filter(|_| self.selected) else {
+            return;
+        };
+        let cells = self.selection.cells();
+        if self.selection_locked() {
+            for cell in &cells {
+                self.locked.remove(cell);
+            }
+        } else {
+            self.locked.extend(cells);
+        }
+        if let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>()) {
+            if let Err(e) = Locks::set(dir, key, &data.name, &self.locked) {
+                self.problem = Some(format!("Couldn't save the locked cells: {e}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Copy the selected block as tab-separated text, rows as the grid
+    /// shows them, values in the preferred units at full precision.
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        let Some(data) = self.data.as_ref().filter(|_| self.selected) else {
+            return;
+        };
+        if !self.selection.kept.is_empty() {
+            self.problem = Some("Copy takes one block of cells; select one".into());
+            cx.notify();
+            return;
+        }
+        let z = Shown::new(&data.z_format, &Units::get(cx));
+        let text = table_grid::copy_text(
+            &data.z_values,
+            self.selection.bounds(),
+            self.zero_at_bottom,
+            |v| z.value(v),
+        );
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+
+    /// Paste numbers from the clipboard (a spreadsheet's cells, or a list)
+    /// at the selection's top left, then select what was pasted over; one
+    /// number fills the selection. Locked cells are skipped.
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.data.is_none() || !self.selected {
+            return;
+        }
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        let Some(values) = table_grid::parse_pasted(&text) else {
+            self.problem = Some("The clipboard holds no numbers to paste".into());
+            cx.notify();
+            return;
+        };
+        if self.edit.is_some() {
+            self.commit(false, window, cx);
+        }
+        let Some(data) = &self.data else {
+            return;
+        };
+        let z = Shown::new(&data.z_format, &Units::get(cx));
+        let zero_at_bottom = self.zero_at_bottom;
+        let locked = self.locked.clone();
+        let pasted = std::rc::Rc::new(RefCell::new(None));
+        let out = pasted.clone();
+        self.problem = None;
+        self.change(
+            self.selection.clone(),
+            true,
+            cx,
+            move |values_now, selection, (lo, hi)| {
+                let (area, stopped) = table_grid::paste(
+                    values_now,
+                    selection,
+                    &values,
+                    zero_at_bottom,
+                    lo,
+                    hi,
+                    |v| z.unvalue(v),
+                    |cell| locked.contains(&cell),
+                );
+                *out.borrow_mut() = Some(area);
+                stopped
+            },
+        );
+        if let Some(area) = pasted.borrow_mut().take() {
+            self.selection = area;
+        }
+        cx.notify();
+    }
+
+    /// Right-click on a cell: a cell outside the selection becomes the
+    /// selection, so the menu acts on what was clicked.
+    fn right_press(&mut self, cell: Cell, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit.is_some() {
+            self.commit(false, window, cx);
+        }
+        window.focus(&self.focus, cx);
+        if !(self.selected && self.selection.contains(cell)) {
+            self.selection = Selection::cell(cell);
+        }
+        self.selected = true;
+        cx.notify();
+    }
+
+    /// The menu on a right-clicked cell: where it is and its value, then
+    /// every operation with its key, copy and paste, and lock.
+    fn cell_menu(
+        this: &gpui_kit::WeakEntity<Self>,
+        popup: PopupMenu,
+        lt: &Lt,
+        cx: &App,
+    ) -> PopupMenu {
+        let Some(view) = this.upgrade() else {
+            return popup;
+        };
+        let view = view.read(cx);
+        let Some(data) = &view.data else {
+            return popup;
+        };
+        let custom = crate::keys::custom(cx);
+        let os = cx.platform_info().os;
+        let key = |id: &str| {
+            hotkeys::find(id)
+                .and_then(|s| hotkeys::keys(s, &custom).into_iter().next())
+                .map(|k| crate::keys::display(&k, os))
+        };
+        let z = Shown::new(&data.z_format, &Units::get(cx));
+        let (col, row) = view.selection.focus;
+        let heading = match data.z_values.get(row).and_then(|r| r.get(col)) {
+            Some(&value) if view.selection.count() == 1 => format!(
+                "Cell [{col}, {row}]  {}",
+                table_grid::format_value(z.value(value), z.digits)
+            ),
+            _ => format!("{} cells", view.selection.count()),
+        };
+        let locked = view.selection_locked();
+        let item =
+            |label: &'static str,
+             id: Option<&str>,
+             run: fn(&mut TableView, &mut Window, &mut Context<TableView>)| {
+                let this = this.clone();
+                menu_row_keyed(label, id.and_then(key), lt).on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |view, cx| run(view, window, cx));
+                })
+            };
+        popup
+            .min_w(px(240.))
+            .item(menu_heading(heading, lt))
+            .separator()
+            .item(item("Set Equal", Some("table.set_equal"), |v, w, cx| {
+                v.set_equal(w, cx)
+            }))
+            .item(item("Multiply…", Some("table.scale"), |v, w, cx| {
+                v.open_adjust(AdjustKind::Multiply, w, cx)
+            }))
+            .item(item("Add…", None, |v, w, cx| {
+                v.open_adjust(AdjustKind::Add, w, cx)
+            }))
+            .separator()
+            .item(item(
+                "Interpolate",
+                Some("table.interpolate"),
+                |v, w, cx| v.operate(Operation::Interpolate, w, cx),
+            ))
+            .item(item(
+                "Interpolate Across",
+                Some("table.interpolate_h"),
+                |v, w, cx| v.operate(Operation::InterpolateAcross, w, cx),
+            ))
+            .item(item(
+                "Interpolate Down",
+                Some("table.interpolate_v"),
+                |v, w, cx| v.operate(Operation::InterpolateDown, w, cx),
+            ))
+            .item(item("Smooth", Some("table.smooth"), |v, w, cx| {
+                v.operate(Operation::Smooth, w, cx)
+            }))
+            .separator()
+            .item(item("Copy", Some("table.copy"), |v, _, cx| v.copy(cx)))
+            .item(item("Paste", Some("table.paste"), |v, w, cx| {
+                v.paste(w, cx)
+            }))
+            .separator()
+            .item(if locked {
+                item("Unlock", None, |v, _, cx| v.toggle_lock(cx))
+            } else {
+                item("Lock", None, |v, _, cx| v.toggle_lock(cx))
+            })
+    }
+
     /// Interpolate or smooth the selected cells.
     fn operate(&mut self, op: Operation, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected || self.data.is_none() {
@@ -837,6 +1067,15 @@ impl TableView {
         let before = data.z_values.clone();
         let limits = (data.z_format.min, data.z_format.max);
         let stopped = edit(&mut data.z_values, &selection, limits);
+        // Locked cells stay as they were.
+        for &(col, row) in &self.locked {
+            if let (Some(cell), Some(was)) = (
+                data.z_values.get_mut(row).and_then(|r| r.get_mut(col)),
+                before.get(row).and_then(|r| r.get(col)),
+            ) {
+                *cell = *was;
+            }
+        }
         if stopped > 0 {
             let z = Shown::new(&data.z_format, &prefs);
             self.problem = Some(format!(
@@ -1042,6 +1281,16 @@ impl TableView {
                     return;
                 }
             }
+            if bound("table.copy") {
+                cx.stop_propagation();
+                self.copy(cx);
+                return;
+            }
+            if bound("table.paste") {
+                cx.stop_propagation();
+                self.paste(window, cx);
+                return;
+            }
         }
         for (id, back) in [("table.undo", true), ("table.redo", false)] {
             if bound(id) {
@@ -1231,13 +1480,19 @@ impl TableView {
                         .as_ref()
                         .is_some_and(|edit| edit.cells.contains((col, row)))
                 });
+                let modified = self
+                    .opened
+                    .as_ref()
+                    .and_then(|o| o.get(row).and_then(|r| r.get(col)))
+                    .is_some_and(|&was| (was - value).abs() > f64::EPSILON * was.abs().max(1.0));
                 let look = CellLook {
                     heat: Some(table_grid::heat_step(value, lo, hi, HEAT_STEPS)),
                     live: live_cell == Some((col, row)),
+                    locked: self.locked.contains(&(col, row)),
+                    modified,
                     selected,
                     pending: pending.is_some(),
                     bad: value < data.z_format.min || value > data.z_format.max,
-                    ..Default::default()
                 };
                 let label = match pending {
                     Some(text) => text.to_string(),
@@ -1256,10 +1511,18 @@ impl TableView {
                     .on_mouse_move(
                         cx.listener(move |this, e, _, cx| this.drag_over((col, row), e, cx)),
                     )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, window, cx| {
+                            this.right_press((col, row), window, cx)
+                        }),
+                    )
                     .into_any_element()
             });
             grid_row(lt).children(cells)
         });
+        let menu_lt = lt.clone();
+        let this = cx.entity().downgrade();
         let body = div()
             .id("table-values")
             .flex_1()
@@ -1274,7 +1537,8 @@ impl TableView {
                     .flex()
                     .flex_col()
                     .children(body_rows),
-            );
+            )
+            .context_menu(move |popup, _, cx| Self::cell_menu(&this, popup, &menu_lt, cx));
 
         // As big as the table, no bigger than the page: then it scrolls.
         grid_frame(lt)
@@ -1295,7 +1559,6 @@ impl TableView {
             )
     }
 
-    /// Under the grid: the selection and the values' units and range.
     /// The operations over the table: Set Equal, Multiply, Add,
     /// Interpolate (from the corners, across, down) and Smooth, each with
     /// its key in the tooltip. Multiply and Add open their amount here in
@@ -1442,6 +1705,7 @@ impl TableView {
             .into_any_element()
     }
 
+    /// Under the grid: the selection and the values' units and range.
     fn status(&self, data: &TableData, prefs: &UnitPrefs, lt: &Lt) -> impl IntoElement {
         let (cols, rows) = size(data);
         let z = Shown::new(&data.z_format, prefs);
@@ -1523,19 +1787,37 @@ impl Render for TableView {
                         };
                     }
                     // LIBRETUNE_DEBUG_TABLE_OP=interpolate|across|down|smooth|
-                    // equal|multiply[:n]|add[:n] then runs an operation; an
-                    // amount applies it, without one the toolbar stays open.
-                    if let Ok(op) = std::env::var("LIBRETUNE_DEBUG_TABLE_OP") {
+                    // equal|multiply[:n]|add[:n]|copy|paste|lock|select:c0,r0,c1,r1
+                    // runs operations in turn, `+` between them; an amount
+                    // applies Multiply / Add, without one its bar stays open.
+                    for op in std::env::var("LIBRETUNE_DEBUG_TABLE_OP")
+                        .unwrap_or_default()
+                        .split('+')
+                        .filter(|op| !op.is_empty())
+                    {
                         let (name, amount) = match op.split_once(':') {
-                            Some((name, amount)) => (name.to_string(), Some(amount.to_string())),
-                            None => (op.clone(), None),
+                            Some((name, amount)) => (name, Some(amount.to_string())),
+                            None => (op, None),
                         };
-                        match name.as_str() {
+                        match name {
                             "interpolate" => this.operate(Operation::Interpolate, window, cx),
                             "across" => this.operate(Operation::InterpolateAcross, window, cx),
                             "down" => this.operate(Operation::InterpolateDown, window, cx),
                             "smooth" => this.operate(Operation::Smooth, window, cx),
                             "equal" => this.set_equal(window, cx),
+                            "copy" => this.copy(cx),
+                            "paste" => this.paste(window, cx),
+                            "lock" => this.toggle_lock(cx),
+                            "select" => {
+                                let n: Vec<usize> = amount
+                                    .unwrap_or_default()
+                                    .split(',')
+                                    .filter_map(|n| n.trim().parse().ok())
+                                    .collect();
+                                if let [c0, r0, c1, r1] = n[..] {
+                                    this.selection = Selection::cell((c0, r0)).extend_to((c1, r1));
+                                }
+                            }
                             "multiply" | "add" => {
                                 let kind = if name == "add" {
                                     AdjustKind::Add
@@ -1609,6 +1891,9 @@ impl Render for TableView {
             // Edit › Undo / Redo in the menu bar.
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.walk(true, cx)))
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.walk(false, cx)))
+            // Edit › Copy / Paste.
+            .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &Paste, window, cx| this.paste(window, cx)))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.dragging = false),

@@ -393,7 +393,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         G::TableEditing,
         S::Table,
         &["secondary-c"],
-        M2,
+        None,
     ),
     s(
         "table.paste",
@@ -401,7 +401,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         G::TableEditing,
         S::Table,
         &["secondary-v"],
-        M2,
+        None,
     ),
 ];
 

@@ -34,3 +34,4 @@ raw-window-handle = "0.6"
 
 [dev-dependencies]
 libretune-backend = { path = "../libretune-backend", features = ["test-support"] }
+tempfile = "3"

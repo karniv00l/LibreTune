@@ -164,6 +164,8 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .tab .pin{width:13px;height:13px;color:var(--faint)}
 /* A right-click menu row (ui::menu_row): the kit's menu, min 200px wide, rows at the body size */
 .menu-item{height:30px;padding:0 4px;font-size:13px;display:flex;align-items:center}
+.menu-item .kbd{margin-left:auto;padding-left:24px;font-size:12px;color:var(--faint)}
+.menu-head{height:26px;padding:0 4px;font:12px var(--font-num);color:var(--muted);display:flex;align-items:center}
 .ti{display:flex;align-items:center;gap:8px;height:var(--h-tree);padding:0 8px;border-radius:var(--r-md);font-size:13px;white-space:nowrap;color:var(--text)}
 .ti > svg{color:var(--faint);flex-shrink:0}
 .ti.on{background:var(--accent-tint);font-weight:600} .ti.on > svg{color:var(--accent)}
