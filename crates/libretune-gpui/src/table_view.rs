@@ -24,7 +24,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{Copy, InputEvent, InputState, Paste, Position, Redo, Undo};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     div, px, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -138,6 +138,8 @@ pub struct TableView {
     last_amounts: (String, String),
     /// Why the last value typed was not taken, or a write failed.
     problem: Option<String>,
+    /// What the last file action did (saved, loaded), under the grid.
+    notice: Option<String>,
     /// Debug: LIBRETUNE_DEBUG_TABLE_EDIT=<text> types <text> into the
     /// first cell once the table loads; a trailing `!` presses Enter.
     #[cfg(debug_assertions)]
@@ -255,6 +257,7 @@ impl TableView {
             adjust: None,
             last_amounts: ("1".into(), "0".into()),
             problem: None,
+            notice: None,
             #[cfg(debug_assertions)]
             debug_edit: std::env::var("LIBRETUNE_DEBUG_TABLE_EDIT").ok(),
         };
@@ -1040,6 +1043,113 @@ impl TableView {
         cx.notify();
     }
 
+    /// Save the table (its bins and values) to a `.table` file the user
+    /// picks, in the format other tuning tools read.
+    fn save_to_file(&mut self, cx: &mut Context<Self>) {
+        let Some(data) = &self.data else {
+            return;
+        };
+        let folder = dirs::document_dir().unwrap_or_else(std::env::temp_dir);
+        let picked = cx.prompt_for_new_path(&folder, Some(&format!("{}.table", data.name)));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = picked.await {
+                let _ = this.update(cx, |this, cx| this.save_to(path, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn save_to(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let Some(data) = &self.data else {
+            return;
+        };
+        let name = data.name.clone();
+        let shown = path.display().to_string();
+        let saved = self.backend.run(move |b| async move {
+            b.export_table_to_file(name, path.display().to_string())
+                .await
+                .map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = saved.await.and_then(|r| r);
+            #[cfg(debug_assertions)]
+            eprintln!("[table-file] save {result:?}");
+            let _ = this.update(cx, |this, cx| {
+                this.problem = result
+                    .err()
+                    .map(|e| format!("Couldn't save the table: {e}"));
+                this.notice = this.problem.is_none().then(|| format!("Saved to {shown}"));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Load a `.table` file the user picks into the table: its bins and
+    /// values, when it is the same size. One step to undo (the values).
+    fn load_from_file(&mut self, cx: &mut Context<Self>) {
+        if self.data.is_none() {
+            return;
+        }
+        let picked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Load".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |this, cx| this.load_from(path, cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn load_from(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let Some(data) = &self.data else {
+            return;
+        };
+        let name = data.name.clone();
+        let before = data.z_values.clone();
+        let loaded = self.backend.run(move |b| async move {
+            b.import_table_from_file(name, path.display().to_string())
+                .await
+                .map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = loaded.await.and_then(|r| r);
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[table-file] load {:?}",
+                result.as_ref().map(|d| d.z_values.first().cloned())
+            );
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(data) => {
+                        if data.z_values != before {
+                            this.history.record(before);
+                        }
+                        this.confirmed = Some((data.z_values.clone(), this.history.clone()));
+                        this.data = Some(data);
+                        this.generation += 1;
+                        this.problem = None;
+                        this.notice = Some("Loaded from the file".into());
+                        cx.emit(TableEvent::History);
+                        cx.emit(TableEvent::Written);
+                    }
+                    Err(e) => {
+                        this.problem = Some(format!("Couldn't load the file: {e}"));
+                        this.notice = None;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Interpolate or smooth the selected cells.
     fn operate(&mut self, op: Operation, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected || self.data.is_none() {
@@ -1160,6 +1270,7 @@ impl TableView {
         edit: impl FnOnce(&mut [Vec<f64>], &Selection, (f64, f64)) -> usize,
     ) {
         let prefs = Units::get(cx);
+        self.notice = None;
         let Some(data) = &mut self.data else {
             return;
         };
@@ -1832,6 +1943,30 @@ impl TableView {
                 Operation::Smooth,
             ))
             .child(div().flex_1())
+            .child({
+                let this = cx.entity().downgrade();
+                let lt = lt.clone();
+                crate::ui::icon_button(
+                    "table-more",
+                    gpui_kit::component::IconName::Ellipsis,
+                    "More",
+                )
+                .dropdown_menu(move |popup, _, _| {
+                    let item =
+                        |label: &'static str, run: fn(&mut TableView, &mut Context<TableView>)| {
+                            let this = this.clone();
+                            menu_row_keyed(label, None, &lt).on_click(move |_, _, cx| {
+                                let _ = this.update(cx, run);
+                            })
+                        };
+                    popup
+                        .min_w(px(220.))
+                        .item(item("Load Table from File…", |v, cx| {
+                            v.load_from_file(cx)
+                        }))
+                        .item(item("Save Table to File…", |v, cx| v.save_to_file(cx)))
+                })
+            })
             .child(
                 button("table-follow", "Follow")
                     .selected(self.follow)
@@ -1879,12 +2014,17 @@ impl TableView {
             .text_size(lt.text(text::SMALL))
             .text_color(lt.colors.muted)
             .child(parts.join("  ·  "));
-        match &self.problem {
-            Some(problem) => div().flex().flex_col().gap(px(4.)).child(line).child(
+        let (message, color) = match (&self.problem, &self.notice) {
+            (Some(problem), _) => (Some(problem.clone()), lt.colors.danger),
+            (None, Some(notice)) => (Some(notice.clone()), lt.colors.muted),
+            (None, None) => (None, lt.colors.muted),
+        };
+        match message {
+            Some(message) => div().flex().flex_col().gap(px(4.)).child(line).child(
                 div()
                     .text_size(lt.text(text::SMALL))
-                    .text_color(lt.colors.danger)
-                    .child(problem.clone()),
+                    .text_color(color)
+                    .child(message),
             ),
             None => div().child(line),
         }
@@ -1951,6 +2091,8 @@ impl Render for TableView {
                             "copy" => this.copy(cx),
                             "paste" => this.paste(window, cx),
                             "lock" => this.toggle_lock(cx),
+                            "save" => this.save_to(amount.unwrap_or_default().into(), cx),
+                            "load" => this.load_from(amount.unwrap_or_default().into(), cx),
                             "select" => {
                                 let n: Vec<usize> = amount
                                     .unwrap_or_default()

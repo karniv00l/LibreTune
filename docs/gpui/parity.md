@@ -224,7 +224,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Re-bin dialog: per-bin X/Y inputs, "Linear" spacing per axis, add/remove last bin, reset, "Interpolate Z values" checkbox, size preview, Apply sorts the bins (`rebin_table`) — `components/dialogs/RebinDialog.tsx` *(React: no reachable entry point)*
 - [ ] Set table size (resizable tables): columns/rows with cell-budget validation (`resize_table_size`) — `components/dialogs/SetTableSizeDialog.tsx`
 - [ ] Generate table (VE, ignition, AFR): fuel, aspiration, stroke, idle/redline RPM, boost (when boosted), chamber/octane/compression (ignition), WOT AFR (AFR/VE), "Rebuild RPM/Load axes" (rebins first) (`generate_table_values`) — `components/dialogs/GenerateTableDialog.tsx`
-- [ ] Load Table from File / Save Table to File (`.table`, TS-compatible; import requires the same size) (`import_table_from_file`, `export_table_to_file`)
+- [ ] Load Table from File / Save Table to File (`.table`, TS-compatible; import requires the same size) (`import_table_from_file`, `export_table_to_file`) *(GPUI: in the toolbar's ⋯ menu; native file pickers; Save suggests `<table>.table` in Documents; a load is one step to undo (values), reread, and other copies of the table follow; the result or the reason under the grid; built, waiting for the hand test)*
 - [ ] Ask AI: opens the assistant with the table, title, axes and selection as context and a prefilled "About <table>: " (event `agent:ask`)
 - [ ] Burn button (opens the Burn dialog) *(GPUI: the title bar's Burn, for every table at once (a burn writes the whole tune); built, waiting for the hand test)*
 - [ ] Open in new tab (from an embedded table)
