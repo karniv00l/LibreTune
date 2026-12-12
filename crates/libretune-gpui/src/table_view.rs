@@ -142,6 +142,8 @@ pub struct TableView {
     problem: Option<String>,
     /// What the last file action did (saved, loaded), under the grid.
     notice: Option<String>,
+    /// The generator the table can be seeded with (⋯ › Generate…).
+    generator: Option<crate::table_dialogs::Generator>,
     /// Debug: LIBRETUNE_DEBUG_TABLE_EDIT=<text> types <text> into the
     /// first cell once the table loads; a trailing `!` presses Enter.
     #[cfg(debug_assertions)]
@@ -269,6 +271,7 @@ impl TableView {
             last_amounts: ("1".into(), "0".into()),
             problem: None,
             notice: None,
+            generator: None,
             #[cfg(debug_assertions)]
             debug_edit: std::env::var("LIBRETUNE_DEBUG_TABLE_EDIT").ok(),
         };
@@ -313,9 +316,14 @@ impl TableView {
     /// Read the table from the backend.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         let target = self.target.clone();
-        let read = self
-            .backend
-            .run(|b| async move { b.get_table_data(target).await.map_err(|e| e.to_string()) });
+        let read = self.backend.run(|b| async move {
+            let data = b
+                .get_table_data(target.clone())
+                .await
+                .map_err(|e| e.to_string())?;
+            let generator = b.table_generator(target).await.ok().flatten();
+            Ok::<_, String>((data, generator))
+        });
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let result = read.await.and_then(|r| r);
@@ -326,7 +334,9 @@ impl TableView {
                     return;
                 }
                 match result {
-                    Ok(data) => {
+                    Ok((data, generator)) => {
+                        this.generator =
+                            generator.and_then(crate::table_dialogs::Generator::from_backend);
                         let (cols, rows) = size(&data);
                         this.selection = this.selection.clone().clamped(cols, rows);
                         this.confirmed = Some((data.z_values.clone(), this.history.clone()));
@@ -1354,6 +1364,138 @@ impl TableView {
         });
     }
 
+    /// Generate…: seed the table from a few things about the engine.
+    fn open_generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::component::WindowExt as _;
+        let (Some(data), Some(kind)) = (&self.data, self.generator) else {
+            return;
+        };
+        let title = format!("Generate {}", data.title);
+        if self.edit.is_some() {
+            self.commit(false, window, cx);
+        }
+        let prefs = Units::get(cx);
+        let form = cx.new(|cx| crate::table_dialogs::GenerateForm::new(kind, &prefs, window, cx));
+        let this = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (form, this) = (form.clone(), this.clone());
+            dialog
+                .w(px(680.))
+                .title(title.clone())
+                .child(form.clone())
+                .footer(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(
+                            button("gen-cancel", "Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(primary_button("gen-apply", "Generate").on_click(
+                            move |_, window, cx| {
+                                let Some(g) = form.update(cx, |f, cx| f.checked(cx)) else {
+                                    return;
+                                };
+                                let _ = this.update(cx, |this, cx| this.generate(g, cx));
+                                window.close_dialog(cx);
+                            },
+                        )),
+                )
+        });
+    }
+
+    /// Seed the values from the generator: one step to undo, unless the
+    /// bins are rebuilt too (then, as Re-bin, the history starts again).
+    fn generate(&mut self, g: crate::table_dialogs::Generate, cx: &mut Context<Self>) {
+        let Some(data) = &self.data else {
+            return;
+        };
+        let name = data.name.clone();
+        let (x, y) = (data.x_bins.clone(), data.y_bins.clone());
+        let rebuild = g.rebuild_axes;
+        let made = self.backend.run(move |b| async move {
+            // The generators don't use cylinders, displacement, injectors
+            // or the injection and ignition modes: placeholders, as the
+            // other app sends.
+            let out = b
+                .generate_table_values(
+                    name.clone(),
+                    x,
+                    y,
+                    4,
+                    2000.0,
+                    440.0,
+                    g.fuel.into(),
+                    g.aspiration.into(),
+                    g.stroke.into(),
+                    "sequential".into(),
+                    "wasted_spark".into(),
+                    g.idle_rpm,
+                    g.redline_rpm,
+                    g.boost_kpa,
+                    g.wot_afr,
+                    g.octane,
+                    g.compression,
+                    g.chamber.map(str::to_string),
+                    Some(g.rebuild_axes),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            let bins = |key: &str| serde_json::from_value::<Vec<f64>>(out[key].clone()).ok();
+            let z: Vec<Vec<f64>> = serde_json::from_value(out["z_values"].clone())
+                .map_err(|_| "the generator returned no values".to_string())?;
+            if g.rebuild_axes {
+                if let Some(x) = bins("x_bins") {
+                    b.update_table_axis(name.clone(), false, x)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                if let Some(y) = bins("y_bins").filter(|y| y.len() > 1) {
+                    b.update_table_axis(name.clone(), true, y)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            Ok::<_, String>(z)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = made.await.and_then(|r| r);
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[generate] {:?}",
+                result.as_ref().map(|z| z.first().cloned())
+            );
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(z) => {
+                    if rebuild {
+                        this.history = History::default();
+                    }
+                    let all = Selection::all(z.first().map_or(0, Vec::len), z.len());
+                    this.change(all, true, cx, |values, _, (lo, hi)| {
+                        let mut stopped = 0;
+                        for (row, new) in values.iter_mut().zip(&z) {
+                            for (cell, v) in row.iter_mut().zip(new) {
+                                let clamped = v.clamp(lo, hi);
+                                stopped += usize::from(clamped != *v);
+                                *cell = clamped;
+                            }
+                        }
+                        stopped
+                    });
+                    this.notice = Some("Generated".into());
+                    cx.notify();
+                }
+                Err(e) => {
+                    this.problem = Some(format!("Couldn't generate the table: {e}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Give the table new bins (and its values moved onto them, or kept).
     /// Not undoable: the history starts again.
     fn rebin(&mut self, rebin: crate::table_dialogs::Rebin, cx: &mut Context<Self>) {
@@ -2225,6 +2367,7 @@ impl TableView {
             .child({
                 let this = cx.entity().downgrade();
                 let lt = lt.clone();
+                let can_generate = self.generator.is_some();
                 crate::ui::icon_button(
                     "table-more",
                     gpui_kit::component::IconName::Ellipsis,
@@ -2250,6 +2393,15 @@ impl TableView {
                             menu_row_keyed("Re-bin…", None, &lt).on_click(move |_, window, cx| {
                                 let _ = this.update(cx, |view, cx| view.open_rebin(window, cx));
                             })
+                        })
+                        .when(can_generate, |popup| {
+                            let this = this.clone();
+                            popup.item(menu_row_keyed("Generate…", None, &lt).on_click(
+                                move |_, window, cx| {
+                                    let _ =
+                                        this.update(cx, |view, cx| view.open_generate(window, cx));
+                                },
+                            ))
                         })
                 })
             })
@@ -2381,6 +2533,23 @@ impl Render for TableView {
                             "paste" => this.paste(window, cx),
                             "lock" => this.toggle_lock(cx),
                             "rebin" => this.open_rebin(window, cx),
+                            "generate" => this.open_generate(window, cx),
+                            "generated" => this.generate(
+                                crate::table_dialogs::Generate {
+                                    fuel: "Gasoline",
+                                    aspiration: "NA",
+                                    stroke: "four_stroke",
+                                    idle_rpm: 800,
+                                    redline_rpm: 6500,
+                                    boost_kpa: None,
+                                    wot_afr: None,
+                                    octane: None,
+                                    compression: None,
+                                    chamber: None,
+                                    rebuild_axes: amount.as_deref() == Some("rebuild"),
+                                },
+                                cx,
+                            ),
                             "rebinx" => {
                                 // rebinx:<first>,<last>: X bins evenly
                                 // between them, values moved.

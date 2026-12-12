@@ -261,3 +261,326 @@ impl Render for RebinForm {
             }))
     }
 }
+
+/// What a generated table is seeded for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Generator {
+    Ve,
+    Ignition,
+    Afr,
+}
+
+impl Generator {
+    pub fn from_backend(kind: &str) -> Option<Self> {
+        match kind {
+            "ve" => Some(Self::Ve),
+            "ignition" => Some(Self::Ignition),
+            "afr" => Some(Self::Afr),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ve => "VE table",
+            Self::Ignition => "ignition table",
+            Self::Afr => "AFR target table",
+        }
+    }
+}
+
+/// The engine the Generate form describes, as the backend's generator
+/// takes it.
+#[derive(Debug, Clone)]
+pub struct Generate {
+    pub fuel: &'static str,
+    pub aspiration: &'static str,
+    pub stroke: &'static str,
+    pub idle_rpm: u16,
+    pub redline_rpm: u16,
+    /// Absolute kPa, when boosted.
+    pub boost_kpa: Option<f64>,
+    /// AFR, when given.
+    pub wot_afr: Option<f64>,
+    pub octane: Option<f64>,
+    pub compression: Option<f64>,
+    pub chamber: Option<&'static str>,
+    pub rebuild_axes: bool,
+}
+
+pub struct GenerateForm {
+    kind: Generator,
+    fuel: &'static str,
+    aspiration: &'static str,
+    stroke: &'static str,
+    chamber: &'static str,
+    rebuild_axes: bool,
+    idle: Entity<InputState>,
+    redline: Entity<InputState>,
+    boost: Entity<InputState>,
+    wot: Entity<InputState>,
+    octane: Entity<InputState>,
+    compression: Entity<InputState>,
+    /// Boost in the preferred pressure units, the WOT target in the
+    /// preferred mixture units.
+    boost_shown: Shown,
+    wot_shown: Shown,
+    problem: Option<String>,
+}
+
+impl GenerateForm {
+    pub fn new(
+        kind: Generator,
+        prefs: &UnitPrefs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut field = |text: &str| {
+            let text = text.to_string();
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value(text)
+                    .validate(|text, _| table_grid::is_entry_prefix(text))
+            })
+        };
+        let format = |units: &str| ValueFormat {
+            units: units.into(),
+            digits: 1,
+            ..ValueFormat::default()
+        };
+        Self {
+            kind,
+            fuel: "Gasoline",
+            aspiration: "NA",
+            stroke: "four_stroke",
+            chamber: "quench_two_valve",
+            rebuild_axes: false,
+            idle: field("800"),
+            redline: field("6500"),
+            boost: field(""),
+            wot: field(""),
+            octane: field("93"),
+            compression: field("10.5"),
+            boost_shown: Shown::new(&format("kPa"), prefs),
+            wot_shown: Shown::new(&format("AFR"), prefs),
+            problem: None,
+        }
+    }
+
+    fn boosted(&self) -> bool {
+        self.aspiration != "NA"
+    }
+
+    /// The engine as typed; or why not (shown in the form).
+    pub fn checked(&mut self, cx: &mut Context<Self>) -> Option<Generate> {
+        let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
+        let number = |name: &str, input: &Entity<InputState>| -> Result<Option<f64>, String> {
+            let t = text(input);
+            if t.is_empty() {
+                return Ok(None);
+            }
+            table_grid::parse_entry(&t)
+                .map(Some)
+                .map_err(|_| format!("{name}: “{t}” is not a number"))
+        };
+        let result = (|| -> Result<Generate, String> {
+            let rpm = |name: &str, input| -> Result<u16, String> {
+                match number(name, input)? {
+                    Some(v) if (300.0..=20000.0).contains(&v) => Ok(v.round() as u16),
+                    Some(_) => Err(format!("{name}: enter 300 to 20000 RPM")),
+                    None => Err(format!("{name}: enter an RPM")),
+                }
+            };
+            let idle_rpm = rpm("Idle", &self.idle)?;
+            let redline_rpm = rpm("Redline", &self.redline)?;
+            if redline_rpm <= idle_rpm {
+                return Err("Redline has to be above idle".into());
+            }
+            let boost_kpa = if self.boosted() {
+                match number("Boost", &self.boost)? {
+                    Some(v) if v > 0.0 => Some(101.325 + self.boost_shown.unvalue(v)),
+                    Some(_) => return Err("Boost: enter how far above atmosphere".into()),
+                    None => None,
+                }
+            } else {
+                None
+            };
+            let wot_afr = match self.kind {
+                Generator::Ignition => None,
+                _ => number("WOT target", &self.wot)?.map(|v| self.wot_shown.unvalue(v)),
+            };
+            let (octane, compression, chamber) = match self.kind {
+                Generator::Ignition => (
+                    number("Octane", &self.octane)?,
+                    number("Compression", &self.compression)?,
+                    Some(self.chamber),
+                ),
+                _ => (None, None, None),
+            };
+            Ok(Generate {
+                fuel: self.fuel,
+                aspiration: self.aspiration,
+                stroke: self.stroke,
+                idle_rpm,
+                redline_rpm,
+                boost_kpa,
+                wot_afr,
+                octane,
+                compression,
+                chamber,
+                rebuild_axes: self.rebuild_axes,
+            })
+        })();
+        match result {
+            Ok(g) => {
+                self.problem = None;
+                Some(g)
+            }
+            Err(p) => {
+                self.problem = Some(p);
+                cx.notify();
+                None
+            }
+        }
+    }
+}
+
+impl Render for GenerateForm {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::ui::segmented;
+        let lt = Lt::get(cx).clone();
+        let colors = lt.colors;
+        let me = cx.entity().downgrade();
+        let pick = move |set: fn(&mut GenerateForm, &'static str)| {
+            let me = me.clone();
+            move |v: &'static str, cx: &mut gpui_kit::App| {
+                let _ = me.update(cx, |f, cx| {
+                    set(f, v);
+                    cx.notify();
+                });
+            }
+        };
+        let row = |label: &'static str, control: gpui_kit::AnyElement| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .w(px(150.))
+                        .flex_shrink_0()
+                        .text_color(colors.muted)
+                        .child(label),
+                )
+                .child(control)
+        };
+        let field = |input: &Entity<InputState>, units: SharedString, cx: &mut Context<Self>| {
+            let focused = input.read(cx).focus_handle(cx).is_focused(window);
+            div()
+                .w(px(160.))
+                .child(number_field(input, units, focused, &lt))
+                .into_any_element()
+        };
+        let mut form = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(div().text_color(colors.muted).child(format!(
+                "Seeds the {} from a few things about the engine, over its \
+                         current bins. One step to undo; burn when you're happy.",
+                self.kind.label()
+            )))
+            .child(row(
+                "Fuel",
+                segmented(
+                    "gen-fuel",
+                    vec![
+                        ("Gasoline", "Gasoline"),
+                        ("E85", "E85"),
+                        ("E100", "E100"),
+                        ("Methanol", "Methanol"),
+                        ("LPG", "LPG"),
+                    ],
+                    self.fuel,
+                    &lt,
+                    pick(|f, v| f.fuel = v),
+                )
+                .into_any_element(),
+            ))
+            .child(row(
+                "Aspiration",
+                segmented(
+                    "gen-aspiration",
+                    vec![
+                        ("Natural", "NA"),
+                        ("Turbo", "Turbo"),
+                        ("Supercharged", "Supercharged"),
+                    ],
+                    self.aspiration,
+                    &lt,
+                    pick(|f, v| f.aspiration = v),
+                )
+                .into_any_element(),
+            ))
+            .child(row(
+                "Engine",
+                segmented(
+                    "gen-stroke",
+                    vec![("Four-stroke", "four_stroke"), ("Two-stroke", "two_stroke")],
+                    self.stroke,
+                    &lt,
+                    pick(|f, v| f.stroke = v),
+                )
+                .into_any_element(),
+            ))
+            .child(row("Idle", field(&self.idle, "RPM".into(), cx)))
+            .child(row("Redline", field(&self.redline, "RPM".into(), cx)));
+        if self.boosted() {
+            let units = self.boost_shown.units.clone();
+            form = form.child(row("Boost above atmosphere", field(&self.boost, units, cx)));
+        }
+        if self.kind == Generator::Ignition {
+            form = form
+                .child(row(
+                    "Combustion chamber",
+                    segmented(
+                        "gen-chamber",
+                        vec![
+                            ("Open", "open_chamber"),
+                            ("Quench", "quench_two_valve"),
+                            ("Swirl, multi-valve", "swirl_multi_valve"),
+                        ],
+                        self.chamber,
+                        &lt,
+                        pick(|f, v| f.chamber = v),
+                    )
+                    .into_any_element(),
+                ))
+                .child(row("Octane", field(&self.octane, "".into(), cx)))
+                .child(row(
+                    "Compression",
+                    field(&self.compression, ": 1".into(), cx),
+                ));
+        } else {
+            let units = self.wot_shown.units.clone();
+            form = form.child(row("WOT target (optional)", field(&self.wot, units, cx)));
+        }
+        let rebuild = self.rebuild_axes;
+        form.child(
+            Checkbox::new("gen-rebuild")
+                .checked(rebuild)
+                .label("Also rebuild the RPM and load bins from idle, redline and boost")
+                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                    this.rebuild_axes = *checked;
+                    cx.notify();
+                })),
+        )
+        .children(self.problem.clone().map(|p| {
+            div()
+                .text_size(lt.text(text::SMALL))
+                .text_color(colors.danger)
+                .child(p)
+        }))
+    }
+}
