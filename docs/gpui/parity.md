@@ -340,7 +340,7 @@ dropped.
 
 ### Dashboard tab — `components/dashboards/TsDashboard.tsx`
 - [ ] Dashboard tab (not closable); starting dashboard: last selected (`selected_dashboard`) → Telemetry Live → Basic → first LibreTune → first *(GPUI: built, waiting for the hand test)*
-- [ ] Loading, error (with "Select Dashboard") and empty states
+- [ ] Loading, error (with "Select Dashboard") and empty states *(GPUI: a message in place of the grid for each; the header's switcher stays, so another dashboard can be picked from an error; built, waiting for the hand test)*
 - [ ] Header: title and "Change ▼" — `components/dashboards/components/DashboardHeader.tsx` *(GPUI: the title is the switcher; a ⋯ menu beside it holds New, Duplicate, Rename, Delete, Import, Export, Reset; built, waiting for the hand test)*
 - [ ] Selector grouped by category (User, Reference, A–Z) with counts, current highlighted, path tooltip, "Import TS Dashboard Files…" — `components/DashboardSelectorOverlay.tsx` *(GPUI: a menu under the title: LibreTune, then Imported from TS, by name, the current one ticked, Import Dashboards… last; changed: no counts or path tooltips; built, waiting for the hand test)*
 - [ ] New dashboard (name, from the Basic template), Duplicate ("(Copy)"), Rename, Delete with confirm — `components/dashboards/hooks/useDashboardCRUD.ts`, `components/DashboardManagementDialogs.tsx` *(GPUI: built, waiting for the hand test)*
@@ -367,7 +367,7 @@ dropped.
 - [ ] Number (label and big number): BasicReadout *(GPUI: built, waiting for the hand test)*
 - [ ] Graph (number over the channel's last 15 s, limit lines): LineGraph, TelemetryStat (one cell); Histogram *(changed: shown as its history line, not a distribution; React drew a fake bell curve)* *(GPUI: built, waiting for the hand test)*
 - [ ] Trend (several channels, each on its own range, legend with latest values in preferred units; app series colours): MultiChannelTrend, series 2–12 *(GPUI: built, waiting for the hand test)*
-- [ ] Unknown painter names fall back to Number — `painters/index.ts`
+- [ ] Unknown painter names fall back to Number — `painters/index.ts` *(GPUI: core's painter parser falls back to BasicReadout, which is a Number card; built, waiting for the hand test)*
 - [ ] Shared: warn/critical zones low and high with hysteresis (limits outside the range ignored), peak hold with TS history decay, EMA smoothing of the graphic only (numbers show the latest value), `peg_limits`, unit preferences *(GPUI: built, waiting for the hand test; changed: no spike flash)*
 - [ ] Indicators as a strip of lights above the cards (lit: tinted pill, red/amber/accent from the file's on colour) — `components/gauges/TsIndicator.tsx` *(GPUI: built, waiting for the hand test)*
 - [ ] Grid: cards packed in reading order (the file's canvas order, or the designer's), small cards fill gaps, 190 px minimum cell, reflows with the width, scrolls *(GPUI: built, waiting for the hand test)*
@@ -389,8 +389,8 @@ dropped.
 - [ ] Counts, "Import N Files", Done; selects the first imported dashboard *(GPUI: a toast with the count; shows the first imported; built, waiting for the hand test)*
 
 ### Dashboard settings (Settings → General → Dashboard)
-- [ ] Auto-sync gauge ranges from INI (`auto_sync_gauge_ranges`, on)
-- [ ] Gauge refresh rate 10 / 15 / 20 / 25 / 30 Hz (`dashboard_refresh_hz`, 30)
+- [ ] Auto-sync gauge ranges from INI (`auto_sync_gauge_ranges`, on) *(GPUI: Settings › Dashboards; turning it on syncs the dashboard shown, off shows the file's own ranges again; the sync isn't saved to the file; built, waiting for the hand test)*
+- [ ] Gauge refresh rate 10 / 15 / 20 / 25 / 30 Hz (`dashboard_refresh_hz`, 30) *(GPUI: Settings › Dashboards; the dashboard takes values at most that often and the cards glide between them; built, waiting for the hand test)*
 
 ## M5 — project and connection flows
 

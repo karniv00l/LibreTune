@@ -11,6 +11,7 @@ pub enum Section {
     Connection,
     Units,
     Tables,
+    Dashboards,
     DataLogging,
     AutoTune,
     Assistant,
@@ -19,12 +20,13 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 10] = [
+    pub const ALL: [Section; 11] = [
         Section::General,
         Section::Appearance,
         Section::Connection,
         Section::Units,
         Section::Tables,
+        Section::Dashboards,
         Section::DataLogging,
         Section::AutoTune,
         Section::Assistant,
@@ -39,6 +41,7 @@ impl Section {
             Section::Connection => "Connection",
             Section::Units => "Units",
             Section::Tables => "Tables",
+            Section::Dashboards => "Dashboards",
             Section::DataLogging => "Data logging",
             Section::AutoTune => "AutoTune",
             Section::Assistant => "AI Assistant",
@@ -57,6 +60,7 @@ impl Section {
                 "How values are shown: gauges, the status bar, and later tables and dialogs."
             }
             Section::Tables => "How tables and curves show where the engine is.",
+            Section::Dashboards => "How the gauges follow the ECU.",
             Section::DataLogging => "What gets logged, and where.",
             Section::AutoTune => "Defaults for new AutoTune sessions.",
             Section::Assistant => "The bring-your-own-model assistant and its local server.",
@@ -69,7 +73,11 @@ impl Section {
     /// come.
     pub fn arrives(self) -> Option<&'static str> {
         match self {
-            Section::Appearance | Section::Units | Section::Tables | Section::Keyboard => None,
+            Section::Appearance
+            | Section::Units
+            | Section::Tables
+            | Section::Dashboards
+            | Section::Keyboard => None,
             Section::General | Section::Connection | Section::Definitions => Some("in M5"),
             Section::DataLogging => Some("in M6"),
             Section::AutoTune => Some("in M7"),
@@ -103,6 +111,8 @@ pub enum Setting {
     LargeChange,
     LargeAbs,
     LargePercent,
+    DashSync,
+    DashRate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,6 +264,20 @@ pub const TOPICS: &[Topic] = &[
         "Of what the cell was.",
         "alert threshold percent",
         Some(T::LargePercent),
+    ),
+    topic(
+        S::Dashboards,
+        "Sync gauge ranges from the INI",
+        "When a dashboard opens, its gauges take the INI's ranges and limits. The file keeps its own until you save it.",
+        "auto sync range limits ini gauge min max",
+        Some(T::DashSync),
+    ),
+    topic(
+        S::Dashboards,
+        "Gauge refresh rate",
+        "How often the gauges take new values; they glide in between. Lower saves power.",
+        "hz fps update rate smooth speed",
+        Some(T::DashRate),
     ),
     topic(
         S::Connection,

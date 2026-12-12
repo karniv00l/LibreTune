@@ -11,6 +11,7 @@ pub mod geom;
 mod manage;
 pub mod model;
 mod panel;
+pub mod prefs;
 
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
@@ -34,6 +35,7 @@ use crate::ui;
 use crate::units::Units;
 use geom::{demo_at, ema_step, fixed, settled, sweep_at, zone, Peak, Zone};
 use model::{Kind, SeriesSpec, Tile};
+use prefs::DashPrefs;
 
 /// How many samples a channel's history keeps (at 20 Hz, 15 s).
 const HISTORY: usize = 300;
@@ -77,8 +79,9 @@ pub struct DashView {
     file: Option<Rc<DashFile>>,
     /// The file with its gauges' ranges from the INI, when synced.
     synced: Option<Rc<DashFile>>,
-    /// Sync ranges from the INI on loading (`auto_sync_gauge_ranges`).
-    auto_sync: bool,
+    /// When the last values were taken (ms since `started`), to keep to
+    /// the refresh rate.
+    last_live: Option<f64>,
     problem: Option<String>,
     loading: bool,
     gauges: Vec<Gauge>,
@@ -153,13 +156,25 @@ impl DashView {
     pub fn new(backend: BackendHandle, cx: &mut Context<Self>) -> Self {
         cx.observe_global::<Units>(|this, cx| this.rebuild(cx))
             .detach();
+        // Auto-sync turned on syncs the dashboard shown; off shows the
+        // file's own ranges again.
+        cx.observe_global::<DashPrefs>(|this, cx| {
+            let on = DashPrefs::get(cx).auto_sync;
+            if on && this.synced.is_none() && this.editing.is_none() {
+                this.sync_ranges(None, cx);
+            } else if !on && this.synced.is_some() && this.editing.is_none() {
+                this.synced = None;
+                this.rebuild(cx);
+            }
+        })
+        .detach();
         let mut this = Self {
             backend,
             list: Vec::new(),
             path: None,
             file: None,
             synced: None,
-            auto_sync: true,
+            last_live: None,
             problem: None,
             loading: true,
             gauges: Vec::new(),
@@ -202,7 +217,9 @@ impl DashView {
             let _ = this.update(cx, |this, cx| match result {
                 Ok((list, settings)) => {
                     let saved = settings.as_ref().and_then(|s| s.selected_dashboard.clone());
-                    this.auto_sync = settings.as_ref().is_none_or(|s| s.auto_sync_gauge_ranges);
+                    if let Some(s) = &settings {
+                        cx.set_global(DashPrefs::from_settings(s));
+                    }
                     // Debug runs can ask for one by name (screenshots).
                     let asked = cfg!(debug_assertions)
                         .then(|| std::env::var("LIBRETUNE_DEBUG_DASH").ok())
@@ -278,7 +295,7 @@ impl DashView {
                         if !this.engine_running() && this.sweep.is_none_or(|(_, demo)| !demo) {
                             this.sweep = Some((this.now_ms(), false));
                         }
-                        if this.auto_sync {
+                        if DashPrefs::get(cx).auto_sync {
                             this.sync_ranges(None, cx);
                         }
                     }
@@ -353,7 +370,7 @@ impl DashView {
         self.indicators = indicators;
         self.last_frame = None;
         let values = std::mem::take(&mut self.values);
-        self.set_live(&values, cx);
+        self.take_live(&values, cx);
         cx.notify();
     }
 
@@ -695,7 +712,7 @@ impl DashView {
             .collect();
         self.channels = Rc::new(channels);
         self.rebuild(cx);
-        if self.auto_sync {
+        if DashPrefs::get(cx).auto_sync {
             self.sync_ranges(None, cx);
         }
     }
@@ -1073,6 +1090,19 @@ impl DashView {
 
     /// New live values: gauges head for them, graphs take a sample.
     pub fn set_live(&mut self, values: &HashMap<String, f64>, cx: &mut Context<Self>) {
+        // At most the refresh rate; the cards glide between the values.
+        let now = self.now_ms();
+        if self
+            .last_live
+            .is_some_and(|t| now - t >= 0. && now - t < DashPrefs::get(cx).min_gap_ms())
+        {
+            return;
+        }
+        self.last_live = Some(now);
+        self.take_live(values, cx);
+    }
+
+    fn take_live(&mut self, values: &HashMap<String, f64>, cx: &mut Context<Self>) {
         if self.prefs.is_none() {
             self.prefs = Some(Units::get(cx));
         }

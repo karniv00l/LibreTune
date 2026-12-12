@@ -16,6 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::assets::icon;
+use crate::dash::prefs::{self as dash_prefs, DashPrefs};
 use crate::keys;
 use crate::layout::Side;
 use crate::look::{self, Density, Look, Lt, Mode, TextSize, Variant};
@@ -563,6 +564,67 @@ impl SettingsView {
                                     s.to_string(),
                                     cx,
                                     |p| p.fade = s,
+                                );
+                            }
+                        },
+                    )
+                    .into_any_element(),
+                    None,
+                )
+            }
+            Setting::DashSync => {
+                let backend = self.backend(cx);
+                (
+                    segmented(
+                        "dash-sync",
+                        vec![("Off", false), ("On", true)],
+                        DashPrefs::get(cx).auto_sync,
+                        lt,
+                        move |on, cx| {
+                            if let Some(b) = &backend {
+                                dash_prefs::change(
+                                    b,
+                                    "auto_sync_gauge_ranges",
+                                    on.to_string(),
+                                    cx,
+                                    |p| p.auto_sync = on,
+                                );
+                            }
+                        },
+                    )
+                    .into_any_element(),
+                    None,
+                )
+            }
+            Setting::DashRate => {
+                let backend = self.backend(cx);
+                let labels: Vec<(&'static str, u32)> = dash_prefs::RATES
+                    .iter()
+                    .map(|hz| {
+                        let label: &'static str = match hz {
+                            10 => "10 Hz",
+                            15 => "15 Hz",
+                            20 => "20 Hz",
+                            25 => "25 Hz",
+                            _ => "30 Hz",
+                        };
+                        (label, *hz)
+                    })
+                    .collect();
+                (
+                    segmented(
+                        "dash-rate",
+                        labels,
+                        DashPrefs::get(cx).refresh_hz,
+                        lt,
+                        move |hz, cx| {
+                            if let Some(b) = &backend {
+                                dash_prefs::change(
+                                    b,
+                                    "dashboard_refresh_hz",
+                                    hz.to_string(),
+                                    cx,
+                                    |p| p.refresh_hz = hz,
                                 );
                             }
                         },
@@ -1251,6 +1313,7 @@ fn section_icon(section: Section) -> &'static str {
         Section::Connection => icon::CONNECTION,
         Section::Units => icon::UNITS,
         Section::Tables => icon::TABLE,
+        Section::Dashboards => icon::DASHBOARD,
         Section::DataLogging => icon::LOG,
         Section::AutoTune => icon::AUTOTUNE,
         Section::Assistant => icon::ASSISTANT,
