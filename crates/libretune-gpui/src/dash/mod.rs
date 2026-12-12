@@ -7,6 +7,7 @@
 //! for frames once they arrive.
 
 pub mod geom;
+mod manage;
 pub mod model;
 
 use std::cell::Cell;
@@ -23,6 +24,7 @@ use libretune_core::display_units::UnitPrefs;
 
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
+use crate::notify::{self, Kind as Toast};
 use crate::theme::text;
 use crate::ui;
 use crate::units::Units;
@@ -246,6 +248,276 @@ impl DashView {
         cx.notify();
     }
 
+    /// The dashboards again, then show `then` (a path) or, if the one shown
+    /// is gone, the start choice.
+    fn refresh(&mut self, then: Option<String>, cx: &mut Context<Self>) {
+        let read = self.backend.run(|b| async move {
+            let list = b.list_available_dashes().await.map_err(|e| e.to_string())?;
+            let saved = b.get_settings().await.ok().and_then(|s| s.selected_dashboard);
+            Ok::<_, String>((list, saved))
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok((list, saved))) = read.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let current = this.path.clone().filter(|p| list.iter().any(|d| &d.path == p));
+                this.list = list;
+                match then.or(current) {
+                    Some(path) => this.open(path, true, cx),
+                    None => match start_dashboard(&this.list, saved.as_deref()) {
+                        Some(path) => this.open(path, true, cx),
+                        None => {
+                            this.path = None;
+                            this.file = None;
+                            this.gauges.clear();
+                            this.indicators.clear();
+                            cx.notify();
+                        }
+                    },
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Run a file action on the backend; then show the path it returns, or
+    /// toast its error.
+    fn file_action<F, Fut>(&mut self, what: &'static str, window: &mut Window, cx: &mut Context<Self>, run: F)
+    where
+        F: FnOnce(std::sync::Arc<libretune_backend::Backend>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<Option<String>, String>> + Send + 'static,
+    {
+        let handle = window.window_handle();
+        let done = self.backend.run(run);
+        cx.spawn(async move |this, cx| {
+            let result = done.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(path) => this.refresh(path, cx),
+                Err(e) => notify::toast(handle, Toast::Error, format!("Couldn't {what}: {e}"), cx),
+            });
+        })
+        .detach();
+    }
+
+    fn current_name(&self) -> String {
+        self.path.as_deref().map(dash_name).unwrap_or_default()
+    }
+
+    fn new_dashboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        manage::ask_name("New Dashboard", "My Dashboard", "Create", window, cx, move |name, window, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.file_action("create the dashboard", window, cx, move |b| async move {
+                    b.create_new_dashboard(name, "basic".into()).await.map(Some).map_err(|e| e.to_string())
+                });
+            });
+        });
+    }
+
+    fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        let this = cx.entity().downgrade();
+        let initial = format!("{} (Copy)", self.current_name());
+        manage::ask_name("Duplicate Dashboard", &initial, "Duplicate", window, cx, move |name, window, cx| {
+            let path = path.clone();
+            let _ = this.update(cx, |this, cx| {
+                this.file_action("duplicate the dashboard", window, cx, move |b| async move {
+                    b.duplicate_dashboard(path, name).await.map(Some).map_err(|e| e.to_string())
+                });
+            });
+        });
+    }
+
+    fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        let this = cx.entity().downgrade();
+        let initial = self.current_name();
+        manage::ask_name("Rename Dashboard", &initial, "Rename", window, cx, move |name, window, cx| {
+            let path = path.clone();
+            let _ = this.update(cx, |this, cx| {
+                this.file_action("rename the dashboard", window, cx, move |b| async move {
+                    b.rename_dashboard(path, name).await.map(Some).map_err(|e| e.to_string())
+                });
+            });
+        });
+    }
+
+    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        let name = self.current_name();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Delete “{name}”?"),
+            Some("The dashboard file is deleted. This can't be undone."),
+            &["Delete", "Cancel"],
+            cx,
+        );
+        let handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.path = None;
+                    this.file_action("delete the dashboard", window, cx, move |b| async move {
+                        b.delete_dashboard(path).await.map(|_| None).map_err(|e| e.to_string())
+                    });
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Save a copy of the dashboard where the user picks.
+    fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(file), Some(path)) = (self.file.clone(), self.path.clone()) else {
+            return;
+        };
+        let file_name = std::path::Path::new(&path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Dashboard.ltdash.xml".into());
+        let folder = dirs::document_dir().unwrap_or_else(std::env::temp_dir);
+        let picked = cx.prompt_for_new_path(&folder, Some(&file_name));
+        let handle = window.window_handle();
+        let backend = self.backend.clone();
+        cx.spawn(async move |_, cx| {
+            let Ok(Ok(Some(to))) = picked.await else {
+                return;
+            };
+            let shown = to.display().to_string();
+            let file = (*file).clone();
+            let saved = backend
+                .run(move |b| async move { b.export_dashboard(to.display().to_string(), file).await.map_err(|e| e.to_string()) })
+                .await
+                .and_then(|r| r);
+            cx.update(|cx| match saved {
+                Ok(()) => notify::toast(handle, Toast::Success, format!("Exported to {shown}"), cx),
+                Err(e) => notify::toast(handle, Toast::Error, format!("Couldn't export the dashboard: {e}"), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Copy dashboard files (`.ltdash.xml`, TS `.dash` / `.gauge`) into the
+    /// dashboards folder, asking about each one whose name is taken; then
+    /// show the first.
+    fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Import".into()),
+        });
+        let handle = window.window_handle();
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let mut first: Option<String> = None;
+            let (mut done, mut failed) = (0, Vec::new());
+            for source in paths {
+                let file_name = source
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let name = file_name.clone();
+                let conflict = backend
+                    .run(move |b| async move { b.check_dash_conflict(name).await.map_err(|e| e.to_string()) })
+                    .await
+                    .and_then(|r| r);
+                let (rename_to, overwrite) = match conflict {
+                    Ok(c) if c.has_conflict => {
+                        let asked = handle.update(cx, |_, window, cx| {
+                            window.prompt(
+                                PromptLevel::Info,
+                                &format!("“{file_name}” is already in your dashboards"),
+                                Some("Keep both (the new one gets another name), replace the one you have, or skip this file."),
+                                &["Keep Both", "Replace", "Skip"],
+                                cx,
+                            )
+                        });
+                        let index = match asked {
+                            Ok(answer) => answer.await.unwrap_or(2),
+                            Err(_) => 2,
+                        };
+                        match index {
+                            0 => (c.suggested_name, false),
+                            1 => (None, true),
+                            _ => continue,
+                        }
+                    }
+                    Ok(_) => (None, false),
+                    Err(e) => {
+                        failed.push(format!("{file_name}: {e}"));
+                        continue;
+                    }
+                };
+                let source = source.display().to_string();
+                let result = backend
+                    .run(move |b| async move { b.import_dash_file(source, rename_to, overwrite).await.map_err(|e| e.to_string()) })
+                    .await
+                    .and_then(|r| r);
+                match result {
+                    Ok(r) if r.success => {
+                        done += 1;
+                        if first.is_none() {
+                            first = r.file_info.map(|i| i.path);
+                        }
+                    }
+                    Ok(r) => failed.push(format!("{file_name}: {}", r.error.unwrap_or_default())),
+                    Err(e) => failed.push(format!("{file_name}: {e}")),
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                if done > 0 {
+                    let n = if done == 1 { "1 dashboard".to_string() } else { format!("{done} dashboards") };
+                    notify::toast(handle, Toast::Success, format!("Imported {n}"), cx);
+                    this.refresh(first, cx);
+                }
+                if !failed.is_empty() {
+                    notify::toast(handle, Toast::Error, format!("Couldn't import {}", failed.join("; ")), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Put the built-in dashboards back, removing every other one.
+    fn reset_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Reset dashboards to the defaults?",
+            Some("Every dashboard file is deleted, yours and imported ones, and Basic, Tuning and Telemetry Live are made again."),
+            &["Reset", "Cancel"],
+            cx,
+        );
+        let handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.path = None;
+                    this.file_action("reset the dashboards", window, cx, |b| async move {
+                        b.reset_dashboards_to_defaults().await.map(|_| None).map_err(|e| e.to_string())
+                    });
+                });
+            });
+        })
+        .detach();
+    }
+
     /// The INI's channels' units.
     pub fn set_channel_units(&mut self, units: HashMap<String, String>, cx: &mut Context<Self>) {
         self.channel_units = units;
@@ -451,26 +723,104 @@ impl DashView {
         )
     }
 
-    fn header(&self, lt: &Lt) -> impl IntoElement {
-        let colors = lt.colors;
+    fn header(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::component::button::ButtonVariants as _;
+        use gpui_kit::component::menu::DropdownMenu as _;
+        use gpui_kit::component::IconName;
+        use crate::ui::{icon_button, menu_heading, menu_row};
         let name = self
             .path
             .as_deref()
             .map(dash_name)
             .unwrap_or_else(|| "Dashboard".into());
+        let this = cx.entity().downgrade();
+        let list: Vec<DashFileInfo> = self
+            .list
+            .iter()
+            .map(|d| DashFileInfo {
+                name: d.name.clone(),
+                path: d.path.clone(),
+                category: d.category.clone(),
+            })
+            .collect();
+        let current = self.path.clone();
+        let menu_lt = lt.clone();
+        let switcher = gpui_kit::component::button::Button::new("dash-switch")
+            .ghost()
+            .child(
+                h_flex()
+                    .gap(px(6.))
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(lt.text(text::TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(lt.colors.text)
+                            .child(name),
+                    )
+                    .child(
+                        gpui_kit::component::Icon::new(IconName::ChevronDown)
+                            .size(px(14.))
+                            .text_color(lt.colors.muted),
+                    ),
+            )
+            .dropdown_menu(move |mut popup, _, _| {
+                popup = popup.min_w(px(240.)).max_h(px(480.)).scrollable(true);
+                for (i, (group, items)) in manage::groups(&list).into_iter().enumerate() {
+                    if i > 0 {
+                        popup = popup.separator();
+                    }
+                    popup = popup.item(menu_heading(group, &menu_lt));
+                    for d in items {
+                        let (this, path) = (this.clone(), d.path.clone());
+                        popup = popup.item(
+                            menu_row(dash_name(&d.path), &menu_lt)
+                                .checked(current.as_deref() == Some(d.path.as_str()))
+                                .on_click(move |_, _, cx| {
+                                    let path = path.clone();
+                                    let _ = this.update(cx, |this, cx| this.open(path, true, cx));
+                                }),
+                        );
+                    }
+                }
+                let this = this.clone();
+                popup.separator().item(menu_row("Import Dashboards…", &menu_lt).on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| this.import(window, cx));
+                }))
+            });
+        let this = cx.entity().downgrade();
+        let menu_lt = lt.clone();
+        let has_file = self.file.is_some();
+        let more = icon_button("dash-more", IconName::Ellipsis, "Dashboard actions").dropdown_menu(move |popup, _, _| {
+            let item = |label: &'static str, enabled: bool, run: fn(&mut DashView, &mut Window, &mut Context<DashView>)| {
+                let this = this.clone();
+                menu_row(label, &menu_lt).disabled(!enabled).on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |view, cx| run(view, window, cx));
+                })
+            };
+            popup
+                .min_w(px(240.))
+                .item(item("New Dashboard…", true, |v, w, cx| v.new_dashboard(w, cx)))
+                .item(item("Duplicate…", has_file, |v, w, cx| v.duplicate(w, cx)))
+                .item(item("Rename…", has_file, |v, w, cx| v.rename(w, cx)))
+                .item(item("Delete…", has_file, |v, w, cx| v.delete(w, cx)))
+                .separator()
+                .item(item("Import Dashboards…", true, |v, w, cx| v.import(w, cx)))
+                .item(item("Export…", has_file, |v, w, cx| v.export(w, cx)))
+                .separator()
+                .item(item("Reset Dashboards to Defaults…", true, |v, w, cx| v.reset_defaults(w, cx)))
+        });
         h_flex()
             .flex_shrink_0()
-            .px(px(PAD))
-            .pt(px(12.))
-            .pb(px(8.))
+            .px(px(PAD - 8.))
+            .pr(px(PAD))
+            .pt(px(10.))
+            .pb(px(6.))
             .gap(px(10.))
-            .child(
-                div()
-                    .text_size(lt.text(text::TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colors.text)
-                    .child(name),
-            )
+            .items_center()
+            .justify_between()
+            .child(switcher)
+            .child(more)
     }
 
     fn message(&self, title: &str, detail: String, lt: &Lt) -> AnyElement {
@@ -578,7 +928,7 @@ impl Render for DashView {
         v_flex()
             .size_full()
             .bg(lt.colors.bg)
-            .child(self.header(&lt))
+            .child(self.header(&lt, cx))
             .child(div().flex_1().min_h_0().child(body))
     }
 }

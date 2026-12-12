@@ -341,10 +341,10 @@ dropped.
 ### Dashboard tab — `components/dashboards/TsDashboard.tsx`
 - [ ] Dashboard tab (not closable); starting dashboard: last selected (`selected_dashboard`) → Telemetry Live → Basic → first LibreTune → first *(GPUI: built, waiting for the hand test)*
 - [ ] Loading, error (with "Select Dashboard") and empty states
-- [ ] Header: title and "Change ▼" — `components/dashboards/components/DashboardHeader.tsx`
-- [ ] Selector grouped by category (User, Reference, A–Z) with counts, current highlighted, path tooltip, "Import TS Dashboard Files…" — `components/DashboardSelectorOverlay.tsx`
-- [ ] New dashboard (name, from the Basic template), Duplicate ("(Copy)"), Rename, Delete with confirm — `components/dashboards/hooks/useDashboardCRUD.ts`, `components/DashboardManagementDialogs.tsx`
-- [ ] Export to `.ltdash.xml` / `.dash` / `.gauge` (`export_dashboard`)
+- [ ] Header: title and "Change ▼" — `components/dashboards/components/DashboardHeader.tsx` *(GPUI: the title is the switcher; a ⋯ menu beside it holds New, Duplicate, Rename, Delete, Import, Export, Reset; built, waiting for the hand test)*
+- [ ] Selector grouped by category (User, Reference, A–Z) with counts, current highlighted, path tooltip, "Import TS Dashboard Files…" — `components/DashboardSelectorOverlay.tsx` *(GPUI: a menu under the title: LibreTune, then Imported from TS, by name, the current one ticked, Import Dashboards… last; changed: no counts or path tooltips; built, waiting for the hand test)*
+- [ ] New dashboard (name, from the Basic template), Duplicate ("(Copy)"), Rename, Delete with confirm — `components/dashboards/hooks/useDashboardCRUD.ts`, `components/DashboardManagementDialogs.tsx` *(GPUI: built, waiting for the hand test)*
+- [ ] Export to `.ltdash.xml` / `.dash` / `.gauge` (`export_dashboard`) *(GPUI: a save dialog in Documents; the extension picks the format; built, waiting for the hand test)*
 - [ ] Sync Ranges from INI `[GaugeConfigurations]` (min/max, warn/danger, units, title, digits); automatic on load and INI change when `auto_sync_gauge_ranges` — `hooks/useGaugeRangeSync.ts`
 - [ ] Validate (nE/nW) button and panel of errors/warnings (`validate_dashboard`) — `components/ValidationPanel.tsx`
 - [ ] Per-gauge `enabled_condition` (re-evaluated every 250 ms) and extra clusters with their own conditions — `hooks/useEnabledCondition.ts`
@@ -352,7 +352,7 @@ dropped.
 - [ ] Gauge Demo (all gauges sweep through their range) — `hooks/useGaugeDemo.ts`
 - [ ] Changes outside the designer (sync ranges, background, replace gauge) are saved *(React: memory only until a designer Save)*
 - [ ] Default dashboards Basic, Tuning and Telemetry Live show the same channels, ranges and limits as today's, as cards — `src-tauri/src/lib.rs`, `crates/libretune-core/src/dash/layout.rs` *(changed: not their look; Racing is already retired by the backend; GPUI: built, waiting for the hand test)*
-- [ ] Reset dashboards to defaults (`reset_dashboards_to_defaults`; no React UI)
+- [ ] Reset dashboards to defaults (`reset_dashboards_to_defaults`; no React UI) *(GPUI: ⋯ › Reset Dashboards to Defaults…, with a confirm; built, waiting for the hand test)*
 
 ### Gauge context menu — `components/dashboards/GaugeContextMenu.tsx`
 - [ ] Reload Default Gauges
@@ -384,9 +384,9 @@ dropped.
 - [ ] Indicator properties: channel, on/off labels, colour (plain / warning / fault), enabled condition — `PropertyEditor.tsx` *(changed: one light style, no position)*
 
 ### Import `.dash` — `components/dialogs/ImportDashboardDialog.tsx`
-- [ ] Pick several `.dash`/`.xml` files; status per file (checking / conflict / ready / importing / done / error); remove from list
-- [ ] Per conflict: rename (re-checked) or overwrite; Overwrite All / Skip All (`check_dash_conflict`, `import_dash_file`)
-- [ ] Counts, "Import N Files", Done; selects the first imported dashboard
+- [ ] Pick several `.dash`/`.xml` files; status per file (checking / conflict / ready / importing / done / error); remove from list *(GPUI: changed: no list dialog; the picker takes several files and each is imported in turn, a toast says how many and names the failures; built, waiting for the hand test)*
+- [ ] Per conflict: rename (re-checked) or overwrite; Overwrite All / Skip All (`check_dash_conflict`, `import_dash_file`) *(GPUI: changed: one question per taken name: Keep Both (the backend's free name), Replace, Skip; no "All" answers; built, waiting for the hand test)*
+- [ ] Counts, "Import N Files", Done; selects the first imported dashboard *(GPUI: a toast with the count; shows the first imported; built, waiting for the hand test)*
 
 ### Dashboard settings (Settings → General → Dashboard)
 - [ ] Auto-sync gauge ranges from INI (`auto_sync_gauge_ranges`, on)
