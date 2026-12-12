@@ -1,5 +1,6 @@
 //! LibreTune's native desktop UI (work in progress; see docs/gpui/PLAN.md).
 
+mod afr_cal_view;
 mod app_menus;
 mod assets;
 mod bridge;

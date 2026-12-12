@@ -39,14 +39,21 @@ impl Paths {
             .unwrap_or_else(|| data.join("LibreTune-gpui"));
         #[cfg(not(debug_assertions))]
         let app_data = data.join("LibreTune-gpui");
+        // TODO(M10): ship it as a resource once the Tauri app is gone.
+        let demo_ini = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../libretune-app/src-tauri/resources/demo.ini"
+        ));
+        // Debug builds: LIBRETUNE_DEBUG_INI=<file> runs the demo on another
+        // ECU definition (a Speeduino one, for its calibration presets).
+        #[cfg(debug_assertions)]
+        let demo_ini = std::env::var_os("LIBRETUNE_DEBUG_INI")
+            .map(PathBuf::from)
+            .unwrap_or(demo_ini);
         Self {
             app_data,
             projects: documents.join("LibreTuneProjects-gpui"),
-            // TODO(M10): ship it as a resource once the Tauri app is gone.
-            demo_ini: PathBuf::from(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../libretune-app/src-tauri/resources/demo.ini"
-            )),
+            demo_ini,
         }
     }
 }
