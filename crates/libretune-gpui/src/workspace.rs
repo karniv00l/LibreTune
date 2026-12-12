@@ -3437,9 +3437,23 @@ fn placeholder(title: &str, kind: Kind, target: &str, lt: &Lt) -> impl IntoEleme
             format!("{} · {target}", kind_name(kind)),
             lt,
         ))
-        .when(!arrives_in(kind).is_empty(), |page| {
-            page.child(note(arrives_in(kind), lt))
+        .when(!builtin_note(kind, target).is_empty(), |page| {
+            page.child(note(builtin_note(kind, target), lt))
         })
+}
+
+/// What a page that isn't built says: a std target with no view of its own,
+/// or the milestone that brings it.
+fn builtin_note(kind: Kind, target: &str) -> &'static str {
+    match target {
+        // React's port editor had made-up pins and saved nowhere the ECU
+        // reads; dropped (parity.md "Decide").
+        "std_port_edit" => {
+            "Outputs and inputs are assigned to pins in this ECU's own settings \
+             dialogs (their pin fields), which write to the tune."
+        }
+        _ => arrives_in(kind),
+    }
 }
 
 /// The gauges the INI's front page names, in its order; names with no
