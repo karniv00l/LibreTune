@@ -123,6 +123,12 @@ impl Host for GpuiHost {
         self.paths.projects.clone()
     }
 
+    /// A library of its own, like the settings: the default one is the
+    /// Tauri app's (and a debug run on scratch data keeps it there).
+    fn ini_repository_dir(&self) -> PathBuf {
+        self.paths.app_data.join("definitions")
+    }
+
     fn demo_ini_path(&self) -> Result<PathBuf, String> {
         if self.paths.demo_ini.exists() {
             Ok(self.paths.demo_ini.clone())
@@ -265,6 +271,11 @@ mod tests {
         let (host, _ui) = GpuiHost::new(paths());
         assert!(host.app_data_dir().ends_with("data"));
         assert!(host.projects_dir().ends_with("projects"));
+        // Not the Tauri app's library.
+        assert_eq!(
+            host.ini_repository_dir(),
+            host.app_data_dir().join("definitions")
+        );
         assert!(host.demo_ini_path().unwrap_err().contains("none.ini"));
     }
 

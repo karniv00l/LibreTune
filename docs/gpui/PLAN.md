@@ -72,7 +72,9 @@ with it and opens it.
 `LIBRETUNE_DEBUG_CONNECT=dialog` opens ECU › Connect… once a project is open;
 `LIBRETUNE_DEBUG_CONNECT=tcp:<host>:<port>[,disconnect:<s>]` connects there
 (and disconnects later), printing `[connect]` lines. `LIBRETUNE_DEBUG_TUNE_DIFF=ecu|project`
-settles a tune difference found on connect without the dialog. A simulator served over
+settles a tune difference found on connect without the dialog. `LIBRETUNE_DEBUG_INI_MISMATCH=[backup,]continue|disconnect|use`
+answers the different-firmware dialog the same way (use: the first
+definition offered), printing `[ini-mismatch]` lines. A simulator served over
 TCP stands in for an ECU.
 
 ## Status

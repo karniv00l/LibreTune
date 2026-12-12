@@ -36,6 +36,7 @@ use crate::curve_view::{CurveEvent, CurveView};
 use crate::dash::DashView;
 use crate::dialog_view::{DialogEvent, DialogView};
 use crate::help_view::HelpView;
+use crate::ini_mismatch::Choice;
 use crate::layout::{
     clamp_sidebar, title_fit, Layout, OpenFolders, SavedWindow, Side, WindowState, SIDEBAR_DEFAULT,
 };
@@ -727,25 +728,20 @@ impl Workspace {
                     // A different ECU: ask before reading its tune.
                     let go = match &result.mismatch_info {
                         Some(m) if m.match_type == SignatureMatchType::Mismatch => {
-                            let detail = format!(
-                                "The ECU reports “{}”; the project's definition is for “{}”. \
-                                 Reading the tune with the wrong definition would show \
-                                 wrong values.",
-                                m.ecu_signature, m.ini_signature
-                            );
-                            let asked = window.update(cx, |_, window, cx| {
-                                window.prompt(
-                                    PromptLevel::Warning,
-                                    "This ECU runs different firmware",
-                                    Some(&detail),
-                                    &["Disconnect", "Continue Anyway"],
-                                    cx,
-                                )
-                            });
-                            match asked {
-                                Ok(answer) => answer.await == Ok(1),
-                                Err(_) => false,
+                            let choice = ask_about_firmware(&backend, window, m.clone(), cx).await;
+                            if choice == Choice::Switched {
+                                // The link's protocol came from the old
+                                // definition: connect again under the new one.
+                                let _ = backend
+                                    .run(|b| async move { b.disconnect_ecu().await })
+                                    .await;
+                                let _ = this.update(cx, |this, cx| {
+                                    this.link = Link::Idle;
+                                    this.reconnect_with_new_definition(req, link, done, cx);
+                                });
+                                return;
                             }
+                            choice == Choice::Continue
                         }
                         Some(m) => {
                             let message = format!(
@@ -852,6 +848,67 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The project took another definition while connecting: what comes
+    /// from the definition (sidebar, channels, Tools) is read again, then
+    /// the connect starts over.
+    fn reconnect_with_new_definition(
+        &mut self,
+        req: ConnectRequest,
+        link: Option<LinkPrefs>,
+        done: ConnectDone,
+        cx: &mut Context<Self>,
+    ) {
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = backend
+                .run(|b| async move {
+                    let project = b.get_current_project().await?;
+                    load_session(&b, project).await
+                })
+                .await
+                .and_then(|r| r.map_err(String::from));
+            let _ = this.update(cx, |this, cx| match loaded {
+                Ok(loaded) => {
+                    this.definition_changed(loaded, cx);
+                    notify::toast(
+                        this.window,
+                        Toast::Success,
+                        "The project now uses the new definition",
+                        cx,
+                    );
+                    this.connect(req, link, done, cx);
+                }
+                Err(e) => {
+                    this.refresh_status(cx);
+                    done(Err(e), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Take what a new definition brings, keeping the open tabs (they read
+    /// their pages again).
+    fn definition_changed(&mut self, loaded: Loaded, cx: &mut Context<Self>) {
+        if loaded.project.is_some() {
+            self.project = loaded.project;
+        }
+        self.status = Some(loaded.status);
+        self.gauges = loaded.gauges;
+        self.channels = loaded.channels;
+        self.channel_info = loaded.channel_info;
+        let channels = self.channel_info.clone();
+        self.dash.update(cx, |d, cx| d.set_channels(channels, cx));
+        self.nodes = menu_tree::build(&loaded.menus, &loaded.curves);
+        self.search_index = loaded.index;
+        self.set_tools_menu(&loaded.caps, cx);
+        self.caps = Some(loaded.caps);
+        self.refresh_tree(cx);
+        self.reload_all(cx);
+        self.set_title(cx);
+        cx.notify();
     }
 
     /// The tune difference was settled: the open views read the tune again.
@@ -3707,6 +3764,66 @@ async fn load_session(
         // Searching by name still works without it.
         index: b.get_searchable_index().await.unwrap_or_default(),
     })
+}
+
+/// Ask what to do about an ECU whose firmware the project's definition isn't
+/// for. Debug runs answer at once with `LIBRETUNE_DEBUG_INI_MISMATCH=
+/// [backup,]continue|disconnect|use` (use: the first definition offered;
+/// backup: back up the ECU's tune first).
+async fn ask_about_firmware(
+    backend: &BackendHandle,
+    window: AnyWindowHandle,
+    info: libretune_backend::types::SignatureMismatchInfo,
+    cx: &mut AsyncApp,
+) -> Choice {
+    #[cfg(debug_assertions)]
+    if let Ok(how) = std::env::var("LIBRETUNE_DEBUG_INI_MISMATCH") {
+        eprintln!(
+            "[ini-mismatch] ecu {:?} ini {:?} offered {:?}",
+            info.ecu_signature,
+            info.ini_signature,
+            info.matching_inis
+                .iter()
+                .map(|m| &m.name)
+                .collect::<Vec<_>>()
+        );
+        if how.split(',').any(|h| h == "backup") {
+            let r = backend
+                .run(|b| async move { b.backup_ecu_tune().await })
+                .await
+                .and_then(|r| r.map_err(String::from));
+            eprintln!("[ini-mismatch] backup: {r:?}");
+        }
+        return match how.rsplit(',').next().unwrap_or_default() {
+            "continue" => Choice::Continue,
+            "use" => {
+                let Some(m) = crate::ini_mismatch::first_pick(&info.matching_inis)
+                    .map(|i| info.matching_inis[i].path.clone())
+                else {
+                    return Choice::Disconnect;
+                };
+                let r = backend
+                    .run(move |b| async move { b.update_project_ini(m, false).await })
+                    .await
+                    .and_then(|r| r.map_err(String::from));
+                eprintln!("[ini-mismatch] use: {r:?}");
+                if r.is_ok() {
+                    Choice::Switched
+                } else {
+                    Choice::Disconnect
+                }
+            }
+            _ => Choice::Disconnect,
+        };
+    }
+    let backend = backend.clone();
+    let asked = window.update(cx, |_, window, cx| {
+        crate::ini_mismatch::open(backend, info, window, cx)
+    });
+    match asked {
+        Ok(rx) => rx.await.unwrap_or(Choice::Disconnect),
+        Err(_) => Choice::Disconnect,
+    }
 }
 
 /// Whose tab layout and open folders these are: the demo's, or a

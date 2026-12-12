@@ -430,7 +430,7 @@ dropped.
 - [ ] Disconnect stops the stream and logging (`disconnect_ecu`) — *built, waiting for the hand test: asks Burn and Disconnect / Disconnect / Cancel when unburned; the cards show "—" again*
 - [ ] Auto-connect when the project's port appears (polled every 400 ms; serial only; "Auto-connected" toast) — `hooks/useAutoConnect.ts`
 - [ ] Reconnect after controller commands / firmware (8 s × 10 or 2 s × 4 tries; toasts) — `hooks/useReconnectHandler.ts`
-- [ ] Signature mismatch dialog: ECU vs INI signature, partial/full text — `components/dialogs/SignatureMismatchDialog.tsx`
+- [ ] Signature mismatch dialog: ECU vs INI signature, partial/full text — `components/dialogs/SignatureMismatchDialog.tsx` — *built, waiting for the hand test (`ini_mismatch.rs`), for a full mismatch (a partial one is a toast and the sync goes on, as in React): changed: Save ECU Tune First is "Back Up the ECU's Tune", which reads the ECU's pages into `ecuBackups/<signature>_<time>.msq` in the project and changes nothing else (`backup_ecu_tune`; React's synced then saved the shown tune, the project's when they differ, to a file named relative to the app's folder); online results show in the dialog; after a switch the link is closed and the connect starts over under the new definition (the protocol is fixed at the handshake); Disconnect / Continue Anyway / Use Selected*
   - [ ] Save Current ECU Tune First (sync, save `ecu_backup_<time>.msq`)
   - [ ] Local matches with Exact/Partial badges; Browse for INI; Search Online
   - [ ] Online tab (automatic when nothing local): connectivity check, results with Download, retry states
