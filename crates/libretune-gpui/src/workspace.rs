@@ -30,6 +30,7 @@ use crate::app_menus::{
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
+use crate::curve_view::{CurveEvent, CurveView};
 use crate::layout::{
     clamp_sidebar, title_fit, Layout, OpenFolders, SavedWindow, Side, WindowState, SIDEBAR_DEFAULT,
 };
@@ -96,6 +97,8 @@ pub struct Workspace {
     tables: HashMap<(String, u32), Entity<TableView>>,
     /// Each table view's events: its undo/redo changed (the title bar).
     table_events: HashMap<(String, u32), Subscription>,
+    /// The open curve tabs' views and their events, as for tables.
+    curve_views: HashMap<(String, u32), (Entity<CurveView>, Subscription)>,
     /// For each open dialog tab, the table it is built around, once the
     /// backend has said (`None`: none). Until M3 draws dialogs, such a
     /// dialog shows its table.
@@ -229,6 +232,7 @@ impl Workspace {
             search_index: HashMap::new(),
             tables: HashMap::new(),
             table_events: HashMap::new(),
+            curve_views: HashMap::new(),
             dialog_tables: HashMap::new(),
             found: menu_tree::Found::default(),
             tree,
@@ -342,6 +346,11 @@ impl Workspace {
                 // only when it moved.
                 for table in self.visible_tables() {
                     table.update(cx, |t, cx| t.set_live(&self.values, cx));
+                }
+                for pane in self.panes.order() {
+                    if let Some(curve) = self.pane_curve(pane) {
+                        curve.update(cx, |c, cx| c.set_live(&self.values, cx));
+                    }
                 }
                 return;
             }
@@ -685,6 +694,15 @@ impl Workspace {
                     name,
                 );
                 self.panes_changed(cx);
+            } else if let Some(name) = label.strip_prefix("Curve:") {
+                self.panes.open(
+                    Content::Ini {
+                        kind: Kind::Curve,
+                        target: name.to_string(),
+                    },
+                    name,
+                );
+                self.panes_changed(cx);
             } else if label == "Burn" {
                 // "Burn": burn once the connection is up.
                 cx.spawn(async move |this, cx| {
@@ -942,6 +960,7 @@ impl Workspace {
     /// A view for every open table tab, none for closed ones.
     fn sync_views(&mut self, cx: &mut Context<Self>) {
         let mut tables = HashSet::new();
+        let mut curves = HashSet::new();
         let mut dialogs = HashSet::new();
         for tab in self
             .panes
@@ -956,6 +975,12 @@ impl Workspace {
                     target,
                 } => {
                     tables.insert((target.clone(), tab.copy));
+                }
+                Content::Ini {
+                    kind: Kind::Curve,
+                    target,
+                } => {
+                    curves.insert((target.clone(), tab.copy));
                 }
                 Content::Ini {
                     kind: Kind::Dialog,
@@ -975,6 +1000,20 @@ impl Workspace {
                 }
                 Some(None) => {}
                 None => self.ask_dialog_table(dialog, cx),
+            }
+        }
+        self.curve_views.retain(|key, _| curves.contains(key));
+        for key in curves {
+            if !self.curve_views.contains_key(&key) {
+                let backend = self.backend.clone();
+                let view = cx.new(|cx| CurveView::new(backend, key.0.clone(), cx));
+                let from = key.clone();
+                let events =
+                    cx.subscribe(&view, move |this, _, event: &CurveEvent, cx| match event {
+                        CurveEvent::History => cx.notify(),
+                        CurveEvent::Written => this.curve_written(&from, cx),
+                    });
+                self.curve_views.insert(key, (view, events));
             }
         }
         self.tables.retain(|key, _| tables.contains(key));
@@ -1002,6 +1041,30 @@ impl Workspace {
             if key.0 == from.0 && key != from {
                 view.update(cx, |view, cx| view.load(cx));
             }
+        }
+    }
+
+    /// A copy of a curve wrote new values: the other copies read them.
+    fn curve_written(&mut self, from: &(String, u32), cx: &mut Context<Self>) {
+        for (key, (view, _)) in &self.curve_views {
+            if key.0 == from.0 && key != from {
+                view.update(cx, |view, cx| view.load(cx));
+            }
+        }
+    }
+
+    /// The curve `pane` shows, if any.
+    fn pane_curve(&self, pane: PaneId) -> Option<Entity<CurveView>> {
+        let tab = self.panes.tabs(pane)?.active()?;
+        match &tab.content {
+            Content::Ini {
+                kind: Kind::Curve,
+                target,
+            } => self
+                .curve_views
+                .get(&(target.clone(), tab.copy))
+                .map(|(view, _)| view.clone()),
+            _ => None,
         }
     }
 
@@ -1412,18 +1475,25 @@ impl Workspace {
                     // Undo and redo follow the table in the focused pane
                     // (one history for the whole tune comes with M5).
                     let table = self.active_table();
-                    let (can_undo, can_redo) = table
-                        .as_ref()
-                        .map(|t| {
+                    let curve = self.pane_curve(self.panes.focused());
+                    let (can_undo, can_redo) = match (&table, &curve) {
+                        (Some(t), _) => {
                             let t = t.read(cx);
                             (t.can_undo(), t.can_redo())
-                        })
-                        .unwrap_or((false, false));
+                        }
+                        (None, Some(c)) => {
+                            let c = c.read(cx);
+                            (c.can_undo(), c.can_redo())
+                        }
+                        (None, None) => (false, false),
+                    };
                     let walk = |back: bool| {
-                        let table = table.clone();
+                        let (table, curve) = (table.clone(), curve.clone());
                         move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                             if let Some(table) = &table {
                                 table.update(cx, |t, cx| t.walk(back, cx));
+                            } else if let Some(curve) = &curve {
+                                curve.update(cx, |c, cx| c.walk(back, cx));
                             }
                         }
                     };
@@ -2230,6 +2300,15 @@ impl Workspace {
                         .into_any_element()
                 }
                 Content::Ini {
+                    kind: Kind::Curve, ..
+                } if self.pane_curve(pane).is_some() => self
+                    .pane_curve(pane)
+                    .map(|view| {
+                        view.cached(StyleRefinement::default().size_full())
+                            .into_any_element()
+                    })
+                    .unwrap_or_else(|| div().into_any_element()),
+                Content::Ini {
                     kind: Kind::Dialog,
                     ref target,
                 } if self.dialog_table_view(target, tab.copy).is_some() => self
@@ -2987,7 +3066,7 @@ fn kind_name(kind: Kind) -> &'static str {
 /// Which milestone brings the editor for `kind`.
 fn arrives_in(kind: Kind) -> &'static str {
     match kind {
-        Kind::Table | Kind::Curve => "The table and curve editor arrives in M2.",
+        Kind::Table | Kind::Curve => "",
         Kind::Dialog => "INI dialogs arrive in M3.",
         Kind::Builtin => "Built-in views arrive with their milestone (M4–M8).",
         Kind::Help => "Help topics arrive in M8.",
@@ -3004,7 +3083,9 @@ fn placeholder(title: &str, kind: Kind, target: &str, lt: &Lt) -> impl IntoEleme
             format!("{} · {target}", kind_name(kind)),
             lt,
         ))
-        .child(note(arrives_in(kind), lt))
+        .when(!arrives_in(kind).is_empty(), |page| {
+            page.child(note(arrives_in(kind), lt))
+        })
 }
 
 /// The gauges the INI's front page names, in its order; names with no
@@ -3067,7 +3148,9 @@ mod tests {
         ] {
             assert!(kind_icon(kind).ends_with(".svg"));
             assert!(!kind_name(kind).is_empty());
-            assert!(arrives_in(kind).contains('M'), "{kind:?}");
+            // Tables and curves have their editors now.
+            let built = matches!(kind, Kind::Table | Kind::Curve);
+            assert_eq!(arrives_in(kind).contains('M'), !built, "{kind:?}");
         }
     }
 }

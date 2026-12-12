@@ -4,6 +4,7 @@ mod app_menus;
 mod assets;
 mod bridge;
 mod crash;
+mod curve_view;
 mod keys;
 mod layout;
 mod leaving;

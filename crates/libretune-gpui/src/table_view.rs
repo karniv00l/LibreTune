@@ -2474,14 +2474,14 @@ fn size(data: &TableData) -> (usize, usize) {
 /// Numbers of one kind (X bins, Y bins or values) as the user wants them:
 /// converted to their units, with the decimals that keep the precision.
 #[derive(Clone)]
-struct Shown {
+pub(crate) struct Shown {
     conversion: Option<Conversion>,
-    digits: u8,
-    units: SharedString,
+    pub(crate) digits: u8,
+    pub(crate) units: SharedString,
 }
 
 impl Shown {
-    fn new(format: &ValueFormat, prefs: &UnitPrefs) -> Self {
+    pub(crate) fn new(format: &ValueFormat, prefs: &UnitPrefs) -> Self {
         let conversion = prefs.conversion(&format.units);
         match conversion {
             Some(c) => Self {
@@ -2497,19 +2497,19 @@ impl Shown {
         }
     }
 
-    fn value(&self, value: f64) -> f64 {
+    pub(crate) fn value(&self, value: f64) -> f64 {
         self.conversion.map_or(value, |c| c.apply(value))
     }
 
     /// A value typed as shown, back in the INI's units.
-    fn unvalue(&self, shown: f64) -> f64 {
+    pub(crate) fn unvalue(&self, shown: f64) -> f64 {
         self.conversion.map_or(shown, |c| c.unapply(shown))
     }
 }
 
 /// An axis' name with its units, unless the name already says them:
 /// "Fueling Load (kPa)", but just "RPM".
-fn axis_title(name: &str, units: &str) -> String {
+pub(crate) fn axis_title(name: &str, units: &str) -> String {
     if units.is_empty() || name.to_lowercase().contains(&units.to_lowercase()) {
         name.to_string()
     } else {
@@ -2520,7 +2520,7 @@ fn axis_title(name: &str, units: &str) -> String {
 /// Whether `spec`, a shortcut's key as the catalogue writes it (">",
 /// "shift-.", "secondary-z"), is the key just pressed. A plain symbol
 /// matches the character typed, whichever keys make it.
-fn pressed(spec: &str, keys: &Keystroke) -> bool {
+pub(crate) fn pressed(spec: &str, keys: &Keystroke) -> bool {
     // The key is the last part; "-" itself may be the key ("shift--").
     let (mods, key) = match spec.strip_suffix("--") {
         Some(rest) => (rest, "-"),

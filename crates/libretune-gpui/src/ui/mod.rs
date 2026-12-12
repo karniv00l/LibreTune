@@ -15,6 +15,7 @@
 //! | `feedback.rs` | [`note`], [`tag`] ([`Tone`]), [`dot`] | `.note`, `.tag.lg` |
 //! | `keycap.rs` | [`keycaps`] | `.kbd-key.lg` |
 //! | `grid.rs` | [`grid_frame`], [`grid_row`], [`grid_head`], [`grid_corner`], [`grid_cell`] ([`CellLook`]), [`grid_editor`], [`grid_trail`] | `.grid`, `.trail`, `th`, `td.sel/.live/.lock/.mod/.bad/.pending/.editing`, `.h0`–`.h7` |
+//! | `plot.rs` | [`curve_plot`] ([`PlotData`]) | `.plot` |
 //! | `surface.rs` | [`table_surface`] ([`SurfaceLook`]), [`surface_marks`] ([`Picked`]), [`surface_info`] | `.surface`, `.surface-info` |
 //! | `motion.rs` | [`motion::sliding`], [`motion::reveal`], [`motion::appear`], [`motion::fade_in`], [`motion::fade_text`], [`motion::ring_in`] | motion: `.slide`, `.reveal`, `.appear`, `.fade` |
 //! | `chrome.rs` | [`bar_button`], [`bar_separator`], [`menu_row`], [`menu_row_keyed`], [`menu_heading`] | the title bar's `.bt`, `.menu-item`, `.menu-head` |
@@ -35,6 +36,7 @@ mod grid;
 mod keycap;
 mod layout;
 pub mod motion;
+mod plot;
 mod surface;
 
 pub use button::*;
@@ -44,4 +46,5 @@ pub use field::*;
 pub use grid::*;
 pub use keycap::*;
 pub use layout::*;
+pub use plot::*;
 pub use surface::*;

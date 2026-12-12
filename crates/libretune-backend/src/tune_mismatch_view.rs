@@ -374,6 +374,8 @@ fn decode_curves(
                     y_axis: curve.y_axis,
                     x_output_channel: curve.x_output_channel.clone(),
                     gauge: curve.gauge.clone(),
+                    x_format: crate::table_internals::ValueFormat::of(x_const),
+                    y_format: crate::table_internals::ValueFormat::of(y_const),
                 },
             );
         }

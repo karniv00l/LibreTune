@@ -44,6 +44,7 @@ pub mod agent;
 pub mod autotune;
 pub mod basemap;
 pub mod calibration;
+pub mod curve_plot;
 pub mod dash;
 pub mod datalog;
 pub mod demo;

@@ -255,15 +255,15 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Unsaved/unburned state polled (`get_tune_info`) and shown on the toolbar burn button and the Burn menu item — `hooks/useTuneModified.ts`
 
 ### Curve editor — `components/curves/CurveEditor.tsx`
-- [ ] Opens as a tab and embedded in dialogs; title "Label (name)"; error state with diagnostic details
-- [ ] Graph: grid, axis labels with INI digits, axis titles, polyline and points; axis range from the INI or automatic
-- [ ] Drag a point vertically (clamped); click the plot to grab the nearest point; write on release (`update_curve_data`)
-- [ ] Live cursor: vertical line and dot at the interpolated Y on the X channel
-- [ ] X/Y value table with heatmap; double-click to edit (clamped); Enter/blur commits, Esc cancels
-- [ ] Row selection: click, Ctrl/⌘+click toggles, Shift+click range, Ctrl/⌘+A, Esc
-- [ ] Keys: = set equal, > / < nudge 1% of the span, * scale, / interpolate, s smooth
+- [ ] Opens as a tab and embedded in dialogs; title "Label (name)"; error state with diagnostic details *(GPUI: as a tab (title, then "Curve · name"), error with Try again; inside dialogs comes with M3; built, waiting for the hand test)*
+- [ ] Graph: grid, axis labels with INI digits, axis titles, polyline and points; axis range from the INI or automatic *(GPUI: core `curve_plot`: INI span or the values' own with room; round ticks in the preferred units; built, waiting for the hand test)*
+- [ ] Drag a point vertically (clamped); click the plot to grab the nearest point; write on release (`update_curve_data`) *(GPUI: rounded to the digits shown, within the INI range; one step to undo; built, waiting for the hand test)*
+- [ ] Live cursor: vertical line and dot at the interpolated Y on the X channel *(GPUI: in the table cursor colour; the strip rings the nearest point; "Live: x → y" under it; built, waiting for the hand test)*
+- [ ] X/Y value table with heatmap; double-click to edit (clamped); Enter/blur commits, Esc cancels *(GPUI: a strip under the plot, a column per point; X bins edit too (kept in order); built, waiting for the hand test)*
+- [ ] Row selection: click, Ctrl/⌘+click toggles, Shift+click range, Ctrl/⌘+A, Esc *(GPUI: click, Shift+click, ⌘/Ctrl+click, ←/→ (Shift extends), ⌘/Ctrl+A, Esc; built, waiting for the hand test)*
+- [ ] Keys: = set equal, > / < nudge 1% of the span, * scale, / interpolate, s smooth *(GPUI: =, / and s as in tables; Increase/Decrease step the last digit shown, not 1% of the span (as tables do); no Multiply yet; built, waiting for the hand test)*
 - [ ] Context menu: Set Equal…, Increase, Decrease, Scale…, Interpolate, Smooth, Clear Selection; Y and X axis Set Min/Max…, Auto Scale
-- [ ] Undo / Redo (Ctrl/⌘+Z / Y)
+- [ ] Undo / Redo (Ctrl/⌘+Z / Y) *(GPUI: also the title bar's buttons and Edit menu; built, waiting for the hand test)*
 - [ ] Burn button (no Save: edits are kept as they happen) *(changed: PLAN "Autosave and history")*
 - [ ] Gauge next to the curve (INI `gauge`) — `components/gauges/GaugeLiveReadout.tsx`
 - [ ] Read-only mode (tune-diff preview)
