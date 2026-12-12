@@ -24,6 +24,7 @@ mod table_dialogs;
 mod table_prefs;
 mod table_view;
 mod tabs;
+mod temp_cal_view;
 mod theme;
 mod tps_view;
 mod ui;

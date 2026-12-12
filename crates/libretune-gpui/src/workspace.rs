@@ -50,6 +50,7 @@ use crate::settings_model::Section;
 use crate::settings_view::SettingsView;
 use crate::table_view::{TableEvent, TableView};
 use crate::tabs::{Content, Tab, Tabs};
+use crate::temp_cal_view::TempCalView;
 use crate::theme::text;
 use crate::tps_view::{TpsEvent, TpsView};
 use crate::ui::motion::{self, fade_in, sliding, Axis as MotionAxis};
@@ -115,6 +116,8 @@ pub struct Workspace {
     tps: Option<(Entity<TpsView>, Subscription)>,
     /// Calibrate AFR Sensor (`std_ms2geno2`), while its tab is open.
     afr_cal: Option<Entity<AfrCalView>>,
+    /// Calibrate Temperature Sensors (`std_ms2gentherm`), while its tab is open.
+    temp_cal: Option<Entity<TempCalView>>,
     /// For each open dialog tab, the table it is built around, once the
     /// backend has said (`None`: none). Until M3 draws dialogs, such a
     /// dialog shows its table.
@@ -257,6 +260,7 @@ impl Workspace {
             help_views: HashMap::new(),
             tps: None,
             afr_cal: None,
+            temp_cal: None,
             in_front: HashSet::new(),
             dialog_tables: HashMap::new(),
             found: menu_tree::Found::default(),
@@ -1031,6 +1035,7 @@ impl Workspace {
         let mut helps = HashMap::new();
         let mut tps_open = false;
         let mut afr_cal_open = false;
+        let mut temp_cal_open = false;
         for tab in self
             .panes
             .order()
@@ -1069,11 +1074,21 @@ impl Workspace {
                     kind: Kind::Builtin,
                     target,
                 } if target == "std_ms2geno2" => afr_cal_open = true,
+                Content::Ini {
+                    kind: Kind::Builtin,
+                    target,
+                } if target == "std_ms2gentherm" => temp_cal_open = true,
                 _ => {}
             }
         }
         self.dialog_tables
             .retain(|dialog, _| dialogs.iter().any(|(d, _)| d == dialog));
+        if !temp_cal_open {
+            self.temp_cal = None;
+        } else if self.temp_cal.is_none() {
+            let backend = self.backend.clone();
+            self.temp_cal = Some(cx.new(|cx| TempCalView::new(backend, cx)));
+        }
         if !afr_cal_open {
             self.afr_cal = None;
         } else if self.afr_cal.is_none() {
@@ -2574,6 +2589,14 @@ impl Workspace {
                     [&(target.clone(), tab.copy)]
                     .clone()
                     .into_any_element(),
+                Content::Ini {
+                    kind: Kind::Builtin,
+                    ref target,
+                } if target == "std_ms2gentherm" && self.temp_cal.is_some() => self
+                    .temp_cal
+                    .clone()
+                    .map(|v| v.into_any_element())
+                    .unwrap_or_else(|| div().into_any_element()),
                 Content::Ini {
                     kind: Kind::Builtin,
                     ref target,
