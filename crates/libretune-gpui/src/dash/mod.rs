@@ -28,7 +28,7 @@ use crate::notify::{self, Kind as Toast};
 use crate::theme::text;
 use crate::ui;
 use crate::units::Units;
-use geom::{ema_step, fixed, settled, zone, Peak, Zone};
+use geom::{demo_at, ema_step, fixed, settled, sweep_at, zone, Peak, Zone};
 use model::{Kind, SeriesSpec, Tile};
 
 /// How many samples a channel's history keeps (at 20 Hz, 15 s).
@@ -94,6 +94,9 @@ pub struct DashView {
     channel_units: HashMap<String, String>,
     started: Instant,
     last_frame: Option<f64>,
+    /// A sweep through the gauges' ranges: since when (ms), and whether it
+    /// is the looping demo (else the startup sweep, once).
+    sweep: Option<(f64, bool)>,
     /// The units the gauges were converted to.
     prefs: Option<UnitPrefs>,
     /// The grid's width as last measured.
@@ -122,6 +125,7 @@ impl DashView {
             channel_units: HashMap::new(),
             started: Instant::now(),
             last_frame: None,
+            sweep: None,
             prefs: None,
             width: Rc::new(Cell::new(0.)),
         };
@@ -154,6 +158,10 @@ impl DashView {
                         .flatten()
                         .and_then(|n| list.iter().find(|d| dash_name(&d.path) == n).map(|d| d.path.clone()));
                     let pick = asked.or_else(|| start_dashboard(&list, saved.as_deref()));
+                    // Debug runs can start the gauge demo (screenshots).
+                    if cfg!(debug_assertions) && std::env::var_os("LIBRETUNE_DEBUG_DASH_DEMO").is_some() {
+                        this.sweep = Some((this.now_ms(), true));
+                    }
                     this.list = list;
                     match pick {
                         Some(path) => this.open(path, false, cx),
@@ -202,6 +210,9 @@ impl DashView {
                         this.file = Some(Rc::new(file));
                         this.synced = None;
                         this.rebuild(cx);
+                        if !this.engine_running() && this.sweep.is_none_or(|(_, demo)| !demo) {
+                            this.sweep = Some((this.now_ms(), false));
+                        }
                         if this.auto_sync {
                             this.sync_ranges(None, cx);
                         }
@@ -615,14 +626,63 @@ impl DashView {
 
     /// New live values: gauges head for them, graphs take a sample.
     pub fn set_live(&mut self, values: &HashMap<String, f64>, cx: &mut Context<Self>) {
-        let prefs = self.prefs.unwrap_or_else(|| Units::get(cx));
+        if self.prefs.is_none() {
+            self.prefs = Some(Units::get(cx));
+        }
+        self.set_live_quiet(values);
+        self.ask_conditions(cx);
+        cx.notify();
+    }
+
+    /// Whether the engine turns: an RPM channel above 50.
+    fn engine_running(&self) -> bool {
+        ["rpm", "RPM", "RPMValue", "engineSpeed"]
+            .iter()
+            .find_map(|k| self.values.get(*k))
+            .is_some_and(|v| *v > 50.)
+    }
+
+    /// Start or stop the gauge demo.
+    fn toggle_demo(&mut self, cx: &mut Context<Self>) {
+        if self.sweep.is_some_and(|(_, demo)| demo) {
+            // Ending it like a startup sweep that's over.
+            self.sweep = Some((f64::NEG_INFINITY, false));
+        } else {
+            self.sweep = Some((self.now_ms(), true));
+        }
+        cx.notify();
+    }
+
+    fn demo_running(&self) -> bool {
+        self.sweep.is_some_and(|(_, demo)| demo)
+    }
+
+    /// Read the dashboard's file again, dropping unsaved changes (the
+    /// automatic range sync is made again).
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.path.clone() {
+            self.open(path, false, cx);
+        }
+    }
+
+    /// Drop a gauge's held peak.
+    fn reset_peak(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(g) = self.gauges.get_mut(index) {
+            g.motion.peak = Peak::seed(&GaugeConfig { peak_hold: false, ..g.config.clone() }, g.motion.target);
+            cx.notify();
+        }
+    }
+
+    /// `set_live` without asking for a redraw.
+    fn set_live_quiet(&mut self, values: &HashMap<String, f64>) {
+        let prefs = self.prefs.unwrap_or_else(UnitPrefs::metric);
         let mut graphed: Vec<String> = Vec::new();
         for gauge in &mut self.gauges {
             let g = &gauge.config;
             if gauge.key.as_ref().is_none_or(|k| !values.contains_key(k)) {
                 gauge.key = find_key(values, &g.output_channel);
             }
-            if let Some(v) = gauge.key.as_ref().and_then(|k| values.get(k)) {
+            if let Some(v) = gauge.key.as_ref().and_then(|k| values.get(k)).filter(|_| self.sweep.is_none()) {
                 // The file's units decide the conversion, as for its limits.
                 let v = to_preferred(*v, &gauge.source_units, &prefs);
                 let m = &mut gauge.motion;
@@ -651,8 +711,6 @@ impl DashView {
             }
         }
         self.values = values.clone();
-        self.ask_conditions(cx);
-        cx.notify();
     }
 
     /// Every 250 ms, the enabled conditions again against the live values
@@ -714,6 +772,41 @@ impl DashView {
         let dt = self.last_frame.map_or(1000. / 60., |t| now - t);
         self.last_frame = Some(now);
         let mut moving = false;
+        let sweep = self.sweep.and_then(|(since, demo)| {
+            let t = now - since;
+            if demo {
+                Some(Some(t))
+            } else {
+                sweep_at(t).map(|_| Some(t)).or(Some(None))
+            }
+        });
+        match sweep {
+            // The startup sweep is over: back to the live values.
+            Some(None) => {
+                self.sweep = None;
+                for gauge in &mut self.gauges {
+                    gauge.motion.target = gauge.config.min;
+                    gauge.live = false;
+                }
+                let values = std::mem::take(&mut self.values);
+                self.set_live_quiet(&values);
+            }
+            Some(Some(t)) => {
+                let demo = self.sweep.is_some_and(|(_, d)| d);
+                for (i, gauge) in self.gauges.iter_mut().enumerate() {
+                    let g = &gauge.config;
+                    let f = if demo { demo_at(t, i) } else { sweep_at(t).unwrap_or(0.) };
+                    let v = g.min + (g.max - g.min) * f;
+                    gauge.motion.target = v;
+                    // The sweep is the animation: no smoothing behind it.
+                    gauge.motion.shown = v;
+                    gauge.motion.zone = zone(g, v, gauge.motion.zone);
+                    gauge.live = true;
+                }
+                moving = true;
+            }
+            None => {}
+        }
         for gauge in &mut self.gauges {
             let g = &gauge.config;
             let m = &mut gauge.motion;
@@ -932,6 +1025,7 @@ impl DashView {
         let this = cx.entity().downgrade();
         let menu_lt = lt.clone();
         let has_file = self.file.is_some();
+        let demo = self.demo_running();
         let more = icon_button("dash-more", IconName::Ellipsis, "Dashboard actions").dropdown_menu(move |popup, _, _| {
             let item = |label: &'static str, enabled: bool, run: fn(&mut DashView, &mut Window, &mut Context<DashView>)| {
                 let this = this.clone();
@@ -947,6 +1041,7 @@ impl DashView {
                 .item(item("Delete…", has_file, |v, w, cx| v.delete(w, cx)))
                 .separator()
                 .item(item("Sync Ranges from INI", has_file, |v, w, cx| v.sync_ranges(Some(w), cx)))
+                .item(item(if demo { "Stop Gauge Demo" } else { "Gauge Demo" }, has_file, |v, _, cx| v.toggle_demo(cx)))
                 .separator()
                 .item(item("Import Dashboards…", true, |v, w, cx| v.import(w, cx)))
                 .item(item("Export…", has_file, |v, w, cx| v.export(w, cx)))
@@ -990,17 +1085,28 @@ impl DashView {
     }
 
     /// The cards on the grid, packed for the measured width.
-    fn grid(&self, prefs: &UnitPrefs, lt: &Lt) -> AnyElement {
+    fn grid(&self, prefs: &UnitPrefs, lt: &Lt, this: WeakEntity<Self>) -> AnyElement {
+        use gpui_kit::component::menu::ContextMenuExt as _;
         let width = (self.width.get() - 2. * PAD).max(MIN_CELL);
         let cols = model::columns(width, MIN_CELL, GAP);
         let cell_w = (width - GAP * (cols - 1) as f32) / cols as f32;
         let row_h = (cell_w * 0.56).clamp(104., 150.);
-        let shown: Vec<&Gauge> = self.gauges.iter().filter(|g| self.enabled(&g.conditions)).collect();
-        let spans: Vec<(usize, usize)> = shown.iter().map(|g| g.tile.span(cols)).collect();
+        let shown: Vec<(usize, &Gauge)> = self
+            .gauges
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| self.enabled(&g.conditions))
+            .collect();
+        let spans: Vec<(usize, usize)> = shown.iter().map(|(_, g)| g.tile.span(cols)).collect();
         let (places, rows) = model::pack(cols, &spans);
-        let cards = shown.into_iter().zip(places.iter().zip(&spans)).map(|(gauge, (&(c, r), &(w, h)))| {
+        let demo = self.demo_running();
+        let cards = shown.into_iter().zip(places.iter().zip(&spans)).map(|((index, gauge), (&(c, r), &(w, h)))| {
             let w = w.min(cols);
+            let (this, menu_lt) = (this.clone(), lt.clone());
+            let holds_peak = gauge.config.peak_hold;
             div()
+                .id(("dash-card", index))
+                .context_menu(move |popup, _, _| card_menu(popup, &this, index, holds_peak, demo, &menu_lt))
                 .absolute()
                 .left(px(PAD + c as f32 * (cell_w + GAP)))
                 .top(px(r as f32 * (row_h + GAP)))
@@ -1064,7 +1170,7 @@ impl Render for DashView {
             if self.gauges.is_empty() && self.indicators.is_empty() {
                 self.message("This dashboard is empty", String::new(), &lt)
             } else {
-                self.grid(&prefs, &lt)
+                self.grid(&prefs, &lt, cx.entity().downgrade())
             }
         } else {
             self.message("No dashboards", "The dashboards folder is empty.".into(), &lt)
@@ -1075,6 +1181,37 @@ impl Render for DashView {
             .child(self.header(&lt, cx))
             .child(div().flex_1().min_h_0().child(body))
     }
+}
+
+/// What a menu row does to the dashboard.
+type Run = Box<dyn Fn(&mut DashView, &mut Context<DashView>)>;
+
+/// The menu on a right-clicked card.
+fn card_menu(
+    popup: gpui_kit::component::menu::PopupMenu,
+    this: &WeakEntity<DashView>,
+    index: usize,
+    holds_peak: bool,
+    demo: bool,
+    lt: &Lt,
+) -> gpui_kit::component::menu::PopupMenu {
+    let item = |label: &'static str, run: Run| {
+        let this = this.clone();
+        ui::menu_row(label, lt).on_click(move |_, _, cx| {
+            let _ = this.update(cx, |view, cx| run(view, cx));
+        })
+    };
+    popup
+        .min_w(px(220.))
+        .when(holds_peak, |p| {
+            p.item(item("Reset Peak", Box::new(move |v, cx| v.reset_peak(index, cx))))
+                .separator()
+        })
+        .item(item(
+            if demo { "Stop Gauge Demo" } else { "Gauge Demo" },
+            Box::new(|v, cx| v.toggle_demo(cx)),
+        ))
+        .item(item("Reload Dashboard", Box::new(|v, cx| v.reload(cx))))
 }
 
 fn level_of(z: Zone) -> ui::Level {

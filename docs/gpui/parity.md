@@ -348,18 +348,18 @@ dropped.
 - [ ] Sync Ranges from INI `[GaugeConfigurations]` (min/max, warn/danger, units, title, digits); automatic on load and INI change when `auto_sync_gauge_ranges` — `hooks/useGaugeRangeSync.ts` *(GPUI: moved to the backend, `sync_dash_ranges`; automatic on loading a dashboard or an INI, shown only; ⋯ › Sync Ranges from INI also saves the file and says how many changed; built, waiting for the hand test)*
 - [ ] Validate (nE/nW) button and panel of errors/warnings (`validate_dashboard`) — `components/ValidationPanel.tsx` *(changed: no Validate panel; its warnings (overlap, tiny, contrast, out of bounds) can't happen on the grid, and a card whose channel the ECU doesn't send says so in place ("This ECU doesn't send …"); GPUI: built, waiting for the hand test)*
 - [ ] Per-gauge `enabled_condition` (re-evaluated every 250 ms) and extra clusters with their own conditions — `hooks/useEnabledCondition.ts` *(GPUI: every condition in one backend call, `evaluate_conditions`, every 250 ms while data arrives; a card or light shows while its cluster's and its own hold, or while one can't be evaluated; extra clusters' cards follow the first's on the same grid; built, waiting for the hand test)*
-- [ ] Startup sweep of the dials and bars when the engine is off — `hooks/useGaugeSweep.ts`
-- [ ] Gauge Demo (all gauges sweep through their range) — `hooks/useGaugeDemo.ts`
+- [ ] Startup sweep of the dials and bars when the engine is off — `hooks/useGaugeSweep.ts` *(GPUI: on opening a dashboard while no RPM channel is above 50: every graphic and number goes min → max → min over 1.5 s, eased, then back to the live values; built, waiting for the hand test)*
+- [ ] Gauge Demo (all gauges sweep through their range) — `hooks/useGaugeDemo.ts` *(GPUI: ⋯ or a card's menu › Gauge Demo / Stop Gauge Demo: a slow wave through each range, each card a little behind the last; built, waiting for the hand test)*
 - [ ] Changes outside the designer (sync ranges, background, replace gauge) are saved *(React: memory only until a designer Save)* *(GPUI: Sync Ranges from INI saves; the automatic sync doesn't, so a TS file isn't rewritten just by opening it)*
 - [ ] Default dashboards Basic, Tuning and Telemetry Live show the same channels, ranges and limits as today's, as cards — `src-tauri/src/lib.rs`, `crates/libretune-core/src/dash/layout.rs` *(changed: not their look; Racing is already retired by the backend; GPUI: built, waiting for the hand test)*
 - [ ] Reset dashboards to defaults (`reset_dashboards_to_defaults`; no React UI) *(GPUI: ⋯ › Reset Dashboards to Defaults…, with a confirm; built, waiting for the hand test)*
 
 ### Gauge context menu — `components/dashboards/GaugeContextMenu.tsx`
-- [ ] Reload Default Gauges
+- [ ] Reload Default Gauges *(GPUI: Reload Dashboard (reads the file again); built, waiting for the hand test)*
 - [ ] Replace gauge from INI gauge categories (designer mode) *(React: calls the unregistered `get_gauge_categories`, so only a hardcoded fallback list works)*
-- [ ] Reset Value (peak) *(React: logs only)*
+- [ ] Reset Value (peak) *(React: logs only)* *(GPUI: Reset Peak, on cards that hold one; built, waiting for the hand test)*
 - [ ] Designer Mode toggle
-- [ ] Gauge Demo / Stop Gauge Demo
+- [ ] Gauge Demo / Stop Gauge Demo *(built, waiting for the hand test)*
 
 ### Gauge cards — `ui/gauge.rs` (replace `components/gauges/painters/`)
 - [ ] Dial (thin 270° arc, number inside, limit stretches as an outer ring, peak tick): AnalogGauge, BasicAnalogGauge, CircleAnalogGauge, AsymmetricSweepGauge, Tachometer, RoundGauge, RoundDashedGauge, FuelMeter, AnalogBarGauge, AnalogMovingBarGauge *(GPUI: built, waiting for the hand test)*

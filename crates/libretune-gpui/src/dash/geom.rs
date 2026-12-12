@@ -103,6 +103,29 @@ impl Peak {
     }
 }
 
+/// How long the startup sweep takes, up and back down (ms).
+pub const SWEEP_MS: f64 = 1500.;
+/// One round of the gauge demo (ms).
+pub const DEMO_MS: f64 = 4000.;
+
+/// Where the startup sweep stands at `t` ms (0 to 1 and back, eased in
+/// and out); `None` once it's over.
+pub fn sweep_at(t: f64) -> Option<f64> {
+    if !(0. ..SWEEP_MS).contains(&t) {
+        return None;
+    }
+    let ease = |x: f64| if x < 0.5 { 2. * x * x } else { 1. - (-2. * x + 2.).powi(2) / 2. };
+    let p = t / SWEEP_MS;
+    Some(if p < 0.5 { ease(p * 2.) } else { ease(2. - p * 2.) })
+}
+
+/// Where the demo has gauge `i` at `t` ms: a slow wave through the range,
+/// each gauge a little behind the one before.
+pub fn demo_at(t: f64, i: usize) -> f64 {
+    let phase = std::f64::consts::TAU * t / DEMO_MS - i as f64 * 0.45;
+    0.5 - 0.5 * phase.cos()
+}
+
 /// A value with the gauge's decimals (none below 0, ten at most).
 pub fn fixed(v: f64, digits: i32) -> String {
     if !v.is_finite() {
@@ -113,7 +136,7 @@ pub fn fixed(v: f64, digits: i32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ema_step, fixed, zone, Peak, Zone};
+    use super::{demo_at, ema_step, fixed, sweep_at, zone, Peak, Zone, SWEEP_MS};
     use libretune_core::dash::GaugeConfig;
 
     fn g() -> GaugeConfig {
@@ -177,4 +200,14 @@ mod tests {
         assert_eq!(fixed(2.5, -1), "2");
     }
 
+
+    #[test]
+    fn the_sweep_goes_up_and_back() {
+        assert_eq!(sweep_at(0.), Some(0.));
+        assert!((sweep_at(SWEEP_MS / 2.).unwrap() - 1.).abs() < 1e-9);
+        assert!(sweep_at(SWEEP_MS * 0.9).unwrap() < 0.1);
+        assert_eq!(sweep_at(SWEEP_MS), None);
+        assert!((demo_at(0., 0)).abs() < 1e-9);
+        assert!(demo_at(2000., 0) > 0.99);
+    }
 }
