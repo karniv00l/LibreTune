@@ -100,6 +100,14 @@ impl Backend {
         Ok(def.dialog_table(&name).map(|t| t.name.clone()))
     }
 
+    /// The table a dialog is nothing but (see
+    /// `EcuDefinition::table_only_dialog`): such a dialog opens as the table.
+    pub async fn get_table_only_dialog(&self, name: String) -> BackendResult<Option<String>> {
+        let def_guard = self.definition.lock().await;
+        let def = def_guard.as_ref().ok_or("Definition not loaded")?;
+        Ok(def.table_only_dialog(&name).map(|t| t.name.clone()))
+    }
+
     /// Retrieves an indicator panel definition from the INI file.
     ///
     /// # Arguments

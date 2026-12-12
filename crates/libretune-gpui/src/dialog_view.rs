@@ -800,15 +800,20 @@ impl DialogView {
         let flush = |columns: &mut Vec<AnyElement>, rows: &mut Vec<AnyElement>| {
             if !columns.is_empty() {
                 rows.push(
+                    // Columns share the width, and wrap to the next line
+                    // when there are more than fit (a bench test has six).
                     h_flex()
                         .w_full()
+                        .flex_wrap()
                         .items_start()
                         .gap(px(16.))
-                        .children(
-                            columns
-                                .drain(..)
-                                .map(|c| div().flex_1().min_w(px(0.)).child(c)),
-                        )
+                        .children(columns.drain(..).map(|c| {
+                            div()
+                                .flex_grow(1.)
+                                .flex_basis(px(300.))
+                                .min_w(px(280.))
+                                .child(c)
+                        }))
                         .into_any_element(),
                 );
             }

@@ -1401,7 +1401,7 @@ impl Workspace {
         let name = dialog.clone();
         let ask = self
             .backend
-            .run(|b| async move { b.get_dialog_table(name).await.ok().flatten() });
+            .run(|b| async move { b.get_table_only_dialog(name).await.ok().flatten() });
         cx.spawn(async move |this, cx| {
             let table = ask.await.ok().flatten();
             let _ = this.update(cx, |this, cx| {
