@@ -230,9 +230,9 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Open in new tab (from an embedded table)
 
 ### Live position
-- [ ] Follow mode (F; on by default): live cursor at the interpolated position from the table's axis channels, rpm/map fallback, handles descending bins and clamps at the edges — `tables/TableEditor2D.tsx` *(GPUI: live cell in the grid and live point on the surface (core `table_surface::bin_position`, rpm/map fallback, falling bins, clamped); always on, no F toggle yet; built, waiting for the hand test)*
-- [ ] History trail: polyline + dots + head halo; sampled 250 ms; last 50 points; fades over `table_trail_fade_sec` — `tables/TableTrailOverlay.tsx`, `hooks/useTableTrail.ts`
-- [ ] Jump to active cell (G) *(React: a no-op)*
+- [ ] Follow mode (F; on by default): live cursor at the interpolated position from the table's axis channels, rpm/map fallback, handles descending bins and clamps at the edges — `tables/TableEditor2D.tsx` *(GPUI: live cell in the grid and live point on the surface (core `table_surface::bin_position`, rpm/map fallback, falling bins, clamped); F or the toolbar's Follow turns the live cell, point and trail off and on; the live cell takes the cursor colour setting; built, waiting for the hand test)*
+- [ ] History trail: polyline + dots + head halo; sampled 250 ms; last 50 points; fades over `table_trail_fade_sec` — `tables/TableTrailOverlay.tsx`, `hooks/useTableTrail.ts` *(GPUI: on the grid (not the 3D view): core `table_grid::Trail`, sampled 4 times a second, the last 50, fading over the setting's seconds (0 never), in the trail colour setting or the accent; light enough to read the live value through; built, waiting for the hand test)*
+- [ ] Jump to active cell (G) *(React: a no-op)* *(GPUI: G or the cell menu selects the live cell and scrolls it to the middle; with no live data it says so; built, waiting for the hand test)*
 
 ### Companion panels
 - [ ] Lambda preview next to `afrTable*`: read-only λ grid, fuel selector E0/E10/E30/E85/E100 (remembered), live λ / AFR / E% readouts — `components/tables/LambdaPreviewTable.tsx`

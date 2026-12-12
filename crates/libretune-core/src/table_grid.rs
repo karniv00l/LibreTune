@@ -549,6 +549,56 @@ pub fn paste(
     (Selection::cell(first).extend_to(last), stopped)
 }
 
+/// How often the live position is added to a table's trail, in seconds.
+pub const TRAIL_EVERY: f64 = 0.25;
+/// How many points a trail keeps.
+pub const TRAIL_POINTS: usize = 50;
+
+/// Where the engine has been in a table: its fractional `(col, row)` every
+/// [`TRAIL_EVERY`] seconds, the last [`TRAIL_POINTS`], newest last. Times
+/// are seconds on any steady clock.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Trail {
+    points: std::collections::VecDeque<((f64, f64), f64)>,
+    last: Option<f64>,
+}
+
+impl Trail {
+    /// Add `at` if a sample is due at time `now`; whether it was (a due
+    /// sample is also when the trail's look changes as it fades).
+    pub fn sample(&mut self, at: Option<(f64, f64)>, now: f64) -> bool {
+        if self.last.is_some_and(|last| now - last < TRAIL_EVERY) {
+            return false;
+        }
+        self.last = Some(now);
+        if let Some(at) = at {
+            self.points.push_back((at, now));
+            while self.points.len() > TRAIL_POINTS {
+                self.points.pop_front();
+            }
+        }
+        true
+    }
+
+    /// The points still showing at `now`, oldest first, each with how
+    /// strongly (1 new, towards 0 as it reaches `fade` seconds old; `fade`
+    /// 0 never fades).
+    pub fn visible(&self, now: f64, fade: f64) -> Vec<((f64, f64), f64)> {
+        self.points
+            .iter()
+            .filter_map(|&(at, t)| {
+                let age = (now - t).max(0.0);
+                let strength = if fade > 0.0 { 1.0 - age / fade } else { 1.0 };
+                (strength > 0.0).then_some((at, strength))
+            })
+            .collect()
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -846,5 +896,26 @@ mod tests {
         assert_eq!(parse_pasted("  \n"), None);
         assert_eq!(copy_value(61.94999999999), "61.95");
         assert_eq!(copy_value(-0.0000001), "0");
+    }
+
+    #[test]
+    fn a_trail_samples_four_times_a_second_keeps_fifty_and_fades() {
+        let mut trail = Trail::default();
+        assert!(trail.sample(Some((1.0, 1.0)), 0.0));
+        assert!(!trail.sample(Some((2.0, 1.0)), 0.1));
+        assert!(trail.sample(Some((2.0, 1.0)), 0.25));
+        assert_eq!(trail.visible(0.25, 8.0).len(), 2);
+        // Halfway through the fade, the first is half as strong.
+        let shown = trail.visible(4.0, 8.0);
+        assert!((shown[0].1 - 0.5).abs() < 1e-9);
+        assert!(trail.visible(9.0, 8.0).is_empty());
+        assert_eq!(trail.visible(100.0, 0.0).len(), 2);
+        for i in 0..100 {
+            trail.sample(Some((0.0, 0.0)), 1.0 + f64::from(i));
+        }
+        assert_eq!(trail.visible(101.0, 0.0).len(), TRAIL_POINTS);
+        // No live position: nothing added, but the sample was due.
+        assert!(trail.sample(None, 200.0));
+        assert_eq!(trail.visible(200.0, 0.0).len(), TRAIL_POINTS);
     }
 }

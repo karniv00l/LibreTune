@@ -82,8 +82,6 @@ const fn s(
 use Group as G;
 use Scope as S;
 
-const M2: Option<&str> = Some("in M2");
-
 #[cfg(target_os = "macos")]
 const TOGGLE_SIDEBAR: &[&str] = &["secondary-\\", "ctrl-cmd-s"];
 #[cfg(not(target_os = "macos"))]
@@ -377,7 +375,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         G::TableEditing,
         S::Table,
         &["f"],
-        M2,
+        None,
     ),
     s(
         "table.jump_to_live",
@@ -385,7 +383,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         G::TableEditing,
         S::Table,
         &["g"],
-        M2,
+        None,
     ),
     s(
         "table.copy",

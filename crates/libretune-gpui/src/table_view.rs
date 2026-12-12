@@ -34,20 +34,21 @@ use gpui_kit::{
 use libretune_backend::table_internals::{TableData, ValueFormat};
 use libretune_core::display_units::{Conversion, UnitPrefs};
 use libretune_core::hotkeys::{self, SHORTCUTS};
-use libretune_core::table_grid::{self, Cell, EntryError, History, Operation, Selection};
+use libretune_core::table_grid::{self, Cell, EntryError, History, Operation, Selection, Trail};
 
 use crate::bridge::BackendHandle;
 use crate::locks::Locks;
 use crate::look::{AppData, Lt};
 use crate::theme::text;
 use crate::ui::{
-    button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, menu_heading,
-    menu_row_keyed, note, number_field, page_heading, primary_button, segmented, surface_info,
-    surface_marks, table_surface, CellLook, Picked, SurfaceLook, CELL_MAX_W, CELL_MIN_W, HEAD_W,
+    button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, grid_trail,
+    menu_heading, menu_row_keyed, note, number_field, page_heading, primary_button, segmented,
+    surface_info, surface_marks, table_surface, CellLook, Picked, SurfaceLook, CELL_MAX_W,
+    CELL_MIN_W, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::Disableable as _;
+use gpui_kit::component::{Disableable as _, Selectable as _};
 use libretune_core::table_surface::{self, Camera, Surface};
 
 /// Increase/Decrease repeats closer together than this are one change to
@@ -92,6 +93,17 @@ pub struct TableView {
     /// Where the engine is in the table, as fractional (column, row), from
     /// its axis channels; `None` without live data.
     live: Option<(f64, f64)>,
+    /// Show the live position and its trail (F).
+    follow: bool,
+    /// Where the engine has been, on the grid.
+    trail: Trail,
+    /// The trail's clock.
+    started: Instant,
+    /// Settings: how long trail points last (0 = always), the trail's and
+    /// the live cell's colours (`None` = the theme's).
+    trail_fade: f64,
+    trail_color: Option<gpui_kit::Hsla>,
+    cursor_color: Option<gpui_kit::Hsla>,
     /// The values when the table was first read, for "When opened".
     opened: Option<Vec<Vec<f64>>>,
     /// What the surface was last worked out from, its shapes and look:
@@ -222,6 +234,12 @@ impl TableView {
             camera: Camera::default(),
             turning: None,
             live: None,
+            follow: true,
+            trail: Trail::default(),
+            started: Instant::now(),
+            trail_fade: 8.0,
+            trail_color: None,
+            cursor_color: None,
             opened: None,
             plot_drawn: None,
             live_drawn: Instant::now(),
@@ -268,14 +286,10 @@ impl TableView {
     pub fn load(&mut self, cx: &mut Context<Self>) {
         let target = self.target.clone();
         let read = self.backend.run(|b| async move {
-            let zero_at_bottom = b
-                .get_settings()
-                .await
-                .map(|s| s.table_y_axis_bottom)
-                .unwrap_or(false);
+            let settings = b.get_settings().await.ok();
             b.get_table_data(target)
                 .await
-                .map(|data| (data, zero_at_bottom))
+                .map(|data| (data, settings))
                 .map_err(|e| e.to_string())
         });
         let generation = self.generation;
@@ -288,10 +302,20 @@ impl TableView {
                     return;
                 }
                 match result {
-                    Ok((data, zero_at_bottom)) => {
+                    Ok((data, settings)) => {
                         let (cols, rows) = size(&data);
                         this.selection = this.selection.clone().clamped(cols, rows);
-                        this.zero_at_bottom = zero_at_bottom;
+                        if let Some(settings) = settings {
+                            this.zero_at_bottom = settings.table_y_axis_bottom;
+                            this.trail_fade = settings.table_trail_fade_sec.max(0.0);
+                            let color = |hex: &str| {
+                                let hex = hex.trim();
+                                (hex.starts_with('#') && matches!(hex.len(), 7 | 9))
+                                    .then(|| crate::theme::Palette::color(hex))
+                            };
+                            this.trail_color = color(&settings.table_trail_color);
+                            this.cursor_color = color(&settings.table_cursor_color);
+                        }
                         this.confirmed = Some((data.z_values.clone(), this.history.clone()));
                         if this.opened.is_none() {
                             this.opened = Some(data.z_values.clone());
@@ -338,19 +362,29 @@ impl TableView {
                 table_surface::bin_position(&data.x_bins, x)
                     .zip(table_surface::bin_position(&data.y_bins, y))
             });
+        if !self.follow {
+            self.live = live;
+            return;
+        }
+        let now = self.started.elapsed().as_secs_f64();
+        // A trail sample is due four times a second while it shows.
+        let trail_moved = self.mode == Mode::Grid
+            && self.trail.sample(live, now)
+            && !self.trail.visible(now, self.trail_fade).is_empty();
         let cell = |p: Option<(f64, f64)>| p.map(|(c, r)| (c.round() as i64, r.round() as i64));
-        let moved = match (self.live, live) {
-            (Some(a), Some(b)) => match self.mode {
-                Mode::Grid => cell(Some(a)) != cell(Some(b)),
-                // Each redraw paints the whole surface: at most
-                // SURFACE_LIVE apart.
-                Mode::Surface => {
-                    ((a.0 - b.0).abs() > 0.01 || (a.1 - b.1).abs() > 0.01)
-                        && self.live_drawn.elapsed() >= SURFACE_LIVE
-                }
-            },
-            (a, b) => a.is_some() != b.is_some(),
-        };
+        let moved = trail_moved
+            || match (self.live, live) {
+                (Some(a), Some(b)) => match self.mode {
+                    Mode::Grid => cell(Some(a)) != cell(Some(b)),
+                    // Each redraw paints the whole surface: at most
+                    // SURFACE_LIVE apart.
+                    Mode::Surface => {
+                        ((a.0 - b.0).abs() > 0.01 || (a.1 - b.1).abs() > 0.01)
+                            && self.live_drawn.elapsed() >= SURFACE_LIVE
+                    }
+                },
+                (a, b) => a.is_some() != b.is_some(),
+            };
         if !moved {
             return;
         }
@@ -407,7 +441,7 @@ impl TableView {
                 (surface, look)
             }
         };
-        let live = self.live.and_then(|(c, r)| {
+        let live = self.live.filter(|_| self.follow).and_then(|(c, r)| {
             table_surface::value_at(&data.z_values, c, r).map(|v| surface.point(c, r, v))
         });
         // The value being edited (the selection's focus), as TS-style
@@ -519,6 +553,17 @@ impl TableView {
                     .child(surface_marks(picked, live, lt)),
             )
             .child(surface_info(info, lt))
+    }
+
+    /// A value cell's width: the page shared out over the columns, between
+    /// the narrowest a value fits in and the widest that still reads as a
+    /// grid.
+    fn cell_w(&self, cols: usize) -> f32 {
+        if cols == 0 {
+            CELL_MIN_W
+        } else {
+            ((self.page_w - HEAD_W - 2.) / cols as f32).clamp(CELL_MIN_W, CELL_MAX_W)
+        }
     }
 
     fn cols_rows(&self) -> (usize, usize) {
@@ -929,6 +974,12 @@ impl TableView {
                 v.operate(Operation::Smooth, w, cx)
             }))
             .separator()
+            .item(item(
+                "Jump to Live",
+                Some("table.jump_to_live"),
+                |v, w, cx| v.jump_to_live(w, cx),
+            ))
+            .separator()
             .item(item("Copy", Some("table.copy"), |v, _, cx| v.copy(cx)))
             .item(item("Paste", Some("table.paste"), |v, w, cx| {
                 v.paste(w, cx)
@@ -939,6 +990,54 @@ impl TableView {
             } else {
                 item("Lock", None, |v, _, cx| v.toggle_lock(cx))
             })
+    }
+
+    /// Follow mode on or off: the live cell, point and trail show only
+    /// while it is on.
+    fn toggle_follow(&mut self, cx: &mut Context<Self>) {
+        self.follow = !self.follow;
+        self.trail.clear();
+        cx.notify();
+    }
+
+    /// Select the cell the engine is in and bring it into view.
+    fn jump_to_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((c, r)) = self.live else {
+            self.problem = Some("No live position: connect or start the demo".into());
+            cx.notify();
+            return;
+        };
+        let (cols, rows) = self.cols_rows();
+        if cols == 0 || rows == 0 {
+            return;
+        }
+        if self.edit.is_some() {
+            self.commit(false, window, cx);
+        }
+        let cell = (
+            (c.round().max(0.0) as usize).min(cols - 1),
+            (r.round().max(0.0) as usize).min(rows - 1),
+        );
+        self.selection = Selection::cell(cell);
+        self.selected = true;
+        self.problem = None;
+        window.focus(&self.focus, cx);
+        // Centre it in the values' view, as far as they scroll.
+        let view = self.scroll.bounds().size;
+        let cell_w = self.cell_w(cols);
+        let row_h = gpui_kit::px(crate::look::Lt::get(cx).metrics.row);
+        let shown = if self.zero_at_bottom {
+            rows - 1 - cell.1
+        } else {
+            cell.1
+        };
+        let content = gpui_kit::size(px(cell_w * cols as f32), row_h * rows as f32);
+        let x = (px((cell.0 as f32 + 0.5) * cell_w) - view.width / 2.)
+            .clamp(px(0.), (content.width - view.width).max(px(0.)));
+        let y = (row_h * (shown as f32 + 0.5) - view.height / 2.)
+            .clamp(px(0.), (content.height - view.height).max(px(0.)));
+        self.scroll.set_offset(gpui_kit::point(-x, -y));
+        cx.notify();
     }
 
     /// Interpolate or smooth the selected cells.
@@ -1263,6 +1362,16 @@ impl TableView {
                 .find(|s| s.id == id)
                 .is_some_and(|s| hotkeys::keys(s, &custom).iter().any(|k| pressed(k, keys)))
         };
+        if bound("table.follow") {
+            cx.stop_propagation();
+            self.toggle_follow(cx);
+            return;
+        }
+        if bound("table.jump_to_live") {
+            cx.stop_propagation();
+            self.jump_to_live(window, cx);
+            return;
+        }
         if self.selected {
             if bound("table.set_equal") {
                 cx.stop_propagation();
@@ -1377,13 +1486,7 @@ impl TableView {
         let (lo, hi) = table_grid::value_range(&data.z_values);
         let colors = lt.colors;
         let row_h = lt.metrics.row;
-        // Shared out over the page, between the narrowest a value fits in
-        // and the widest that still reads as a grid.
-        let cell_w = if cols == 0 {
-            CELL_MIN_W
-        } else {
-            ((self.page_w - HEAD_W - 2.) / cols as f32).clamp(CELL_MIN_W, CELL_MAX_W)
-        };
+        let cell_w = self.cell_w(cols);
         let offset = self.scroll.offset();
 
         // The corner has room for short names only: the whole of both
@@ -1455,7 +1558,29 @@ impl TableView {
 
         let live_cell = self
             .live
+            .filter(|_| self.follow)
             .map(|(c, r)| (c.round() as usize, r.round() as usize));
+        // Where the engine has been, in pixels over the values.
+        let trail: Vec<((f32, f32), f64)> = if self.follow {
+            let now = self.started.elapsed().as_secs_f64();
+            self.trail
+                .visible(now, self.trail_fade)
+                .into_iter()
+                .map(|((c, r), strength)| {
+                    let shown = if self.zero_at_bottom {
+                        rows as f64 - 1.0 - r
+                    } else {
+                        r
+                    };
+                    let x = (c as f32 + 0.5) * cell_w;
+                    let y = (shown as f32 + 0.5) * row_h;
+                    ((x, y), strength)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let trail_color = self.trail_color.unwrap_or(colors.accent);
         let typed: Option<SharedString> = self
             .edit
             .as_ref()
@@ -1534,9 +1659,13 @@ impl TableView {
             .child(
                 div()
                     .w(px(cell_w * cols as f32))
+                    .relative()
                     .flex()
                     .flex_col()
-                    .children(body_rows),
+                    .children(body_rows)
+                    .when(trail.len() > 1, |values| {
+                        values.child(grid_trail(trail, trail_color))
+                    }),
             )
             .context_menu(move |popup, _, cx| Self::cell_menu(&this, popup, &menu_lt, cx));
 
@@ -1702,6 +1831,20 @@ impl TableView {
                 "Smooth towards the neighbours",
                 Operation::Smooth,
             ))
+            .child(div().flex_1())
+            .child(
+                button("table-follow", "Follow")
+                    .selected(self.follow)
+                    .tooltip(tip(
+                        if self.follow {
+                            "Following the live position: click to stop"
+                        } else {
+                            "Show the live position and its trail"
+                        },
+                        "table.follow",
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_follow(cx))),
+            )
             .into_any_element()
     }
 
@@ -1882,7 +2025,11 @@ impl Render for TableView {
                 });
             }
         }
-        let lt = Lt::get(cx).clone();
+        let mut lt = Lt::get(cx).clone();
+        // Settings: the live cell's own colour.
+        if let Some(color) = self.cursor_color {
+            lt.colors.live_ring = color;
+        }
         let prefs = Units::get(cx);
         let page = div()
             .key_context("TableEditor")

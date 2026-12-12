@@ -5,7 +5,9 @@
 
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, Div, Entity, Hsla, SharedString};
+use gpui_kit::{
+    canvas, div, point, px, Bounds, Div, Entity, Hsla, PathBuilder, Pixels, Point, SharedString,
+};
 
 use crate::look::Lt;
 use crate::theme::text;
@@ -202,4 +204,51 @@ pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div
 /// A layer over a whole cell.
 fn layer() -> Div {
     div().absolute().top_0().left_0().right_0().bottom_0()
+}
+
+/// Where the engine has been (`.trail`): a line through the points, oldest
+/// first, a dot at each and a light halo round the newest. Each point is its
+/// place in pixels from the top left of the values, and how strongly it
+/// shows (1 new, fading to 0). Lay it over the values, as big as they are.
+pub fn grid_trail(points: Vec<((f32, f32), f64)>, color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let at = |(x, y): (f32, f32)| -> Point<Pixels> {
+                point(bounds.origin.x + px(x), bounds.origin.y + px(y))
+            };
+            let dot = |c: Point<Pixels>, r: f32, color: Hsla, window: &mut gpui_kit::Window| {
+                let r = px(r);
+                window.paint_quad(
+                    gpui_kit::fill(
+                        Bounds::new(point(c.x - r, c.y - r), gpui_kit::size(r * 2., r * 2.)),
+                        color,
+                    )
+                    .corner_radii(r),
+                );
+            };
+            for pair in points.windows(2) {
+                let (from, a) = pair[0];
+                let (to, b) = pair[1];
+                let mut path = PathBuilder::stroke(px(2.5));
+                path.move_to(at(from));
+                path.line_to(at(to));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color.opacity((a.min(b) * 0.6) as f32));
+                }
+            }
+            for &(p, strength) in &points {
+                dot(at(p), 3.0, color.opacity((strength * 0.75) as f32), window);
+            }
+            if let Some(&(head, _)) = points.last() {
+                // Light enough to read the live cell's value through.
+                dot(at(head), 8.0, color.opacity(0.18), window);
+                dot(at(head), 3.5, color.opacity(0.85), window);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }

@@ -186,6 +186,8 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .grid td.bad{box-shadow:inset 0 0 0 1px var(--danger)}
 .grid td.pending{color:var(--accent)}
 .grid td.editing{padding:0 6px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--accent);text-align:left}
+/* The live trail over the grid (ui/grid.rs grid_trail): 2.5px line at 60% and 3px dots at 75% in the trail colour (setting, default --accent), older ones fading out; the newest 3.5px with an 8px halo at 18%, so the live value reads through */
+.trail{position:absolute;inset:0;pointer-events:none}
 /* A table as a surface (ui/surface.rs): drawn on a canvas, shapes in the --heat hues at s 62% l 24–58% by light, 0.7px seams; box lines --border-strong; selected values --accent dots; live point --danger dot ringed --live-ring with a drop line */
 .surface{background:var(--panel);border:1px solid var(--border);border-radius:8px}
 /* The value being edited: --accent square ringed --bg, drop line, value tag on --overlay edged --accent. Info top left: name --muted 84px, value mono --text */
