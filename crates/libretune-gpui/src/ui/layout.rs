@@ -120,3 +120,56 @@ pub fn setting_row(
         )
         .children(extra)
 }
+
+/// A section's title bar (`.sec > header`), 44 px, over its rows.
+pub fn section_header(title: impl Into<SharedString>, lt: &Lt) -> impl IntoElement {
+    h_flex()
+        .w_full()
+        .min_h(px(44.))
+        .px(px(16.))
+        .border_b_1()
+        .border_color(lt.colors.border)
+        .text_size(lt.text(text::ROW))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(title.into())
+}
+
+/// A field row in a section (`.fr`): the label on the left, the control in
+/// a 200 px column on the right (down to 120 px in a narrow section), or
+/// just as wide as it is when `compact` (a switch). `dim` greys out a
+/// disabled one (its control too); `picked` marks the one the description
+/// is about.
+pub fn field_row(
+    label: impl IntoElement,
+    control: impl IntoElement,
+    compact: bool,
+    dim: bool,
+    picked: bool,
+    lt: &Lt,
+) -> Div {
+    let colors = lt.colors;
+    h_flex()
+        .w_full()
+        .min_h(px(40.))
+        .px(px(16.))
+        .py(px(2.))
+        .gap(px(16.))
+        .text_size(lt.text(text::ROW))
+        .text_color(if dim { colors.faint } else { colors.text })
+        .when(picked, |row| {
+            row.bg(colors.accent_tint)
+                .border_l_2()
+                .border_color(colors.accent)
+                .pl(px(14.))
+        })
+        .child(div().flex_1().min_w(px(96.)).overflow_hidden().child(label))
+        .child(
+            div()
+                .when(!compact, |c| {
+                    c.flex_basis(px(200.)).flex_shrink(1.).min_w(px(120.))
+                })
+                .when(compact, |c| c.flex_shrink_0())
+                .when(dim, |c| c.opacity(0.5))
+                .child(control),
+        )
+}

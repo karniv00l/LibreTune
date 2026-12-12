@@ -31,6 +31,7 @@ use crate::app_menus::{
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
 use crate::curve_view::{CurveEvent, CurveView};
+use crate::dialog_view::{DialogEvent, DialogView};
 use crate::layout::{
     clamp_sidebar, title_fit, Layout, OpenFolders, SavedWindow, Side, WindowState, SIDEBAR_DEFAULT,
 };
@@ -102,6 +103,9 @@ pub struct Workspace {
     in_front: HashSet<(Kind, String, u32)>,
     /// The open curve tabs' views and their events, as for tables.
     curve_views: HashMap<(String, u32), (Entity<CurveView>, Subscription)>,
+    /// A page for every open dialog tab (one built around a single table
+    /// shows that table instead).
+    dialog_views: HashMap<(String, u32), (Entity<DialogView>, Subscription)>,
     /// For each open dialog tab, the table it is built around, once the
     /// backend has said (`None`: none). Until M3 draws dialogs, such a
     /// dialog shows its table.
@@ -240,6 +244,7 @@ impl Workspace {
             tables: HashMap::new(),
             table_events: HashMap::new(),
             curve_views: HashMap::new(),
+            dialog_views: HashMap::new(),
             in_front: HashSet::new(),
             dialog_tables: HashMap::new(),
             found: menu_tree::Found::default(),
@@ -716,6 +721,15 @@ impl Workspace {
                     name,
                 );
                 self.panes_changed(cx);
+            } else if let Some(name) = label.strip_prefix("Dialog:") {
+                self.panes.open(
+                    Content::Ini {
+                        kind: Kind::Dialog,
+                        target: name.to_string(),
+                    },
+                    name,
+                );
+                self.panes_changed(cx);
             } else if label == "Burn" {
                 // "Burn": burn once the connection is up.
                 cx.spawn(async move |this, cx| {
@@ -976,6 +990,7 @@ impl Workspace {
         let mut tables = HashSet::new();
         let mut curves = HashSet::new();
         let mut dialogs = HashSet::new();
+        let mut dialog_labels = HashMap::new();
         for tab in self
             .panes
             .order()
@@ -1001,13 +1016,50 @@ impl Workspace {
                     target,
                 } => {
                     dialogs.insert((target.clone(), tab.copy));
+                    dialog_labels.insert((target.clone(), tab.copy), tab.title.clone());
                 }
                 _ => {}
             }
         }
         self.dialog_tables
             .retain(|dialog, _| dialogs.iter().any(|(d, _)| d == dialog));
-        for (dialog, copy) in dialogs {
+        self.dialog_views.retain(|key, _| dialogs.contains(key));
+        for key in &dialogs {
+            if !self.dialog_views.contains_key(key) {
+                let backend = self.backend.clone();
+                let label = dialog_labels
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_else(|| key.0.clone());
+                let view = cx.new(|cx| DialogView::new(backend, key.0.clone(), label, cx));
+                let from = key.clone();
+                let events =
+                    cx.subscribe(&view, move |this, _, event: &DialogEvent, cx| match event {
+                        DialogEvent::Written => {
+                            this.unburned = true;
+                            this.dialog_written(&from, cx);
+                        }
+                        DialogEvent::Open(kind, name, title) => {
+                            let title = if title.is_empty() {
+                                name.clone()
+                            } else {
+                                title.clone()
+                            };
+                            this.close_settings(cx);
+                            this.panes.open(
+                                Content::Ini {
+                                    kind: *kind,
+                                    target: name.clone(),
+                                },
+                                title,
+                            );
+                            this.panes_changed(cx);
+                        }
+                    });
+                self.dialog_views.insert(key.clone(), (view, events));
+            }
+        }
+        for (dialog, copy) in dialogs.clone() {
             match self.dialog_tables.get(&dialog) {
                 Some(Some(table)) => {
                     tables.insert((table.clone(), copy));
@@ -1074,7 +1126,9 @@ impl Workspace {
             .into_iter()
             .filter_map(|pane| self.panes.tabs(pane)?.active().cloned())
             .filter_map(|tab| match tab.content {
-                Content::Ini { kind, target } if matches!(kind, Kind::Table | Kind::Curve) => {
+                Content::Ini { kind, target }
+                    if matches!(kind, Kind::Table | Kind::Curve | Kind::Dialog) =>
+                {
                     Some((kind, target, tab.copy))
                 }
                 _ => None,
@@ -1085,6 +1139,11 @@ impl Workspace {
             match kind {
                 Kind::Table => {
                     if let Some(view) = self.tables.get(&key) {
+                        view.update(cx, |v, cx| v.load(cx));
+                    }
+                }
+                Kind::Dialog => {
+                    if let Some((view, _)) = self.dialog_views.get(&key) {
                         view.update(cx, |v, cx| v.load(cx));
                     }
                 }
@@ -1105,6 +1164,19 @@ impl Workspace {
         }
         for (view, _) in self.curve_views.values() {
             view.update(cx, |v, cx| v.load(cx));
+        }
+        for (view, _) in self.dialog_views.values() {
+            view.update(cx, |v, cx| v.load(cx));
+        }
+    }
+
+    /// A dialog wrote a constant: other dialogs read theirs again (their
+    /// conditions and values may follow it).
+    fn dialog_written(&mut self, from: &(String, u32), cx: &mut Context<Self>) {
+        for (key, (view, _)) in &self.dialog_views {
+            if key != from {
+                view.update(cx, |view, cx| view.load(cx));
+            }
         }
     }
 
@@ -2391,6 +2463,15 @@ impl Workspace {
                             .into_any_element()
                     })
                     .unwrap_or_else(|| div().into_any_element()),
+                Content::Ini {
+                    kind: Kind::Dialog,
+                    ref target,
+                } if self.dialog_views.contains_key(&(target.clone(), tab.copy)) => self
+                    .dialog_views[&(target.clone(), tab.copy)]
+                    .0
+                    .clone()
+                    .cached(StyleRefinement::default().size_full())
+                    .into_any_element(),
                 Content::Ini { kind, target } => {
                     placeholder(&tab.title, kind, &target, lt).into_any_element()
                 }
@@ -3158,7 +3239,7 @@ fn kind_name(kind: Kind) -> &'static str {
 fn arrives_in(kind: Kind) -> &'static str {
     match kind {
         Kind::Table | Kind::Curve => "",
-        Kind::Dialog => "INI dialogs arrive in M3.",
+        Kind::Dialog => "",
         Kind::Builtin => "Built-in views arrive with their milestone (M4–M8).",
         Kind::Help => "Help topics arrive in M8.",
         Kind::Group => "",
@@ -3239,8 +3320,8 @@ mod tests {
         ] {
             assert!(kind_icon(kind).ends_with(".svg"));
             assert!(!kind_name(kind).is_empty());
-            // Tables and curves have their editors now.
-            let built = matches!(kind, Kind::Table | Kind::Curve);
+            // Tables, curves and dialogs have their pages now.
+            let built = matches!(kind, Kind::Table | Kind::Curve | Kind::Dialog);
             assert_eq!(arrives_in(kind).contains('M'), !built, "{kind:?}");
         }
     }

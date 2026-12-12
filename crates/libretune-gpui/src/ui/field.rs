@@ -213,3 +213,57 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
             )
     }
 }
+
+/// An on/off switch (`.switch`): 34 × 20, the accent when on. Clicking it
+/// calls `on_toggle` with the new state, unless `disabled`.
+pub fn switch(
+    id: impl Into<ElementId>,
+    on: bool,
+    disabled: bool,
+    lt: &Lt,
+    on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let colors = lt.colors;
+    div()
+        .id(id)
+        .relative()
+        .w(px(34.))
+        .h(px(20.))
+        .flex_shrink_0()
+        .rounded(px(10.))
+        .when(on, |s| s.bg(colors.accent))
+        .when(!on, |s| {
+            s.bg(colors.raised)
+                .border_1()
+                .border_color(colors.border_strong)
+        })
+        .when(disabled, |s| s.opacity(0.45))
+        .when(!disabled, |s| {
+            s.cursor_pointer()
+                .on_click(move |_, window, cx| on_toggle(!on, window, cx))
+        })
+        .child(
+            div()
+                .absolute()
+                .top(px(if on { 2. } else { 1. }))
+                .left(px(if on { 16. } else { 1. }))
+                .size(px(16.))
+                .rounded_full()
+                .bg(gpui_kit::white())
+                .shadow_sm(),
+        )
+}
+
+/// A drop-down's face (`.select`): the picked option and a caret. Give it
+/// the options with `.dropdown_menu(...)`.
+pub fn select_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> gpui_kit::component::button::Button {
+    gpui_kit::component::button::Button::new(id)
+        .outline()
+        .label(label)
+        .dropdown_caret(true)
+        .w_full()
+        .justify_between()
+}

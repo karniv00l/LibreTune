@@ -271,25 +271,25 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 ## M3 — INI dialogs
 
 ### Dialog shell — `components/dialogs/DialogRenderer.tsx`
-- [ ] Opens as a tab: Back closes it; title from the menu label or the INI
-- [ ] `topicHelp` button opens the help URL
-- [ ] Description panel: label and help of the selected field, or "No description available"
+- [ ] Opens as a tab: Back closes it; title from the menu label or the INI *(GPUI: a tab like tables (no Back: tabs close); the heading is the INI title, else the menu label; built, waiting for the hand test)*
+- [ ] `topicHelp` button opens the help URL *(GPUI: a Help button for http(s) links; a `[Help]` topic name waits for the help viewer; built, waiting for the hand test)*
+- [ ] Description panel: label and help of the selected field, or "No description available" *(GPUI: click a row (or focus its field) and its label and help show in a note under the page; the row is marked; built, waiting for the hand test)*
 - [ ] Search term from the sidebar scrolls to the matching field and flashes it for 2 s
 - [ ] "?" help icon on every field, or only fields with help (`show_all_help_icons`); hover shows the help, click puts it in the description panel — `components/dialogs/fields/DialogField.tsx`
 - [ ] Refetches on `tune:loaded`; constant/menu refetch after each write — `components/dialogs/PanelComponents.tsx`
 
 ### Layout — `components/dialogs/DialogComponentsLayout.tsx`, `components/dialogs/dialogLayout.ts`
-- [ ] West/East positions give two columns; other positions stack *(React: North/Center/South are not laid out)*
-- [ ] Dialog `layout_hint` xAxis places top-level panels side by side (yAxis stacks)
-- [ ] Nested panels resolved recursively: indicatorPanel → readoutPanel → dialog → table → curve → portEditor → std panel; "Loading X…"; "Panel X could not be loaded" — `PanelComponents.tsx`
-- [ ] Panel title shown when it differs from the name; two columns at ≥8 fields; compact grid for command-only panels; gauge-only dialogs as a gauge stack
+- [ ] West/East positions give two columns; other positions stack *(React: North/Center/South are not laid out)* *(GPUI: West/East panels side by side; built, waiting for the hand test)*
+- [ ] Dialog `layout_hint` xAxis places top-level panels side by side (yAxis stacks) *(GPUI: yes; built, waiting for the hand test)*
+- [ ] Nested panels resolved recursively: indicatorPanel → readoutPanel → dialog → table → curve → portEditor → std panel; "Loading X…"; "Panel X could not be loaded" — `PanelComponents.tsx` *(GPUI: new backend `dialog_page` resolves the whole page (dialog, std_* panel, table, curve) in one read, 8 levels at most; tables and curves are an Open row; indicator/readout panels, port editors and gauges say they aren't drawn yet; a missing panel is named; built, waiting for the hand test)*
+- [ ] Panel title shown when it differs from the name; two columns at ≥8 fields; compact grid for command-only panels; gauge-only dialogs as a gauge stack *(GPUI: first-level panels are titled sections, deeper ones a sub-heading; no two-column field split or command grid yet; built, waiting for the hand test)*
 - [ ] Special layouts: user tables (settings above the table), WMI and launch control (config/live split), dual-settings and table-settings splits, hardware test dialogs (ioTest/injTest command rows)
 
 ### Field types — `components/dialogs/fields/`
-- [ ] Scalar: number input, decimal filter, clamp to min/max on blur, Enter commits, dynamic `{expr}` units, "requires power cycle" badge — `DialogField.tsx`, `PowerCycleBadge.tsx`
-- [ ] String constant: text input, written on blur (`update_constant_string`) — `DialogField.tsx`
-- [ ] Bits as dropdown: INVALID options removed (a value on INVALID is fixed to the first valid option), quotes stripped, empty label "Not Assigned", warning when the INI has no options — `DialogField.tsx`
-- [ ] Bits/scalar as checkbox: `flipValue`, paired checkboxes kept in sync, "value: N" hint for odd values — `CheckboxField.tsx`
+- [ ] Scalar: number input, decimal filter, clamp to min/max on blur, Enter commits, dynamic `{expr}` units, "requires power cycle" badge — `DialogField.tsx`, `PowerCycleBadge.tsx` *(GPUI: Enter or leaving writes; kept within min/max with a note saying so; units in the preferred units, `{expr}` units evaluated; "Needs a power cycle" tag; built, waiting for the hand test)*
+- [ ] String constant: text input, written on blur (`update_constant_string`) — `DialogField.tsx` *(GPUI: written on Enter or leaving; built, waiting for the hand test)*
+- [ ] Bits as dropdown: INVALID options removed (a value on INVALID is fixed to the first valid option), quotes stripped, empty label "Not Assigned", warning when the INI has no options — `DialogField.tsx` *(GPUI: INVALID removed, quotes stripped, empty → "Not Assigned"; a false/true (no/yes, off/on, disabled/enabled) pair is a switch instead; no warning for option-less bits yet; built, waiting for the hand test)*
+- [ ] Bits/scalar as checkbox: `flipValue`, paired checkboxes kept in sync, "value: N" hint for odd values — `CheckboxField.tsx` *(GPUI: a switch, `flipValue` honoured; paired boxes stay in step because the page is read again after each write; no "value: N" hint; built, waiting for the hand test)*
 - [ ] Slider: range in engineering units, step from digits, writes on release, value and units label — `SliderField.tsx`
 - [ ] Array constants (`update_constant_array`) *(React: no renderer, falls back to one scalar input)*
 - [ ] Display-only field: bits text, number + units, or string; text lines with "#" header and "!" note styles — `DisplayOnlyField.tsx`
@@ -306,12 +306,12 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Wideband live status panel next to `canReWidebandNewTools`: λ, sensor temp, ESR, heater, pump, state, command status, LSU type — `components/hardware/WidebandLiveStatus.tsx`
 
 ### Conditions
-- [ ] Field `visibility_condition` false → hidden — `PanelComponents.tsx`
-- [ ] Field `enabled_condition` (or legacy `condition`) false → shown greyed out
-- [ ] A constant's own condition is used when the field has none
-- [ ] Panel visibility/enable condition false → panel hidden
-- [ ] Failed evaluation → shown and enabled
-- [ ] Sibling fields re-evaluate immediately after an edit (optimistic context update) — `TabContentRouter.tsx`
+- [ ] Field `visibility_condition` false → hidden — `PanelComponents.tsx` *(GPUI: evaluated in the backend; built, waiting for the hand test)*
+- [ ] Field `enabled_condition` (or legacy `condition`) false → shown greyed out *(GPUI: yes; built, waiting for the hand test)*
+- [ ] A constant's own condition is used when the field has none *(GPUI: as its enable condition, as React does; built, waiting for the hand test)*
+- [ ] Panel visibility/enable condition false → panel hidden *(GPUI: yes; built, waiting for the hand test)*
+- [ ] Failed evaluation → shown and enabled *(GPUI: yes; built, waiting for the hand test)*
+- [ ] Sibling fields re-evaluate immediately after an edit (optimistic context update) — `TabContentRouter.tsx` *(GPUI: the page is read again after each write (no optimistic update); other open dialogs read again too; built, waiting for the hand test)*
 
 ### Synthesized and INI-std panels
 - [ ] `std_*` panels synthesized from the INI (`std_injection` incl. reqFuel, `std_ms3Rtc`); placeholder text for ones the backend can't build — `components/dialogs/types.ts`

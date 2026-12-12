@@ -256,3 +256,4 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
   --text:#111820; --muted:#4f5d6c; --faint:#6a7888; --on-accent:#ffffff;
   --accent:#138a7d; --accent-hover:#0f766b; --accent-tint:rgba(19,138,125,.12); --ok:#1f9a63; --warn:#a86f16; --series-1:#138a7d; --series-6:#2f6fe4;
 }
+/* Dialog pages (dialog_view.rs): first-level panels are .sec with a header; rows are .fr (ui::field_row; a switch row's control column is as wide as the switch); West/East or xAxis panels sit side by side; a disabled row is .fr.dim */

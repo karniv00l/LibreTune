@@ -1,0 +1,790 @@
+//! An INI dialog made ready to draw: nested panels resolved, conditions
+//! evaluated against the tune, each field's control and value read.
+//!
+//! A front end gets one [`DialogPage`] and draws it; it reads the page
+//! again after each write, so siblings whose conditions changed follow.
+
+use crate::constant_values::{collect_scalar_constant_values, read_constant_from_cache_or_tune};
+use crate::table_internals::ValueFormat;
+use crate::{Backend, BackendResult};
+use libretune_core::ini::expression::{evaluate, evaluate_display_string, Parser, StringContext};
+use libretune_core::ini::{DataType, DialogComponent, DialogDefinition, EcuDefinition, Shape};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+
+/// Panels inside panels go this deep at most (an INI can loop).
+const MAX_DEPTH: usize = 8;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct DialogPage {
+    pub name: String,
+    pub title: String,
+    /// A help link from the dialog's `topicHelp`.
+    pub topic_help: Option<String>,
+    pub body: Panel,
+}
+
+/// A dialog or a panel inside one.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Panel {
+    pub name: String,
+    /// Shown when it says more than the name.
+    pub title: Option<String>,
+    /// `West` / `East` / … as the INI places it.
+    pub position: Option<String>,
+    /// Its panels go side by side (`xAxis`) rather than one under another.
+    pub side_by_side: bool,
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub enum Item {
+    Text {
+        text: String,
+        style: TextStyle,
+    },
+    Field(Field),
+    Panel(Panel),
+    Table {
+        name: String,
+        title: String,
+    },
+    Curve {
+        name: String,
+        title: String,
+    },
+    /// A live output channel (`runtimeValue`).
+    Live {
+        label: String,
+        channel: String,
+    },
+    Indicator {
+        expression: String,
+        off: String,
+        on: String,
+    },
+    Command {
+        label: String,
+        command: String,
+        enabled: bool,
+    },
+    /// Something this page doesn't draw yet (a gauge, an indicator or
+    /// readout panel, a port editor…), by kind and name.
+    Other {
+        what: String,
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub enum TextStyle {
+    Plain,
+    /// `#` before the text.
+    Heading,
+    /// `!` before the text.
+    Note,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Field {
+    pub label: String,
+    /// The constant.
+    pub name: String,
+    pub help: Option<String>,
+    pub enabled: bool,
+    pub power_cycle: bool,
+    pub control: Control,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub enum Control {
+    Number {
+        value: f64,
+        format: ValueFormat,
+        slider: bool,
+    },
+    Text {
+        value: String,
+    },
+    /// A bits constant: the options a user may pick (raw value, label),
+    /// and the raw value now.
+    Choice {
+        options: Vec<(u32, String)>,
+        value: u32,
+    },
+    /// On when the value is non-zero (zero, with `flip`); writes 1 or 0
+    /// (0 or 1).
+    Check {
+        on: bool,
+        flip: bool,
+    },
+    /// A value to show, not edit (`displayOnlyField`).
+    Shown {
+        text: String,
+    },
+    /// An array constant (no editor yet).
+    Array {
+        count: usize,
+    },
+}
+
+/// What a page's conditions and labels are evaluated against.
+trait Judge {
+    fn holds(&mut self, condition: &str) -> bool;
+    fn display(&mut self, text: &str) -> String;
+}
+
+/// The first pass: records every expression, says yes to all (so every
+/// branch is walked) and changes no text.
+#[derive(Default)]
+struct Names(HashSet<String>);
+
+impl Judge for Names {
+    fn holds(&mut self, condition: &str) -> bool {
+        self.0
+            .extend(crate::string_context::referenced_identifiers(condition));
+        true
+    }
+    fn display(&mut self, text: &str) -> String {
+        if text.contains('{') {
+            self.0
+                .extend(crate::string_context::referenced_identifiers(text));
+        }
+        text.to_string()
+    }
+}
+
+/// The real pass, against the tune's values. An expression that fails to
+/// evaluate counts as true: shown and enabled.
+struct Tune<'a> {
+    values: &'a HashMap<String, f64>,
+    strings: &'a StringContext,
+}
+
+impl Judge for Tune<'_> {
+    fn holds(&mut self, condition: &str) -> bool {
+        let Ok(expr) = Parser::new(condition).parse() else {
+            return true;
+        };
+        evaluate(&expr, self.values, Some(self.strings))
+            .map(|v| v.as_bool())
+            .unwrap_or(true)
+    }
+    fn display(&mut self, text: &str) -> String {
+        if text.contains('{') {
+            evaluate_display_string(text, self.values, Some(self.strings))
+        } else {
+            text.to_string()
+        }
+    }
+}
+
+/// The tune's values, for reading each field.
+struct Values<'a> {
+    def: &'a EcuDefinition,
+    tune: Option<&'a libretune_core::tune::TuneFile>,
+    cache: Option<&'a libretune_core::tune::TuneCache>,
+}
+
+impl Values<'_> {
+    fn number(&self, name: &str) -> f64 {
+        self.def
+            .constants
+            .get(name)
+            .map(|c| {
+                read_constant_from_cache_or_tune(
+                    name,
+                    c,
+                    self.def.endianness,
+                    self.tune,
+                    self.cache,
+                )
+            })
+            .unwrap_or(0.0)
+    }
+}
+
+/// `#` and `!` before a label mark a heading and a note.
+fn styled(text: &str) -> (String, TextStyle) {
+    let t = text.trim();
+    if let Some(rest) = t.strip_prefix('#') {
+        (rest.trim().to_string(), TextStyle::Heading)
+    } else if let Some(rest) = t.strip_prefix('!') {
+        (rest.trim().to_string(), TextStyle::Note)
+    } else {
+        (t.to_string(), TextStyle::Plain)
+    }
+}
+
+/// The options of a bits constant a user may pick: INVALID ones left out
+/// (unless that leaves none), quotes stripped, an empty label shown as
+/// "Not Assigned".
+pub fn choices(bit_options: &[String]) -> Vec<(u32, String)> {
+    let clean = |s: &String| s.trim().trim_matches('"').trim().to_string();
+    let all: Vec<(u32, String)> = bit_options
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (i as u32, clean(s)))
+        .collect();
+    let valid: Vec<(u32, String)> = all
+        .iter()
+        .filter(|(_, s)| !s.eq_ignore_ascii_case("INVALID"))
+        .cloned()
+        .collect();
+    let picked = if valid.is_empty() { all } else { valid };
+    picked
+        .into_iter()
+        .map(|(i, s)| {
+            (
+                i,
+                if s.is_empty() {
+                    "Not Assigned".into()
+                } else {
+                    s
+                },
+            )
+        })
+        .collect()
+}
+
+/// Two options that only say off and on (false/true, No/Yes, Off/On,
+/// Disabled/Enabled), at 0 and 1: a switch says that better than a list.
+pub fn is_on_off(options: &[(u32, String)]) -> bool {
+    const PAIRS: [(&str, &str); 4] = [
+        ("false", "true"),
+        ("no", "yes"),
+        ("off", "on"),
+        ("disabled", "enabled"),
+    ];
+    match options {
+        [(0, off), (1, on)] => PAIRS
+            .iter()
+            .any(|(a, b)| off.eq_ignore_ascii_case(a) && on.eq_ignore_ascii_case(b)),
+        _ => false,
+    }
+}
+
+struct Walk<'a, J: Judge> {
+    def: &'a EcuDefinition,
+    judge: J,
+    values: Option<Values<'a>>,
+    /// String fields, read after the locks are let go.
+    strings: Vec<String>,
+}
+
+impl<J: Judge> Walk<'_, J> {
+    fn dialog(&self, name: &str) -> Option<DialogDefinition> {
+        self.def
+            .dialogs
+            .get(name)
+            .cloned()
+            .or_else(|| self.def.std_panel_definition(name))
+    }
+
+    fn panel(
+        &mut self,
+        dialog: &DialogDefinition,
+        position: Option<String>,
+        depth: usize,
+    ) -> Panel {
+        let mut items = Vec::new();
+        for component in &dialog.components {
+            if let Some(item) = self.item(component, depth) {
+                items.push(item);
+            }
+        }
+        let title = self.judge.display(&dialog.title);
+        Panel {
+            name: dialog.name.clone(),
+            title: (!title.trim().is_empty() && title != dialog.name).then_some(title),
+            position,
+            side_by_side: dialog
+                .layout_hint
+                .as_deref()
+                .is_some_and(|h| h.eq_ignore_ascii_case("xAxis")),
+            items,
+        }
+    }
+
+    fn shown(&mut self, visibility: &Option<String>) -> bool {
+        visibility.as_deref().is_none_or(|c| self.judge.holds(c))
+    }
+
+    fn item(&mut self, component: &DialogComponent, depth: usize) -> Option<Item> {
+        use DialogComponent as C;
+        match component {
+            C::Label { text } => {
+                let (text, style) = styled(&self.judge.display(text));
+                Some(Item::Text { text, style })
+            }
+            C::Panel {
+                name,
+                position,
+                enabled_condition,
+                visibility_condition,
+            } => {
+                if !self.shown(visibility_condition) || !self.shown(enabled_condition) {
+                    return None;
+                }
+                Some(self.named_panel(name, position.clone(), depth))
+            }
+            C::Field {
+                label,
+                name,
+                visibility_condition,
+                enabled_condition,
+            } => {
+                if !self.shown(visibility_condition) {
+                    return None;
+                }
+                self.field(label, name, enabled_condition, Kind::Field)
+            }
+            C::Checkbox {
+                label,
+                name,
+                flip_value,
+                visibility_condition,
+                enabled_condition,
+            } => {
+                if !self.shown(visibility_condition) {
+                    return None;
+                }
+                self.field(label, name, enabled_condition, Kind::Check(*flip_value))
+            }
+            C::Slider {
+                label,
+                name,
+                visibility_condition,
+                enabled_condition,
+                ..
+            } => {
+                if !self.shown(visibility_condition) {
+                    return None;
+                }
+                self.field(label, name, enabled_condition, Kind::Slider)
+            }
+            C::DisplayOnlyField {
+                label,
+                name,
+                visibility_condition,
+                enabled_condition,
+            } => {
+                if !self.shown(visibility_condition) {
+                    return None;
+                }
+                match name.as_deref().filter(|n| *n != "blankfield") {
+                    Some(name) => self.field(label, name, enabled_condition, Kind::Shown),
+                    None => {
+                        let (text, style) = styled(&self.judge.display(label));
+                        Some(Item::Text { text, style })
+                    }
+                }
+            }
+            C::SettingSelector { label, .. } => Some(Item::Other {
+                what: "settingSelector".into(),
+                name: label.clone(),
+            }),
+            C::RuntimeValue {
+                label,
+                name,
+                visibility_condition,
+            } => {
+                if !self.shown(visibility_condition) {
+                    return None;
+                }
+                Some(Item::Live {
+                    label: self.judge.display(label),
+                    channel: name.clone(),
+                })
+            }
+            C::LiveGraph { name, .. } => Some(Item::Other {
+                what: "liveGraph".into(),
+                name: name.clone(),
+            }),
+            C::Table { name } => Some(self.named_panel(name, None, depth)),
+            C::Indicator {
+                expression,
+                label_off,
+                label_on,
+            } => Some(Item::Indicator {
+                expression: expression.clone(),
+                off: self.judge.display(label_off),
+                on: self.judge.display(label_on),
+            }),
+            C::CommandButton {
+                label,
+                command,
+                enabled_condition,
+                ..
+            } => {
+                let enabled = self.shown(enabled_condition);
+                Some(Item::Command {
+                    label: self.judge.display(label),
+                    command: command.clone(),
+                    enabled,
+                })
+            }
+            C::Gauge { name, .. } => Some(Item::Other {
+                what: "gauge".into(),
+                name: name.clone(),
+            }),
+        }
+    }
+
+    /// A panel by name: a dialog (or `std_*` panel), a table, a curve, or
+    /// something not drawn yet.
+    fn named_panel(&mut self, name: &str, position: Option<String>, depth: usize) -> Item {
+        if self.def.indicator_panels.contains_key(name) {
+            return Item::Other {
+                what: "indicatorPanel".into(),
+                name: name.into(),
+            };
+        }
+        if self.def.readout_panels.contains_key(name) {
+            return Item::Other {
+                what: "readoutPanel".into(),
+                name: name.into(),
+            };
+        }
+        if let Some(dialog) = self.dialog(name) {
+            if depth >= MAX_DEPTH {
+                return Item::Other {
+                    what: "panel nested too deep".into(),
+                    name: name.into(),
+                };
+            }
+            return Item::Panel(self.panel(&dialog, position, depth + 1));
+        }
+        if let Some(table) = self.def.get_table_by_name_or_map(name) {
+            return Item::Table {
+                name: table.name.clone(),
+                title: table.title.clone(),
+            };
+        }
+        if let Some(curve) = self.def.curves.get(name) {
+            return Item::Curve {
+                name: curve.name.clone(),
+                title: curve.title.clone(),
+            };
+        }
+        if self.def.port_editors.contains_key(name) || name == "std_port_edit" {
+            return Item::Other {
+                what: "portEditor".into(),
+                name: name.into(),
+            };
+        }
+        Item::Other {
+            what: "missing".into(),
+            name: name.into(),
+        }
+    }
+
+    fn field(
+        &mut self,
+        label: &str,
+        name: &str,
+        enabled_condition: &Option<String>,
+        kind: Kind,
+    ) -> Option<Item> {
+        let def = self.def;
+        let Some(constant) = def.constants.get(name) else {
+            // A label row: a name the INI doesn't define.
+            let (text, style) = styled(&self.judge.display(label));
+            return Some(Item::Text { text, style });
+        };
+        let enabled = match enabled_condition {
+            Some(c) => self.judge.holds(c),
+            None => constant
+                .visibility_condition
+                .as_deref()
+                .is_none_or(|c| self.judge.holds(c)),
+        };
+        let label = self.judge.display(label);
+        let units = self.judge.display(&constant.units);
+        let number = |w: &Self| w.values.as_ref().map(|v| v.number(name)).unwrap_or(0.0);
+        let control = match (&constant.data_type, &constant.shape, kind) {
+            (DataType::String, _, _) => {
+                self.strings.push(name.to_string());
+                Control::Text {
+                    value: String::new(),
+                }
+            }
+            (_, Shape::Scalar, Kind::Check(flip)) => Control::Check {
+                on: (number(self) != 0.0) != flip,
+                flip,
+            },
+            (DataType::Bits, _, Kind::Shown) => {
+                let raw = number(self) as usize;
+                Control::Shown {
+                    text: constant
+                        .bit_options
+                        .get(raw)
+                        .map(|s| s.trim().trim_matches('"').to_string())
+                        .unwrap_or_else(|| raw.to_string()),
+                }
+            }
+            (DataType::Bits, _, _) => {
+                let options = choices(&constant.bit_options);
+                let value = number(self) as u32;
+                if is_on_off(&options) {
+                    Control::Check {
+                        on: value == 1,
+                        flip: false,
+                    }
+                } else {
+                    Control::Choice { options, value }
+                }
+            }
+            (_, Shape::Scalar, Kind::Shown) => Control::Shown {
+                text: format!(
+                    "{}{}",
+                    libretune_core::table_grid::format_value(number(self), constant.digits),
+                    if units.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" {units}")
+                    }
+                ),
+            },
+            (_, Shape::Scalar, kind) => Control::Number {
+                value: number(self),
+                format: ValueFormat {
+                    units,
+                    ..ValueFormat::of(constant)
+                },
+                slider: matches!(kind, Kind::Slider),
+            },
+            (_, shape, _) => Control::Array {
+                count: shape.element_count(),
+            },
+        };
+        Some(Item::Field(Field {
+            label,
+            name: name.to_string(),
+            help: constant.help.clone(),
+            enabled,
+            power_cycle: def.requires_power_cycle.iter().any(|n| n == name),
+            control,
+        }))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Field,
+    Check(bool),
+    Slider,
+    Shown,
+}
+
+impl Backend {
+    /// The dialog `name` (or a `std_*` panel) ready to draw.
+    pub async fn dialog_page(&self, name: String) -> BackendResult<DialogPage> {
+        // First pass: which names the page's expressions use.
+        let names = {
+            let def_guard = self.definition.lock().await;
+            let def = def_guard.as_ref().ok_or("Definition not loaded")?;
+            let mut walk = Walk {
+                def,
+                judge: Names::default(),
+                values: None,
+                strings: Vec::new(),
+            };
+            let dialog = walk
+                .dialog(&name)
+                .ok_or_else(|| format!("Dialog {name} not found"))?;
+            walk.panel(&dialog, None, 0);
+            walk.judge.0
+        };
+        let strings =
+            crate::string_context::build_string_context_filtered(self, Some(&names)).await;
+
+        let (mut page, wanted) = {
+            let def_guard = self.definition.lock().await;
+            let def = def_guard.as_ref().ok_or("Definition not loaded")?;
+            let cache = self.tune_cache.lock().await;
+            let tune = self.current_tune.lock().await;
+            let values = collect_scalar_constant_values(def, tune.as_ref(), cache.as_ref());
+            let mut walk = Walk {
+                def,
+                judge: Tune {
+                    values: &values,
+                    strings: &strings,
+                },
+                values: Some(Values {
+                    def,
+                    tune: tune.as_ref(),
+                    cache: cache.as_ref(),
+                }),
+                strings: Vec::new(),
+            };
+            let dialog = walk
+                .dialog(&name)
+                .ok_or_else(|| format!("Dialog {name} not found"))?;
+            let body = walk.panel(&dialog, None, 0);
+            let title = walk.judge.display(&dialog.title);
+            (
+                DialogPage {
+                    name: dialog.name.clone(),
+                    title: if title.trim().is_empty() {
+                        dialog.name.clone()
+                    } else {
+                        title
+                    },
+                    topic_help: dialog.topic_help.clone(),
+                    body,
+                },
+                walk.strings,
+            )
+        };
+        let mut read = HashMap::new();
+        for name in wanted {
+            let value = self
+                .get_constant_string_value(name.clone())
+                .await
+                .unwrap_or_default();
+            read.insert(name, value);
+        }
+        if !read.is_empty() {
+            fill_strings(&mut page.body, &read);
+        }
+        Ok(page)
+    }
+}
+
+fn fill_strings(panel: &mut Panel, read: &HashMap<String, String>) {
+    for item in &mut panel.items {
+        match item {
+            Item::Panel(p) => fill_strings(p, read),
+            Item::Field(Field {
+                name,
+                control: Control::Text { value },
+                ..
+            }) => {
+                if let Some(v) = read.get(name) {
+                    *value = v.clone();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DIALOG_INI: &str = r##"
+[MegaTune]
+signature = "dialog test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 16
+
+page = 1
+mode = bits, U08, 0, [0:1], "Off", "INVALID", "On", ""
+level = scalar, U08, 1, "ms", 0.1, 0, 0, 25.5, 1
+hidden = scalar, U08, 2, "ms", 1, 0, 0, 255, 0
+greyed = scalar, U08, 3, "ms", 1, 0, 0, 255, 0
+
+[UserDefined]
+dialog = inner, "Inner settings"
+    field = "Greyed when off", greyed, { mode == 2 }
+
+dialog = outer, "Outer"
+    field = "#Heading"
+    field = "Mode", mode
+    field = "Level", level
+    field = "Hidden when off", hidden, { mode == 2 }, {}
+    panel = inner, West
+    panel = gone, East, {}, { mode == 2 }
+"##;
+
+    #[test]
+    fn choices_leave_out_invalid_and_name_empty_ones() {
+        let opts: Vec<String> = ["\"Off\"", "INVALID", "On", ""]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            choices(&opts),
+            vec![
+                (0, "Off".into()),
+                (2, "On".into()),
+                (3, "Not Assigned".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn only_plain_off_on_pairs_become_switches() {
+        let pair = |a: &str, b: &str| vec![(0, a.to_string()), (1, b.to_string())];
+        assert!(is_on_off(&pair("false", "true")));
+        assert!(is_on_off(&pair("Off", "On")));
+        assert!(!is_on_off(&pair("On", "Off")), "reversed");
+        assert!(!is_on_off(&pair("Batch", "Sequential")));
+    }
+
+    #[tokio::test]
+    async fn a_page_hides_greys_and_nests_by_the_tune() {
+        let _symbols = crate::test_fixtures::INI_SYMBOLS.lock().await;
+        let session = Backend::new(crate::testing::RecordingHost::new());
+        let def = crate::test_fixtures::parse(DIALOG_INI);
+        let mut cache = libretune_core::tune::TuneCache::from_definition(&def);
+        cache.load_page(def.constants["mode"].page, vec![0; 16]);
+        *session.tune_cache.lock().await = Some(cache);
+        *session.definition.lock().await = Some(def);
+        let page = session.dialog_page("outer".into()).await.unwrap();
+        assert_eq!(page.title, "Outer");
+        let items = &page.body.items;
+        let labels: Vec<String> = items
+            .iter()
+            .map(|i| match i {
+                Item::Text { text, .. } => format!("text {text}"),
+                Item::Field(f) => format!("field {}", f.name),
+                Item::Panel(p) => format!("panel {}", p.name),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        // mode is 0 (Off): the hidden field and the conditioned panel go.
+        assert_eq!(
+            labels,
+            ["text Heading", "field mode", "field level", "panel inner"]
+        );
+        let Item::Field(mode) = &items[1] else {
+            unreachable!()
+        };
+        assert!(
+            matches!(&mode.control, Control::Choice { value: 0, options } if options.len() == 3)
+        );
+        let Item::Panel(inner) = &items[3] else {
+            unreachable!()
+        };
+        assert_eq!(inner.title.as_deref(), Some("Inner settings"));
+        assert_eq!(inner.position.as_deref(), Some("West"));
+        let Item::Field(greyed) = &inner.items[0] else {
+            unreachable!()
+        };
+        assert!(!greyed.enabled);
+
+        session.update_constant("mode".into(), 2.0).await.unwrap();
+        let page = session.dialog_page("outer".into()).await.unwrap();
+        let names: Vec<_> = page
+            .body
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Field(f) => Some(f.name.clone()),
+                Item::Other { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            names,
+            ["mode", "level", "hidden", "gone"],
+            "shown, and a missing panel named"
+        );
+    }
+}

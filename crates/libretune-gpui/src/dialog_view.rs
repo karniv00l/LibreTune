@@ -1,0 +1,739 @@
+//! An INI dialog in a tab: its panels as sections of field rows.
+//!
+//! What the page shows is the backend's [`DialogPage`]: nested panels
+//! resolved, conditions evaluated, values read. A field is written when it
+//! is left or Enter is pressed (numbers kept within their range), a choice
+//! or a switch at once; the page is read again after each write, so fields
+//! whose conditions changed follow. West / East panels sit side by side, as
+//! do all of a panel's panels when the INI asks for `xAxis`.
+
+use std::collections::HashMap;
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::{h_flex, v_flex, Disableable as _};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use libretune_backend::dialog_page::{Control, DialogPage, Field, Item, Panel, TextStyle};
+use libretune_core::table_grid;
+
+use crate::bridge::BackendHandle;
+use crate::look::Lt;
+use crate::menu_tree::Kind;
+use crate::table_view::Shown;
+use crate::theme::text;
+use crate::ui::{
+    button, field_row, menu_row, note, number_field, page_heading, section_box, section_header,
+    select_button, switch, tag, Tone,
+};
+use crate::units::Units;
+
+pub enum DialogEvent {
+    /// A field was written.
+    Written,
+    /// Open a table or curve the dialog names: its kind, name and title.
+    Open(Kind, String, String),
+}
+
+impl EventEmitter<DialogEvent> for DialogView {}
+
+pub struct DialogView {
+    backend: BackendHandle,
+    target: String,
+    /// What the menu calls it: the heading when the INI gives no title.
+    label: String,
+    page: Option<DialogPage>,
+    /// The page couldn't be read.
+    error: Option<String>,
+    /// The last write was refused, or a value was kept in range.
+    problem: Option<String>,
+    notice: Option<String>,
+    /// Number and text fields' inputs, by constant.
+    inputs: HashMap<String, (Entity<InputState>, Subscription)>,
+    /// Text for an input at the next draw: its field was read again.
+    stale: HashMap<String, String>,
+    /// The field the description is about.
+    picked: Option<String>,
+    loads: u64,
+    #[cfg(debug_assertions)]
+    debug_op: Option<String>,
+}
+
+impl DialogView {
+    pub fn new(
+        backend: BackendHandle,
+        target: String,
+        label: String,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self {
+            backend,
+            target,
+            label,
+            page: None,
+            error: None,
+            problem: None,
+            notice: None,
+            inputs: HashMap::new(),
+            stale: HashMap::new(),
+            picked: None,
+            loads: 0,
+            #[cfg(debug_assertions)]
+            debug_op: std::env::var("LIBRETUNE_DEBUG_DIALOG_OP").ok(),
+        };
+        cx.observe_global::<Units>(|this, cx| {
+            // Shown values follow the units.
+            if let Some(page) = &this.page {
+                this.stale = texts(page, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        view.load(cx);
+        view
+    }
+
+    /// Read the page from the backend.
+    pub fn load(&mut self, cx: &mut Context<Self>) {
+        self.loads += 1;
+        let this_load = self.loads;
+        let target = self.target.clone();
+        let read = self
+            .backend
+            .run(|b| async move { b.dialog_page(target).await.map_err(|e| e.to_string()) });
+        cx.spawn(async move |this, cx| {
+            let result = read.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| {
+                if this_load != this.loads {
+                    return;
+                }
+                match result {
+                    Ok(page) => {
+                        this.stale = texts(&page, cx);
+                        this.page = Some(page);
+                        this.error = None;
+                        #[cfg(debug_assertions)]
+                        this.run_debug_ops(cx);
+                    }
+                    Err(e) => this.error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn field(&self, name: &str) -> Option<&Field> {
+        fn find<'a>(panel: &'a Panel, name: &str) -> Option<&'a Field> {
+            panel.items.iter().find_map(|item| match item {
+                Item::Field(f) if f.name == name => Some(f),
+                Item::Panel(p) => find(p, name),
+                _ => None,
+            })
+        }
+        find(&self.page.as_ref()?.body, name)
+    }
+
+    /// Make inputs for new number and text fields, and put read values in
+    /// those not being typed in.
+    fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (name, text) in std::mem::take(&mut self.stale) {
+            if let Some((input, _)) = self.inputs.get(&name) {
+                if !input.read(cx).focus_handle(cx).is_focused(window) {
+                    input.update(cx, |i, cx| i.set_value(text, window, cx));
+                }
+                continue;
+            }
+            let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
+            let field = name.clone();
+            let events = cx.subscribe_in(
+                &input,
+                window,
+                move |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                        this.commit(&field, window, cx);
+                        cx.notify();
+                    }
+                    InputEvent::Focus => {
+                        this.picked = Some(field.clone());
+                        cx.notify();
+                    }
+                    InputEvent::Change => {}
+                },
+            );
+            self.inputs.insert(name, (input, events));
+        }
+    }
+
+    /// Write what was typed in a field, if it changed.
+    fn commit(&mut self, name: &str, _window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(field), Some((input, _))) = (self.field(name).cloned(), self.inputs.get(name))
+        else {
+            return;
+        };
+        let typed = input.read(cx).value().trim().to_string();
+        match &field.control {
+            Control::Text { value } if *value != typed => {
+                self.write_text(name.to_string(), typed, cx)
+            }
+            Control::Number { value, format, .. } => {
+                let s = Shown::new(format, &Units::get(cx));
+                let Ok(shown) = table_grid::parse_entry(&typed) else {
+                    self.problem = Some(format!("“{typed}” is not a number"));
+                    self.stale.insert(
+                        name.to_string(),
+                        table_grid::format_value(s.value(*value), s.digits),
+                    );
+                    cx.notify();
+                    return;
+                };
+                let wanted = s.unvalue(shown);
+                let kept = wanted.clamp(format.min.min(format.max), format.max.max(format.min));
+                let label = |v: f64| table_grid::bin_label(s.value(v), s.digits);
+                if kept != wanted {
+                    self.notice = Some(format!(
+                        "{} kept within {} to {}{}",
+                        field.label,
+                        label(format.min),
+                        label(format.max),
+                        if s.units.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" {}", s.units)
+                        }
+                    ));
+                }
+                // Unchanged as shown: no write (leaving a field isn't an edit).
+                if table_grid::format_value(s.value(kept), s.digits)
+                    == table_grid::format_value(s.value(*value), s.digits)
+                {
+                    self.stale.insert(
+                        name.to_string(),
+                        table_grid::format_value(s.value(*value), s.digits),
+                    );
+                    cx.notify();
+                    return;
+                }
+                self.write(name.to_string(), kept, cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn write(&mut self, name: String, value: f64, cx: &mut Context<Self>) {
+        self.problem = None;
+        let written = self.backend.run(move |b| async move {
+            b.update_constant(name, value)
+                .await
+                .map_err(|e| e.to_string())
+        });
+        self.after_write(written, cx);
+    }
+
+    fn write_text(&mut self, name: String, value: String, cx: &mut Context<Self>) {
+        self.problem = None;
+        let written = self.backend.run(move |b| async move {
+            b.update_constant_string(name, value)
+                .await
+                .map_err(|e| e.to_string())
+        });
+        self.after_write(written, cx);
+    }
+
+    fn after_write(
+        &mut self,
+        written: impl std::future::Future<Output = Result<Result<(), String>, String>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let result = written.await.and_then(|r| r);
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => cx.emit(DialogEvent::Written),
+                    Err(e) => this.problem = Some(format!("Couldn't write it: {e}")),
+                }
+                this.load(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn pick(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.picked = Some(name.to_string());
+        cx.notify();
+    }
+
+    fn panel(
+        &self,
+        panel: &Panel,
+        depth: usize,
+        lt: &Lt,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        // Rows, and runs of panels laid side by side or stacked.
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut columns: Vec<AnyElement> = Vec::new();
+        let flush = |columns: &mut Vec<AnyElement>, rows: &mut Vec<AnyElement>| {
+            if !columns.is_empty() {
+                rows.push(
+                    h_flex()
+                        .w_full()
+                        .items_start()
+                        .gap(px(16.))
+                        .children(
+                            columns
+                                .drain(..)
+                                .map(|c| div().flex_1().min_w(px(0.)).child(c)),
+                        )
+                        .into_any_element(),
+                );
+            }
+        };
+        let mut fields: Vec<AnyElement> = Vec::new();
+        let close_fields = |fields: &mut Vec<AnyElement>, rows: &mut Vec<AnyElement>| {
+            if !fields.is_empty() {
+                rows.push(self.card(None, std::mem::take(fields), lt));
+            }
+        };
+        for item in &panel.items {
+            match item {
+                Item::Panel(child) => {
+                    let side = panel.side_by_side
+                        || child.position.as_deref().is_some_and(|p| {
+                            p.eq_ignore_ascii_case("West") || p.eq_ignore_ascii_case("East")
+                        });
+                    let drawn = self.child_panel(child, depth + 1, lt, window, cx);
+                    if depth == 0 {
+                        close_fields(&mut fields, &mut rows);
+                    } else if !fields.is_empty() {
+                        flush(&mut columns, &mut rows);
+                        rows.append(&mut fields);
+                    }
+                    if side {
+                        columns.push(drawn);
+                    } else {
+                        flush(&mut columns, &mut rows);
+                        rows.push(drawn);
+                    }
+                }
+                other => {
+                    flush(&mut columns, &mut rows);
+                    fields.push(self.item(other, lt, window, cx));
+                }
+            }
+        }
+        flush(&mut columns, &mut rows);
+        if depth == 0 {
+            close_fields(&mut fields, &mut rows);
+        } else {
+            rows.extend(fields);
+        }
+        v_flex()
+            .w_full()
+            .gap(px(16.))
+            .children(rows)
+            .into_any_element()
+    }
+
+    /// A panel inside the page: a titled section at the first level, a
+    /// sub-heading and its rows further in.
+    fn child_panel(
+        &self,
+        panel: &Panel,
+        depth: usize,
+        lt: &Lt,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let body = self.panel(panel, depth, lt, window, cx);
+        if depth == 1 {
+            self.card(panel.title.clone(), vec![body], lt)
+        } else {
+            v_flex()
+                .w_full()
+                .when_some(panel.title.clone(), |c, title| {
+                    c.child(
+                        div()
+                            .px(px(16.))
+                            .pt(px(10.))
+                            .pb(px(4.))
+                            .text_size(lt.text(text::SMALL))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(lt.colors.muted)
+                            .child(title),
+                    )
+                })
+                .child(body)
+                .into_any_element()
+        }
+    }
+
+    fn card(&self, title: Option<String>, rows: Vec<AnyElement>, lt: &Lt) -> AnyElement {
+        section_box(lt)
+            .when_some(title, |c, t| c.child(section_header(t, lt)))
+            .child(v_flex().w_full().py(px(4.)).children(rows))
+            .into_any_element()
+    }
+
+    fn item(&self, item: &Item, lt: &Lt, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let colors = lt.colors;
+        match item {
+            Item::Text { text, style } => {
+                let line = div().px(px(16.)).py(px(6.)).line_height(relative(1.45));
+                match style {
+                    TextStyle::Heading => line
+                        .pt(px(12.))
+                        .text_size(lt.text(text::ROW))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(text.clone()),
+                    TextStyle::Note => line
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.muted)
+                        .child(text.clone()),
+                    TextStyle::Plain => line
+                        .text_size(lt.text(text::ROW))
+                        .text_color(colors.muted)
+                        .child(text.clone()),
+                }
+                .into_any_element()
+            }
+            Item::Field(field) => self.field_row(field, lt, window, cx),
+            Item::Table { name, title } | Item::Curve { name, title } => {
+                let kind = if matches!(item, Item::Table { .. }) {
+                    Kind::Table
+                } else {
+                    Kind::Curve
+                };
+                let (name, title) = (name.clone(), title.clone());
+                let shown = if title.is_empty() {
+                    name.clone()
+                } else {
+                    title.clone()
+                };
+                field_row(
+                    shown,
+                    button(
+                        SharedString::from(format!("open-{name}")),
+                        if kind == Kind::Table {
+                            "Open Table"
+                        } else {
+                            "Open Curve"
+                        },
+                    )
+                    .w_full()
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(DialogEvent::Open(kind, name.clone(), title.clone()))
+                    })),
+                    false,
+                    false,
+                    false,
+                    lt,
+                )
+                .into_any_element()
+            }
+            Item::Live { label, .. } => field_row(
+                label.clone(),
+                div()
+                    .text_color(colors.faint)
+                    .font_family(text::NUM_FONT)
+                    .child("—"),
+                true,
+                false,
+                false,
+                lt,
+            )
+            .into_any_element(),
+            Item::Indicator { off, .. } => field_row(
+                off.clone(),
+                tag("Live", Tone::Neutral, lt),
+                true,
+                false,
+                false,
+                lt,
+            )
+            .into_any_element(),
+            Item::Command { label, command, .. } => field_row(
+                label.clone(),
+                button(SharedString::from(format!("cmd-{command}")), "Run")
+                    .w_full()
+                    .disabled(true)
+                    .tooltip("ECU commands arrive later in M3"),
+                false,
+                false,
+                false,
+                lt,
+            )
+            .into_any_element(),
+            Item::Other { what, name } => div()
+                .px(px(16.))
+                .py(px(6.))
+                .text_size(lt.text(text::SMALL))
+                .text_color(colors.faint)
+                .child(match what.as_str() {
+                    "missing" => format!("Panel “{name}” isn't in this INI"),
+                    _ => format!("{name} ({what}) isn't drawn yet"),
+                })
+                .into_any_element(),
+            Item::Panel(_) => div().into_any_element(),
+        }
+    }
+
+    fn field_row(&self, field: &Field, lt: &Lt, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let name = field.name.clone();
+        let picked = self.picked.as_deref() == Some(name.as_str());
+        let dim = !field.enabled;
+        let compact = matches!(field.control, Control::Check { .. });
+        let control: AnyElement = match &field.control {
+            Control::Number { format, .. } => match self.inputs.get(&name) {
+                Some((input, _)) => {
+                    let focused = input.read(cx).focus_handle(cx).is_focused(window);
+                    let s = Shown::new(format, &Units::get(cx));
+                    number_field(input, s.units.clone(), focused, lt)
+                        .when(dim, |f| f.occlude())
+                        .into_any_element()
+                }
+                None => div().into_any_element(),
+            },
+            Control::Text { .. } => match self.inputs.get(&name) {
+                Some((input, _)) => {
+                    let focused = input.read(cx).focus_handle(cx).is_focused(window);
+                    number_field(input, "", focused, lt).into_any_element()
+                }
+                None => div().into_any_element(),
+            },
+            Control::Choice { options, value } => {
+                let label = options
+                    .iter()
+                    .find(|(raw, _)| raw == value)
+                    .or_else(|| options.first())
+                    .map(|(_, l)| l.clone())
+                    .unwrap_or_else(|| value.to_string());
+                let options = options.clone();
+                let this = cx.entity().downgrade();
+                let lt2 = lt.clone();
+                let field_name = name.clone();
+                select_button(SharedString::from(format!("choice-{name}")), label)
+                    .disabled(dim)
+                    .dropdown_menu(move |popup, _, _| {
+                        options
+                            .iter()
+                            .fold(popup.max_h(px(360.)), |popup, (raw, label)| {
+                                let (this, raw, field_name) =
+                                    (this.clone(), *raw, field_name.clone());
+                                popup.item(menu_row(label.clone(), &lt2).on_click(
+                                    move |_, _, cx| {
+                                        let _ = this.update(cx, |v, cx| {
+                                            v.picked = Some(field_name.clone());
+                                            v.write(field_name.clone(), raw as f64, cx)
+                                        });
+                                    },
+                                ))
+                            })
+                    })
+                    .into_any_element()
+            }
+            Control::Check { on, flip } => {
+                let (flip, this, field_name) = (*flip, cx.entity().downgrade(), name.clone());
+                div()
+                    .child(switch(
+                        SharedString::from(format!("check-{name}")),
+                        *on,
+                        dim,
+                        lt,
+                        move |now, _, cx| {
+                            let value = if now != flip { 1.0 } else { 0.0 };
+                            let _ = this.update(cx, |v, cx| {
+                                v.picked = Some(field_name.clone());
+                                v.write(field_name.clone(), value, cx)
+                            });
+                        },
+                    ))
+                    .into_any_element()
+            }
+            Control::Shown { text } => div()
+                .text_align(TextAlign::Right)
+                .font_family(text::NUM_FONT)
+                .child(text.clone())
+                .into_any_element(),
+            Control::Array { count } => div()
+                .text_align(TextAlign::Right)
+                .text_color(lt.colors.faint)
+                .text_size(lt.text(text::SMALL))
+                .child(format!("{count} values"))
+                .into_any_element(),
+        };
+        let label = v_flex()
+            .gap(px(2.))
+            .child(field.label.clone())
+            .when(field.power_cycle, |l| {
+                l.child(div().child(tag("Needs a power cycle", Tone::Warn, lt)))
+            });
+        div()
+            .id(SharedString::from(format!("row-{name}")))
+            .on_click(cx.listener(move |this, _, _, cx| this.pick(&name, cx)))
+            .child(field_row(label, control, compact, dim, picked, lt))
+            .into_any_element()
+    }
+
+    /// The picked field's label and help, under the page.
+    fn description(&self, lt: &Lt) -> impl IntoElement {
+        let field = self.picked.as_deref().and_then(|n| self.field(n));
+        let body = match field {
+            Some(f) => match &f.help {
+                Some(help) if !help.trim().is_empty() => format!("{}: {}", f.label, help.trim()),
+                _ => format!("{}: no description available.", f.label),
+            },
+            None => "Click a field to see its description.".to_string(),
+        };
+        note(body, lt)
+    }
+
+    #[cfg(debug_assertions)]
+    fn run_debug_ops(&mut self, cx: &mut Context<Self>) {
+        // `set:<constant>,<value>` writes once, then prints the page.
+        let Some(op) = self.debug_op.take() else {
+            if let Some(page) = &self.page {
+                eprintln!("[dialog] {}", summary(&page.body));
+            }
+            return;
+        };
+        if let Some((name, value)) = op.strip_prefix("set:").and_then(|s| s.split_once(',')) {
+            if let Ok(v) = value.parse::<f64>() {
+                self.write(name.to_string(), v, cx);
+            }
+        }
+    }
+}
+
+/// The page in one line, for debug runs.
+#[cfg(debug_assertions)]
+fn summary(panel: &Panel) -> String {
+    panel
+        .items
+        .iter()
+        .map(|item| match item {
+            Item::Field(f) => format!(
+                "{}{}={}",
+                f.name,
+                if f.enabled { "" } else { "(off)" },
+                match &f.control {
+                    Control::Number { value, .. } => value.to_string(),
+                    Control::Choice { value, .. } => format!("#{value}"),
+                    Control::Check { on, .. } => on.to_string(),
+                    Control::Text { value } => format!("{value:?}"),
+                    Control::Shown { text } => text.clone(),
+                    Control::Array { count } => format!("[{count}]"),
+                }
+            ),
+            Item::Panel(p) => format!("{}[{}]", p.name, summary(p)),
+            Item::Text { text, .. } => format!("'{text}'"),
+            other => format!("{other:?}").chars().take(40).collect(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Each number and text field's value as shown.
+fn texts(page: &DialogPage, cx: &App) -> HashMap<String, String> {
+    fn walk(
+        panel: &Panel,
+        units: &libretune_core::display_units::UnitPrefs,
+        out: &mut HashMap<String, String>,
+    ) {
+        for item in &panel.items {
+            match item {
+                Item::Panel(p) => walk(p, units, out),
+                Item::Field(f) => match &f.control {
+                    Control::Number { value, format, .. } => {
+                        let s = Shown::new(format, units);
+                        out.insert(
+                            f.name.clone(),
+                            table_grid::format_value(s.value(*value), s.digits),
+                        );
+                    }
+                    Control::Text { value } => {
+                        out.insert(f.name.clone(), value.clone());
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    walk(&page.body, &Units::get(cx), &mut out);
+    out
+}
+
+impl Render for DialogView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.prepare(window, cx);
+        let lt = Lt::get(cx).clone();
+        let Some(page) = &self.page else {
+            return v_flex()
+                .size_full()
+                .gap(px(12.))
+                .child(page_heading(
+                    self.label.clone(),
+                    match &self.error {
+                        Some(e) => format!("Couldn't read this dialog: {e}"),
+                        None => "Loading…".to_string(),
+                    },
+                    &lt,
+                ))
+                .into_any_element();
+        };
+        // A web link; a [Help] topic name waits for the help viewer.
+        let help = page
+            .topic_help
+            .clone()
+            .filter(|h| h.starts_with("http://") || h.starts_with("https://"));
+        let message = self
+            .problem
+            .clone()
+            .map(|p| (p, lt.colors.danger))
+            .or_else(|| self.notice.clone().map(|n| (n, lt.colors.muted)));
+        v_flex()
+            .id("dialog-page")
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(960.))
+                    .gap(px(16.))
+                    .pb(px(24.))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .items_start()
+                            .child(page_heading(
+                                if page.title == page.name {
+                                    self.label.clone()
+                                } else {
+                                    page.title.clone()
+                                },
+                                "Changes go to the ECU as you make them; Burn keeps them.",
+                                &lt,
+                            ))
+                            .when_some(help, |row, url| {
+                                row.child(
+                                    button("dialog-help", "Help")
+                                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                                )
+                            }),
+                    )
+                    .child(self.panel(&page.body, 0, &lt, window, cx))
+                    .children(message.map(|(m, color)| {
+                        div()
+                            .text_size(lt.text(text::SMALL))
+                            .text_color(color)
+                            .child(m)
+                    }))
+                    .child(self.description(&lt)),
+            )
+            .into_any_element()
+    }
+}
