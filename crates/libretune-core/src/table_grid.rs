@@ -693,6 +693,36 @@ pub fn large_change(
     (found.cells > 0).then_some(found)
 }
 
+/// Fill Right (`down` false): each row of each selected block takes the
+/// value of the block's left column. Fill Down: each column takes the value
+/// of the block's top row as shown, which is its last data row when the
+/// first Y bin is drawn at the bottom (`zero_at_bottom`).
+pub fn fill(z: &mut [Vec<f64>], selection: &Selection, down: bool, zero_at_bottom: bool) {
+    for ((c0, r0), (c1, r1)) in selection.blocks() {
+        let (c0, c1) = (c0.min(c1), c0.max(c1));
+        let (r0, r1) = (r0.min(r1), r0.max(r1));
+        if z.get(r1).is_none_or(|r| r.get(c1).is_none()) {
+            continue;
+        }
+        if down {
+            let source = if zero_at_bottom { r1 } else { r0 };
+            for col in c0..=c1 {
+                let v = z[source][col];
+                for row in r0..=r1 {
+                    z[row][col] = v;
+                }
+            }
+        } else {
+            for row in z.iter_mut().take(r1 + 1).skip(r0) {
+                let v = row[c0];
+                for cell in &mut row[c0..=c1] {
+                    *cell = v;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1073,5 +1103,30 @@ mod tests {
         let found = large_change(&before, &big, 5.0, 10.0).unwrap();
         assert_eq!(found.cells, 2, "6 over 5 absolute, and any move from 0");
         assert_eq!(found.max_abs, 6.0);
+    }
+
+    #[test]
+    fn fill_copies_the_first_column_or_the_top_row_as_shown() {
+        let base = vec![
+            vec![1.0, 2.0, 3.0],
+            vec![4.0, 5.0, 6.0],
+            vec![7.0, 8.0, 9.0],
+        ];
+        let block = Selection::cell((0, 0)).extend_to((2, 1));
+        let mut z = base.clone();
+        fill(&mut z, &block, false, false);
+        assert_eq!(z[0], vec![1.0, 1.0, 1.0]);
+        assert_eq!(z[1], vec![4.0, 4.0, 4.0]);
+        assert_eq!(z[2], base[2], "outside the block");
+        let mut z = base.clone();
+        fill(&mut z, &block, true, false);
+        assert_eq!(z[1], vec![1.0, 2.0, 3.0], "data row 0 is on top");
+        let mut z = base.clone();
+        fill(&mut z, &block, true, true);
+        assert_eq!(
+            z[0],
+            vec![4.0, 5.0, 6.0],
+            "row 1 is on top when 0 is at the bottom"
+        );
     }
 }

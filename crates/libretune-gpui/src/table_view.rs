@@ -999,6 +999,11 @@ impl TableView {
             .item(item("Smooth", Some("table.smooth"), |v, w, cx| {
                 v.operate(Operation::Smooth, w, cx)
             }))
+            .item(item("Fill Right", None, |v, _, cx| v.fill(false, cx)))
+            .item(item("Fill Down", None, |v, _, cx| v.fill(true, cx)))
+            .item(item("Back to When Opened", None, |v, _, cx| {
+                v.reset_to_opened(cx)
+            }))
             .separator()
             .item(item(
                 "Jump to Live",
@@ -1016,6 +1021,36 @@ impl TableView {
             } else {
                 item("Lock", None, |v, _, cx| v.toggle_lock(cx))
             })
+    }
+
+    /// Fill Right / Fill Down over the selected cells (one step to undo).
+    fn fill(&mut self, down: bool, cx: &mut Context<Self>) {
+        self.problem = None;
+        let zero_at_bottom = self.zero_at_bottom;
+        self.change(self.selection.clone(), true, cx, move |z, selection, _| {
+            table_grid::fill(z, selection, down, zero_at_bottom);
+            0
+        });
+    }
+
+    /// The selected cells back to their values when the table was first
+    /// read this session (one step to undo).
+    fn reset_to_opened(&mut self, cx: &mut Context<Self>) {
+        let Some(opened) = self.opened.clone() else {
+            return;
+        };
+        self.problem = None;
+        self.change(self.selection.clone(), true, cx, move |z, selection, _| {
+            for (col, row) in selection.cells() {
+                if let (Some(cell), Some(was)) = (
+                    z.get_mut(row).and_then(|r| r.get_mut(col)),
+                    opened.get(row).and_then(|r| r.get(col)),
+                ) {
+                    *cell = *was;
+                }
+            }
+            0
+        });
     }
 
     /// Follow mode on or off: the live cell, point and trail show only
@@ -2651,6 +2686,9 @@ impl Render for TableView {
                             "copy" => this.copy(cx),
                             "paste" => this.paste(window, cx),
                             "lock" => this.toggle_lock(cx),
+                            "reset" => this.reset_to_opened(cx),
+                            "fillright" => this.fill(false, cx),
+                            "filldown" => this.fill(true, cx),
                             "rebin" => this.open_rebin(window, cx),
                             "generate" => this.open_generate(window, cx),
                             "generated" => this.generate(

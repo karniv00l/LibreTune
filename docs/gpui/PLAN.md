@@ -49,7 +49,7 @@ INI name (`Table:veTableTbl`), sidebar entry or not;
 the headers follow. `LIBRETUNE_DEBUG_TABLE_EDIT=55.5` types into the
 first cell once a table loads (`55.5!` also presses Enter), one key at a time;
 `LIBRETUNE_DEBUG_TABLE_SELECT=c0,r0,c1,r1[,…]` selects a block first (each
-further four add one); `LIBRETUNE_DEBUG_TABLE_OP=interpolate|across|down|smooth|equal|multiply[:n]|add[:n]|copy|paste|lock|select:c0,r0,c1,r1|save:<path>|load:<path>|rebin|rebinx:<first>,<last>|generate|generated[:rebuild]` (`rebin` opens the dialog; `rebinx` spreads the X bins evenly and prints `[rebin]`) then runs operations in turn, `+` between them (an amount applies Multiply / Add, without one its bar stays open; `copy` writes the real clipboard, so leave it out of screenshot runs); `LIBRETUNE_DEBUG_TABLE_UNDO=n` then undoes n changes.
+further four add one); `LIBRETUNE_DEBUG_TABLE_OP=interpolate|across|down|smooth|equal|multiply[:n]|add[:n]|copy|paste|lock|select:c0,r0,c1,r1|save:<path>|load:<path>|rebin|rebinx:<first>,<last>|generate|generated[:rebuild]|reset|fillright|filldown` (`rebin` opens the dialog; `rebinx` spreads the X bins evenly and prints `[rebin]`) then runs operations in turn, `+` between them (an amount applies Multiply / Add, without one its bar stays open; `copy` writes the real clipboard, so leave it out of screenshot runs); `LIBRETUNE_DEBUG_TABLE_UNDO=n` then undoes n changes.
 `LIBRETUNE_DEBUG_TABLE_CLICK=c,r` clicks a cell after typing (a click away).
 `LIBRETUNE_DEBUG_TABLE_STEPS=n` presses Increase n times at once (a held key;
 set `LIBRETUNE_DEBUG_TABLE_EDIT=` empty to run the hooks without typing). `LIBRETUNE_DEBUG_PANIC=1` crashes two
