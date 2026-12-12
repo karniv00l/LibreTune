@@ -86,12 +86,69 @@ pub enum Item {
         command: String,
         enabled: bool,
     },
+    /// rusEFI's CAN wideband controller, live ([`wideband`]): drawn
+    /// beside the `canReWidebandNewTools` panel.
+    Wideband,
     /// Something this page doesn't draw yet (a gauge, an indicator or
     /// readout panel, a port editor…), by kind and name.
     Other {
         what: String,
         name: String,
     },
+}
+
+/// The live readings of rusEFI's CAN wideband controller, shown beside its
+/// tools panel.
+pub mod wideband {
+    /// The panel it goes with.
+    pub const PANEL: &str = "canReWidebandNewTools";
+
+    /// (channel, label, units, digits), in the order shown.
+    pub const READINGS: [(&str, &str, &str, u8); 6] = [
+        ("lambda", "λ", "", 2),
+        ("wb1tempC", "Sensor temp", "°C", 0),
+        ("wb1esr", "ESR", "Ω", 0),
+        ("wb1heaterDuty", "Heater", "%", 0),
+        ("wb1pumpDuty", "Pump", "%", 0),
+        ("wb1stateCode", "State code", "", 0),
+    ];
+
+    /// The channel with the last tools command's state.
+    pub const COMMAND: &str = "canReWidebandCmdStatus";
+
+    /// What the last tools command did, from [`COMMAND`].
+    pub fn command(code: Option<f64>) -> Option<&'static str> {
+        match code?.round() as i64 {
+            0 => Some("Idle"),
+            1 => Some("Done"),
+            2 => Some("Writing…"),
+            3 => Some("Failed"),
+            _ => None,
+        }
+    }
+
+    /// Which Bosch LSU sensor the controller is set for, judged from the
+    /// heater's ESR target once the sensor is hot: 4.9 regulates near
+    /// 300 Ω, 4.2 near 80–100 Ω.
+    pub fn sensor(esr: Option<f64>, temp_c: Option<f64>) -> &'static str {
+        let (Some(esr), Some(temp)) = (esr, temp_c) else {
+            return "—";
+        };
+        if temp < 500.0 {
+            "sensor cold"
+        } else if (180.0..=450.0).contains(&esr) {
+            "LSU 4.9"
+        } else if (40.0..160.0).contains(&esr) {
+            "LSU 4.2"
+        } else {
+            "?"
+        }
+    }
+
+    /// The channels the panel reads.
+    pub fn channels() -> impl Iterator<Item = &'static str> {
+        READINGS.iter().map(|r| r.0).chain([COMMAND])
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -372,6 +429,9 @@ impl<J: Judge> Walk<'_, J> {
             if let Some(item) = self.item(component, depth) {
                 items.push(item);
             }
+        }
+        if dialog.name.eq_ignore_ascii_case(wideband::PANEL) {
+            items.push(Item::Wideband);
         }
         let title = self.judge.display(&dialog.title);
         Panel {
@@ -821,6 +881,25 @@ fn fill_strings(panel: &mut Panel, read: &HashMap<String, String>) {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod wideband_tests {
+    use super::wideband::{channels, command, sensor};
+
+    #[test]
+    fn the_wideband_panel_reads_its_state() {
+        assert_eq!(command(Some(1.2)), Some("Done"));
+        assert_eq!(command(Some(3.0)), Some("Failed"));
+        assert_eq!(command(Some(9.0)), None);
+        assert_eq!(command(None), None);
+        assert_eq!(sensor(Some(300.0), Some(780.0)), "LSU 4.9");
+        assert_eq!(sensor(Some(90.0), Some(780.0)), "LSU 4.2");
+        assert_eq!(sensor(Some(300.0), Some(200.0)), "sensor cold");
+        assert_eq!(sensor(Some(1000.0), Some(780.0)), "?");
+        assert_eq!(sensor(None, Some(780.0)), "—");
+        assert_eq!(channels().count(), 7);
     }
 }
 

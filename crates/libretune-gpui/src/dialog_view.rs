@@ -17,8 +17,9 @@ use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use libretune_backend::dialog_page::{
-    Control, DialogPage, Field, Item, Light, Panel, TextStyle, Tone as LightTone,
+    wideband, Control, DialogPage, Field, Item, Light, Panel, TextStyle, Tone as LightTone,
 };
+use libretune_core::display_units::UnitPrefs;
 use libretune_core::ini::expression::{evaluate, identifiers, Expr, Parser};
 use libretune_core::table_grid;
 
@@ -318,6 +319,7 @@ impl DialogView {
             }
             Item::Indicator(light) => lights.push(light.expression.clone()),
             Item::Lights { lights: l, .. } => lights.extend(l.iter().map(|l| l.expression.clone())),
+            Item::Wideband => self.watch.extend(wideband::channels().map(String::from)),
             _ => {}
         });
         for expression in lights {
@@ -331,7 +333,6 @@ impl DialogView {
         }
     }
 
-    /// New live values: redraw only if what the page shows changed.
     /// Make (or read again) the tables and curves the page shows.
     fn embed(&mut self, page: &DialogPage, cx: &mut Context<Self>) {
         let (mut tables, mut curves) = (Vec::new(), Vec::new());
@@ -392,6 +393,115 @@ impl DialogView {
         }
     }
 
+    /// The wideband controller's readings as shown, then its command's state
+    /// and the sensor type.
+    fn wideband_texts(&self, prefs: &UnitPrefs) -> Vec<String> {
+        let get = |c: &str| self.live.get(c).copied();
+        let mut out: Vec<String> = wideband::READINGS
+            .iter()
+            .map(|(channel, _, units, digits)| {
+                crate::readouts::shown(get(channel), units, Some(*digits), prefs).0
+            })
+            .collect();
+        out.push(
+            wideband::command(get(wideband::COMMAND))
+                .unwrap_or("No data")
+                .to_string(),
+        );
+        out.push(wideband::sensor(get("wb1esr"), get("wb1tempC")).to_string());
+        out
+    }
+
+    /// rusEFI's CAN wideband, live: a tile per reading, the last command's
+    /// state, and the sensor type its heater suggests.
+    fn wideband(&self, lt: &Lt, cx: &App) -> AnyElement {
+        let colors = lt.colors;
+        let prefs = Units::get(cx);
+        let texts = self.wideband_texts(&prefs);
+        let tile = |label: &str, value: String, units: String| {
+            v_flex()
+                .min_w(px(if label.len() > 12 { 180. } else { 110. }))
+                .flex_1()
+                .gap(px(2.))
+                .p(px(10.))
+                .rounded(px(8.))
+                .bg(colors.raised)
+                .child(
+                    div()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.muted)
+                        .child(label.to_string()),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(4.))
+                        .items_baseline()
+                        .child(
+                            div()
+                                .font_family(text::NUM_FONT)
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(value),
+                        )
+                        .when(!units.is_empty(), |r| {
+                            r.child(
+                                div()
+                                    .text_size(lt.text(text::SMALL))
+                                    .text_color(colors.muted)
+                                    .child(units),
+                            )
+                        }),
+                )
+        };
+        let state = texts[wideband::READINGS.len()].clone();
+        let tone = match state.as_str() {
+            "Done" => colors.ok,
+            "Writing…" => colors.warn,
+            "Failed" => colors.danger,
+            _ => colors.muted,
+        };
+        v_flex()
+            .px(px(16.))
+            .py(px(10.))
+            .gap(px(10.))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Wideband, live"),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .text_size(lt.text(text::SMALL))
+                            .text_color(tone)
+                            .child(crate::ui::dot(tone))
+                            .child(state),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .children(wideband::READINGS.iter().zip(&texts).map(
+                        |((_, label, units, _), value)| {
+                            let units = prefs
+                                .conversion(units)
+                                .map_or_else(|| units.to_string(), |c| c.units.to_string());
+                            tile(label, value.clone(), units)
+                        },
+                    ))
+                    .child(tile(
+                        "Configured as (from ESR)",
+                        texts[wideband::READINGS.len() + 1].clone(),
+                        String::new(),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    /// New live values: redraw only if what the page shows changed.
     pub fn set_live(&mut self, values: &HashMap<String, f64>, cx: &mut Context<Self>) {
         for (view, _) in self.tables.values() {
             view.update(cx, |v, cx| v.set_live(values, cx));
@@ -439,6 +549,7 @@ impl DialogView {
             Item::Lights { lights, .. } => {
                 out.extend(lights.iter().map(|l| self.lit(l).to_string()))
             }
+            Item::Wideband => out.extend(self.wideband_texts(&prefs)),
             _ => {}
         });
         out
@@ -791,6 +902,8 @@ impl DialogView {
     fn item(&self, item: &Item, lt: &Lt, window: &Window, cx: &Context<Self>) -> AnyElement {
         let colors = lt.colors;
         match item {
+            // `field = ""`: the INI's spacer, a small gap.
+            Item::Text { text, .. } if text.trim().is_empty() => div().h(px(4.)).into_any_element(),
             Item::Text { text, style } => {
                 // A link in the text opens the browser.
                 if let Some(url) = text
@@ -995,6 +1108,7 @@ impl DialogView {
                 )
                 .into_any_element()
             }
+            Item::Wideband => self.wideband(lt, cx),
             Item::Other { what, name } => div()
                 .px(px(16.))
                 .py(px(6.))

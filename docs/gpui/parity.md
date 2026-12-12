@@ -303,7 +303,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [ ] Setting selector: preset dropdown that writes several constants, synthetic "Custom" entry — `SettingSelectorField.tsx` *(GPUI: a drop-down; the backend says which option the tune matches ("Custom" when none, not pickable) and new `apply_preset` writes its constants in order; built, waiting for the hand test)*
 - [ ] Embedded table (the M2 editor, compact) or "Open Table: X" link; embedded curve with its gauge — `PanelComponents.tsx` *(GPUI: the M2 table and curve editors drawn in the page at a fixed height, without their own heading, live cursor included, with "Open in a Tab"; a write in either place makes the other copies read again; the embedded curve's gauge waits for M4; built, waiting for the hand test)*
 - [ ] liveGraph component *(React: placeholder text only)*
-- [ ] Wideband live status panel next to `canReWidebandNewTools`: λ, sensor temp, ESR, heater, pump, state, command status, LSU type — `components/hardware/WidebandLiveStatus.tsx`
+- [ ] Wideband live status panel next to `canReWidebandNewTools`: λ, sensor temp, ESR, heater, pump, state, command status, LSU type — `components/hardware/WidebandLiveStatus.tsx` *(GPUI: at the end of the `canReWidebandNewTools` panel: tiles for λ, sensor temp (in your units), ESR, heater, pump, state code, the command state with a coloured dot, and the LSU type from the ESR; rules in the backend's `dialog_page::wideband`. Not seen with a real controller (the demo has none); built, waiting for the hand test)*
 
 ### Conditions
 - [ ] Field `visibility_condition` false → hidden — `PanelComponents.tsx` *(GPUI: evaluated in the backend; built, waiting for the hand test)*
