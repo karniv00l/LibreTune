@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{h_flex, v_flex, Disableable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -58,6 +59,10 @@ pub struct DialogView {
     commands_allowed: bool,
     /// Number and text fields' inputs, by constant.
     inputs: HashMap<String, (Entity<InputState>, Subscription)>,
+    /// Sliders, by constant, and their values (as shown) to set at the
+    /// next draw.
+    sliders: HashMap<String, (Entity<SliderState>, Subscription)>,
+    stale_sliders: HashMap<String, f32>,
     /// Text for an input at the next draw: its field was read again.
     stale: HashMap<String, String>,
     /// The field the description is about.
@@ -94,6 +99,8 @@ impl DialogView {
             notice: None,
             inputs: HashMap::new(),
             stale: HashMap::new(),
+            sliders: HashMap::new(),
+            stale_sliders: HashMap::new(),
             picked: None,
             loads: 0,
             running: None,
@@ -265,6 +272,7 @@ impl DialogView {
                 match result {
                     Ok(page) => {
                         this.stale = texts(&page, cx);
+                        this.stale_sliders = slider_values(&page, cx);
                         this.watch_live(&page);
                         this.page = Some(page);
                         this.error = None;
@@ -402,8 +410,55 @@ impl DialogView {
     }
 
     /// Make inputs for new number and text fields, and put read values in
-    /// those not being typed in.
+    /// those not being typed in; the same for sliders.
     fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (name, value) in std::mem::take(&mut self.stale_sliders) {
+            if let Some((state, _)) = self.sliders.get(&name) {
+                state.update(cx, |s, cx| s.set_value(value, window, cx));
+                continue;
+            }
+            let Some(Field {
+                control: Control::Number { format, .. },
+                ..
+            }) = self.field(&name).cloned()
+            else {
+                continue;
+            };
+            let s = Shown::new(&format, &Units::get(cx));
+            let (a, b) = (s.value(format.min) as f32, s.value(format.max) as f32);
+            let step = 10f32.powi(-(s.digits as i32));
+            let state = cx.new(|_| {
+                SliderState::new()
+                    .min(a.min(b))
+                    .max(a.max(b))
+                    .step(step)
+                    .default_value(value)
+            });
+            let field = name.clone();
+            let events = cx.subscribe(
+                &state,
+                move |this, _, event: &SliderEvent, cx| match event {
+                    SliderEvent::Change(_) => cx.notify(),
+                    SliderEvent::Release(v) => {
+                        let shown = v.start() as f64;
+                        let Some(Field {
+                            control: Control::Number { format, .. },
+                            ..
+                        }) = this.field(&field).cloned()
+                        else {
+                            return;
+                        };
+                        let s = Shown::new(&format, &Units::get(cx));
+                        let value = s
+                            .unvalue(shown)
+                            .clamp(format.min.min(format.max), format.max.max(format.min));
+                        this.picked = Some(field.clone());
+                        this.write(field.clone(), value, cx);
+                    }
+                },
+            );
+            self.sliders.insert(name, (state, events));
+        }
         for (name, text) in std::mem::take(&mut self.stale) {
             if let Some((input, _)) = self.inputs.get(&name) {
                 if !input.read(cx).focus_handle(cx).is_focused(window) {
@@ -655,6 +710,34 @@ impl DialogView {
         let colors = lt.colors;
         match item {
             Item::Text { text, style } => {
+                // A link in the text opens the browser.
+                if let Some(url) = text
+                    .split_whitespace()
+                    .find(|w| w.starts_with("http://") || w.starts_with("https://"))
+                {
+                    let url = url.trim_end_matches(['.', ',', ')', ';']).to_string();
+                    let (before, after) =
+                        text.split_once(url.as_str()).unwrap_or((text.as_str(), ""));
+                    let id = SharedString::from(format!("link-{url}"));
+                    return h_flex()
+                        .px(px(16.))
+                        .py(px(6.))
+                        .flex_wrap()
+                        .text_size(lt.text(text::ROW))
+                        .text_color(colors.muted)
+                        .child(before.to_string())
+                        .child(
+                            div()
+                                .id(id)
+                                .text_color(colors.accent)
+                                .cursor_pointer()
+                                .hover(|d| d.underline())
+                                .child(url.clone())
+                                .on_click(move |_, _, cx| cx.open_url(&url)),
+                        )
+                        .child(after.to_string())
+                        .into_any_element();
+                }
                 let line = div().px(px(16.)).py(px(6.)).line_height(relative(1.45));
                 match style {
                     TextStyle::Heading => line
@@ -837,6 +920,25 @@ impl DialogView {
         let dim = !field.enabled;
         let compact = matches!(field.control, Control::Check { .. });
         let control: AnyElement = match &field.control {
+            Control::Number {
+                format,
+                slider: true,
+                ..
+            } => match self.sliders.get(&name) {
+                Some((state, _)) => {
+                    let s = Shown::new(format, &Units::get(cx));
+                    let now = state.read(cx).value().start() as f64;
+                    crate::ui::slider_field(
+                        state,
+                        table_grid::format_value(now, s.digits),
+                        s.units.clone(),
+                        dim,
+                        lt,
+                    )
+                    .into_any_element()
+                }
+                None => div().into_any_element(),
+            },
             Control::Number { format, .. } => match self.inputs.get(&name) {
                 Some((input, _)) => {
                     let focused = input.read(cx).focus_handle(cx).is_focused(window);
@@ -1056,6 +1158,31 @@ fn in_columns(items: Vec<AnyElement>, columns: usize, gap: f32) -> AnyElement {
         .into_any_element()
 }
 
+/// Each slider's value as shown.
+fn slider_values(page: &DialogPage, cx: &App) -> HashMap<String, f32> {
+    let units = Units::get(cx);
+    let mut out = HashMap::new();
+    each_item(&page.body, &mut |item| {
+        if let Item::Field(Field {
+            name,
+            control:
+                Control::Number {
+                    value,
+                    format,
+                    slider: true,
+                },
+            ..
+        }) = item
+        {
+            out.insert(
+                name.clone(),
+                Shown::new(format, &units).value(*value) as f32,
+            );
+        }
+    });
+    out
+}
+
 /// Each number and text field's value as shown.
 fn texts(page: &DialogPage, cx: &App) -> HashMap<String, String> {
     fn walk(
@@ -1067,7 +1194,11 @@ fn texts(page: &DialogPage, cx: &App) -> HashMap<String, String> {
             match item {
                 Item::Panel(p) => walk(p, units, out),
                 Item::Field(f) => match &f.control {
-                    Control::Number { value, format, .. } => {
+                    Control::Number {
+                        value,
+                        format,
+                        slider: false,
+                    } => {
                         let s = Shown::new(format, units);
                         out.insert(
                             f.name.clone(),

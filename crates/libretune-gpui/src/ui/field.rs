@@ -267,3 +267,41 @@ pub fn select_button(
         .w_full()
         .justify_between()
 }
+
+/// A slider with its value beside it (`.slider` and the value in the
+/// number font): gpui-kit's slider on `state`, then `value` and `units`.
+pub fn slider_field(
+    state: &Entity<gpui_kit::component::slider::SliderState>,
+    value: impl Into<SharedString>,
+    units: impl Into<SharedString>,
+    disabled: bool,
+    lt: &Lt,
+) -> Div {
+    let units: SharedString = units.into();
+    h_flex()
+        .w_full()
+        .gap(px(10.))
+        .child(
+            div().flex_1().min_w(px(60.)).child(
+                gpui_kit::component::slider::Slider::new(state)
+                    .horizontal()
+                    .disabled(disabled),
+            ),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .font_family(text::NUM_FONT)
+                .text_size(lt.text(text::CONTROL))
+                .child(value.into()),
+        )
+        .when(!units.is_empty(), |f| {
+            f.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(lt.colors.muted)
+                    .child(units),
+            )
+        })
+}
