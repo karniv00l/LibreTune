@@ -64,6 +64,8 @@ const WRITE_GAP: Duration = Duration::from_millis(100);
 const HEAT_STEPS: usize = 8;
 
 pub struct TableView {
+    /// Drawn inside a dialog page: no heading of its own.
+    in_dialog: bool,
     backend: BackendHandle,
     /// The table's INI name (or map name) as the sidebar gave it.
     target: String,
@@ -228,6 +230,12 @@ struct Edit {
 }
 
 impl TableView {
+    /// For a dialog page: without the heading (the page names it).
+    pub fn in_dialog(mut self) -> Self {
+        self.in_dialog = true;
+        self
+    }
+
     pub fn new(
         backend: BackendHandle,
         target: String,
@@ -235,6 +243,7 @@ impl TableView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
+            in_dialog: false,
             backend,
             target,
             project_key,
@@ -2879,20 +2888,22 @@ impl Render for TableView {
             Mode::Grid => self.grid(&data, &prefs, &lt, cx).into_any_element(),
             Mode::Surface => self.surface_view(&data, &prefs, &lt, cx).into_any_element(),
         };
-        page.child(
-            div()
-                .w_full()
-                .flex()
-                .items_start()
-                .justify_between()
-                .gap(px(16.))
-                .child(page_heading(
-                    data.title.clone(),
-                    format!("Table · {}", data.name),
-                    &lt,
-                ))
-                .child(div().flex_shrink_0().child(switch)),
-        )
+        page.when(!self.in_dialog, |page| {
+            page.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .justify_between()
+                    .gap(px(16.))
+                    .child(page_heading(
+                        data.title.clone(),
+                        format!("Table · {}", data.name),
+                        &lt,
+                    ))
+                    .child(div().flex_shrink_0().child(switch)),
+            )
+        })
         .child(self.toolbar(&data, &prefs, &lt, window, cx))
         .child(body)
         .child(self.status(&data, &prefs, &lt))

@@ -59,6 +59,8 @@ const X: usize = 0;
 const Y: usize = 1;
 
 pub struct CurveView {
+    /// Drawn inside a dialog page: no heading of its own.
+    in_dialog: bool,
     backend: BackendHandle,
     target: String,
     data: Option<CurveData>,
@@ -115,8 +117,15 @@ pub enum CurveEvent {
 impl EventEmitter<CurveEvent> for CurveView {}
 
 impl CurveView {
+    /// For a dialog page: without the heading (the page names it).
+    pub fn in_dialog(mut self) -> Self {
+        self.in_dialog = true;
+        self
+    }
+
     pub fn new(backend: BackendHandle, target: String, cx: &mut Context<Self>) -> Self {
         let mut view = Self {
+            in_dialog: false,
             backend,
             target,
             data: None,
@@ -1176,11 +1185,13 @@ impl Render for CurveView {
                 .child(page_heading(self.target.clone(), "Curve", &lt))
                 .into_any_element();
         };
-        page.child(page_heading(
-            data.title.clone(),
-            format!("Curve · {}", data.name),
-            &lt,
-        ))
+        page.when(!self.in_dialog, |page| {
+            page.child(page_heading(
+                data.title.clone(),
+                format!("Curve · {}", data.name),
+                &lt,
+            ))
+        })
         .child(self.toolbar(&lt, cx))
         .child({
             let this = cx.entity().downgrade();

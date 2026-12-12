@@ -24,9 +24,10 @@ use libretune_core::table_grid;
 
 use crate::assets::icon;
 use crate::bridge::BackendHandle;
+use crate::curve_view::{CurveEvent, CurveView};
 use crate::look::Lt;
 use crate::menu_tree::Kind;
-use crate::table_view::Shown;
+use crate::table_view::{Shown, TableEvent, TableView};
 use crate::theme::text;
 use crate::ui::{
     button, field_row, menu_row, note, number_field, page_heading, section_box, section_header,
@@ -39,6 +40,9 @@ pub enum DialogEvent {
     Written,
     /// Open a table or curve the dialog names: its kind, name and title.
     Open(Kind, String, String),
+    /// A table or curve shown in the page wrote new values: its kind and
+    /// name (other copies read again).
+    EmbedWritten(Kind, String),
 }
 
 impl EventEmitter<DialogEvent> for DialogView {}
@@ -80,6 +84,11 @@ pub struct DialogView {
     shown_live: Vec<String>,
     #[cfg(debug_assertions)]
     debug_op: Option<String>,
+    /// The project, for the tables' saved view settings.
+    project_key: Option<String>,
+    /// Tables and curves drawn in the page, by name.
+    tables: HashMap<String, (Entity<TableView>, Subscription)>,
+    curves: HashMap<String, (Entity<CurveView>, Subscription)>,
     #[cfg(debug_assertions)]
     debug_ask: Option<String>,
 }
@@ -89,9 +98,13 @@ impl DialogView {
         backend: BackendHandle,
         target: String,
         label: String,
+        project_key: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
+            project_key,
+            tables: HashMap::new(),
+            curves: HashMap::new(),
             backend,
             target,
             label,
@@ -276,6 +289,7 @@ impl DialogView {
                         this.stale = texts(&page, cx);
                         this.stale_sliders = slider_values(&page, cx);
                         this.watch_live(&page);
+                        this.embed(&page, cx);
                         this.page = Some(page);
                         this.error = None;
                         #[cfg(debug_assertions)]
@@ -318,7 +332,73 @@ impl DialogView {
     }
 
     /// New live values: redraw only if what the page shows changed.
+    /// Make (or read again) the tables and curves the page shows.
+    fn embed(&mut self, page: &DialogPage, cx: &mut Context<Self>) {
+        let (mut tables, mut curves) = (Vec::new(), Vec::new());
+        each_item(&page.body, &mut |item| match item {
+            Item::Table { name, .. } => tables.push(name.clone()),
+            Item::Curve { name, .. } => curves.push(name.clone()),
+            _ => {}
+        });
+        self.tables.retain(|name, _| tables.contains(name));
+        self.curves.retain(|name, _| curves.contains(name));
+        for name in tables {
+            if let Some((view, _)) = self.tables.get(&name) {
+                view.update(cx, |v, cx| v.load(cx));
+                continue;
+            }
+            let (backend, project) = (self.backend.clone(), self.project_key.clone());
+            let view = cx.new(|cx| TableView::new(backend, name.clone(), project, cx).in_dialog());
+            let from = name.clone();
+            let sub = cx.subscribe(&view, move |_, _, event: &TableEvent, cx| {
+                if matches!(event, TableEvent::Written) {
+                    cx.emit(DialogEvent::EmbedWritten(Kind::Table, from.clone()));
+                }
+            });
+            self.tables.insert(name, (view, sub));
+        }
+        for name in curves {
+            if let Some((view, _)) = self.curves.get(&name) {
+                view.update(cx, |v, cx| v.load(cx));
+                continue;
+            }
+            let backend = self.backend.clone();
+            let view = cx.new(|cx| CurveView::new(backend, name.clone(), cx).in_dialog());
+            let from = name.clone();
+            let sub = cx.subscribe(&view, move |_, _, event: &CurveEvent, cx| {
+                if matches!(event, CurveEvent::Written) {
+                    cx.emit(DialogEvent::EmbedWritten(Kind::Curve, from.clone()));
+                }
+            });
+            self.curves.insert(name, (view, sub));
+        }
+    }
+
+    /// Another copy of table or curve `name` wrote: the page's copy reads
+    /// again.
+    pub fn embed_written(&mut self, kind: Kind, name: &str, cx: &mut Context<Self>) {
+        match kind {
+            Kind::Table => {
+                if let Some((view, _)) = self.tables.get(name) {
+                    view.update(cx, |v, cx| v.load(cx));
+                }
+            }
+            Kind::Curve => {
+                if let Some((view, _)) = self.curves.get(name) {
+                    view.update(cx, |v, cx| v.load(cx));
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn set_live(&mut self, values: &HashMap<String, f64>, cx: &mut Context<Self>) {
+        for (view, _) in self.tables.values() {
+            view.update(cx, |v, cx| v.set_live(values, cx));
+        }
+        for (view, _) in self.curves.values() {
+            view.update(cx, |v, cx| v.set_live(values, cx));
+        }
         if self.watch.is_empty() {
             return;
         }
@@ -771,26 +851,39 @@ impl DialogView {
                 } else {
                     title.clone()
                 };
-                field_row(
-                    shown,
-                    button(
-                        SharedString::from(format!("open-{name}")),
-                        if kind == Kind::Table {
-                            "Open Table"
-                        } else {
-                            "Open Curve"
-                        },
-                    )
-                    .w_full()
+                // The editor itself, at a fixed height, with a way to give it
+                // a tab of its own.
+                let editor: Option<AnyView> = match kind {
+                    Kind::Table => self.tables.get(&name).map(|(v, _)| v.clone().into()),
+                    _ => self.curves.get(&name).map(|(v, _)| v.clone().into()),
+                };
+                let open = button(SharedString::from(format!("open-{name}")), "Open in a Tab")
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(DialogEvent::Open(kind, name.clone(), title.clone()))
-                    })),
-                    false,
-                    false,
-                    false,
-                    lt,
-                )
-                .into_any_element()
+                    }));
+                v_flex()
+                    .px(px(16.))
+                    .py(px(10.))
+                    .gap(px(10.))
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(lt.text(text::ROW))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(shown),
+                            )
+                            .child(open),
+                    )
+                    .children(editor.map(|e| {
+                        div()
+                            .h(px(if kind == Kind::Table { 460. } else { 440. }))
+                            .child(e)
+                    }))
+                    .into_any_element()
             }
             Item::Live {
                 label,

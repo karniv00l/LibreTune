@@ -1126,13 +1126,36 @@ impl Workspace {
                     .get(key)
                     .cloned()
                     .unwrap_or_else(|| key.0.clone());
-                let view = cx.new(|cx| DialogView::new(backend, key.0.clone(), label, cx));
+                let project = self.project_key.clone();
+                let view = cx.new(|cx| DialogView::new(backend, key.0.clone(), label, project, cx));
                 let from = key.clone();
                 let events =
                     cx.subscribe(&view, move |this, _, event: &DialogEvent, cx| match event {
                         DialogEvent::Written => {
                             this.unburned = true;
                             this.dialog_written(&from, cx);
+                        }
+                        DialogEvent::EmbedWritten(kind, name) => {
+                            this.unburned = true;
+                            // Every tab copy reads again (no tab is the writer).
+                            match kind {
+                                Kind::Table => {
+                                    for (key, view) in &this.tables {
+                                        if &key.0 == name {
+                                            view.update(cx, |v, cx| v.load(cx));
+                                        }
+                                    }
+                                }
+                                _ => {
+                                    for (key, (view, _)) in &this.curve_views {
+                                        if &key.0 == name {
+                                            view.update(cx, |v, cx| v.load(cx));
+                                        }
+                                    }
+                                }
+                            }
+                            this.embeds_written(*kind, name, Some(&from), cx);
+                            cx.notify();
                         }
                         DialogEvent::Open(kind, name, title) => {
                             let title = if title.is_empty() {
@@ -1207,6 +1230,23 @@ impl Workspace {
         for (key, view) in &self.tables {
             if key.0 == from.0 && key != from {
                 view.update(cx, |view, cx| view.load(cx));
+            }
+        }
+        self.embeds_written(Kind::Table, &from.0, None, cx);
+    }
+
+    /// Dialog pages' copies of table or curve `name` read again, all but
+    /// the page `skip` (the one that wrote).
+    fn embeds_written(
+        &mut self,
+        kind: Kind,
+        name: &str,
+        skip: Option<&(String, u32)>,
+        cx: &mut Context<Self>,
+    ) {
+        for (key, (view, _)) in &self.dialog_views {
+            if Some(key) != skip {
+                view.update(cx, |v, cx| v.embed_written(kind, name, cx));
             }
         }
     }
@@ -1285,6 +1325,7 @@ impl Workspace {
                 view.update(cx, |view, cx| view.load(cx));
             }
         }
+        self.embeds_written(Kind::Curve, &from.0, None, cx);
     }
 
     /// The dialog page `pane` shows, if any.
