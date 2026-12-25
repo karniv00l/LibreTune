@@ -1,0 +1,279 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <meta name="robots" content="noindex">
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Connecting to Your ECU - LibreTune User Manual</title>
+
+
+        <!-- Custom HTML head -->
+
+        <link rel="canonical" href="https://karniv00l.github.io/LibreTune/manual/getting-started/connecting.html">
+        <meta name="description" content="If you don&#x27;t know the port or the speed, let LibreTune look. Press Find My ECU… in ECU › Connect…, or the connect step in Help › Start Here.">
+        <meta property="og:type" content="article">
+        <meta property="og:site_name" content="LibreTune">
+        <meta property="og:title" content="Connecting to Your ECU – LibreTune User Manual">
+        <meta property="og:description" content="If you don&#x27;t know the port or the speed, let LibreTune look. Press Find My ECU… in ECU › Connect…, or the connect step in Help › Start Here.">
+        <meta property="og:url" content="https://karniv00l.github.io/LibreTune/manual/getting-started/connecting.html">
+        <meta property="og:image" content="https://karniv00l.github.io/LibreTune/img/social.png">
+        <meta property="og:image:alt" content="LibreTune dashboard and fuel table in the desktop app">
+        <meta name="twitter:card" content="summary_large_image">
+        <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "LibreTune", "item": "https://karniv00l.github.io/LibreTune/"}, {"@type": "ListItem", "position": 2, "name": "User manual", "item": "https://karniv00l.github.io/LibreTune/manual/introduction.html"}, {"@type": "ListItem", "position": 3, "name": "Connecting to Your ECU", "item": "https://karniv00l.github.io/LibreTune/manual/getting-started/connecting.html"}]}</script>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon.svg">
+        <link rel="shortcut icon" href="../favicon.png">
+        <link rel="stylesheet" href="../css/variables.css">
+        <link rel="stylesheet" href="../css/general.css">
+        <link rel="stylesheet" href="../css/chrome.css">
+        <link rel="stylesheet" href="../css/print.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../FontAwesome/css/font-awesome.css">
+        <link rel="stylesheet" href="../fonts/fonts.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="highlight-css" href="../highlight.css">
+        <link rel="stylesheet" id="tomorrow-night-css" href="../tomorrow-night.css">
+        <link rel="stylesheet" id="ayu-highlight-css" href="../ayu-highlight.css">
+
+        <!-- Custom theme stylesheets -->
+        <link rel="stylesheet" href="../manual.css">
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="menu-bar-hover-placeholder"></div>
+                <div id="menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="sidebar-toggle" class="icon-button" for="sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="sidebar">
+                            <i class="fa fa-bars"></i>
+                        </label>
+                        <button id="theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="theme-list">
+                            <i class="fa fa-paint-brush"></i>
+                        </button>
+                        <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="ayu">Ayu</button></li>
+                        </ul>
+                        <button id="search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="searchbar">
+                            <i class="fa fa-search"></i>
+                        </button>
+                    </div>
+
+                    <p class="menu-title"><a href="../../index.html"><img src="../../img/logo.svg" alt="" width="24" height="24">LibreTune</a></p>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <i id="print-button" class="fa fa-print"></i>
+                        </a>
+                        <a href="https://github.com/RallyPat/LibreTune" title="Git repository" aria-label="Git repository">
+                            <i id="git-repository-button" class="fa fa-github"></i>
+                        </a>
+                        <a href="https://github.com/RallyPat/LibreTune/edit/main/docs/src/getting-started/connecting.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <i id="git-edit-button" class="fa fa-edit"></i>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="search-wrapper" class="hidden">
+                    <form id="searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <i class="fa fa-spinner fa-spin"></i>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="searchresults-outer" class="searchresults-outer hidden">
+                        <div id="searchresults-header" class="searchresults-header"></div>
+                        <ul id="searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="content" class="content">
+                    <main>
+                        <h1 id="connecting-to-your-ecu"><a class="header" href="#connecting-to-your-ecu">Connecting to Your ECU</a></h1>
+<h2 id="the-easy-way-find-my-ecu"><a class="header" href="#the-easy-way-find-my-ecu">The easy way: Find My ECU</a></h2>
+<p>If you don't know the port or the speed, let LibreTune look. Press <strong>Find My ECU…</strong> in <strong>ECU › Connect…</strong>, or the connect step in <strong>Help › Start Here</strong>.</p>
+<p><img src="../screenshots/find-ecu.png" alt="Find My ECU: the ports, and the one that answered." /></p>
+<ol>
+<li><strong>Plug it in.</strong> Use a USB cable that carries data. Some boards need the ignition on.</li>
+<li><strong>Find the ECU.</strong> Every USB port is asked who is there. Other ports, such as Bluetooth, are asked when you press them.</li>
+<li><strong>Match its definition.</strong> If the firmware isn't the one the project was made for, you are told before anything is read.</li>
+<li><strong>Read the tune.</strong> The live readings start.</li>
+</ol>
+<p>Nothing is written to the ECU until you change something.</p>
+<h2 id="connecting-yourself"><a class="header" href="#connecting-yourself">Connecting yourself</a></h2>
+<p><strong>ECU › Connect…</strong> (⇧⌘C, or Ctrl+Shift+C):</p>
+<ul>
+<li><strong>USB / Serial</strong> needs the port and the baud rate, 115200 for most ECUs. A Bluetooth adapter is a serial port too: pair it in the system's settings first.</li>
+<li><strong>WiFi / TCP</strong> needs the address and the TCP port.</li>
+<li><strong>Timeout</strong> is how long to wait for an answer. Raise it for slow links.</li>
+<li><strong>Runtime data</strong> is how live values are read. Leave it on Auto unless the values stall; see <a href="../reference/troubleshooting.html">Troubleshooting</a>.</li>
+</ul>
+<h2 id="connecting-by-itself"><a class="header" href="#connecting-by-itself">Connecting by itself</a></h2>
+<p>A project remembers its connection. LibreTune connects when the port appears, and again when the cable was out and comes back. After <strong>ECU › Disconnect</strong> it waits until you connect, or until you pull the cable and plug it in again.</p>
+<h2 id="when-the-ecus-tune-is-different"><a class="header" href="#when-the-ecus-tune-is-different">When the ECU's tune is different</a></h2>
+<p>After connecting, LibreTune compares the ECU's tune with the project's. If they differ, it lists the settings with both values and asks:</p>
+<ul>
+<li><strong>Use the ECU's</strong>: the project takes the ECU's tune.</li>
+<li><strong>Use the Project's</strong>: LibreTune writes the project's tune to the ECU and burns it.</li>
+<li><strong>Decide Later</strong>: the app shows the project's tune while the ECU runs its own.</li>
+</ul>
+<p>If you aren't sure, use the ECU's: it is what the engine has been running on.</p>
+<h2 id="when-the-firmware-is-different"><a class="header" href="#when-the-firmware-is-different">When the firmware is different</a></h2>
+<p>If the ECU's firmware isn't the one the definition describes, a dialog shows both and lists definitions that fit. Pick one, or search online. <strong>Back Up the ECU's Tune</strong> saves what is in the ECU before you change anything. <strong>Continue Anyway</strong> is for when you know the two are compatible: read with the wrong definition, settings show wrong values, and writing them can damage the tune.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../getting-started/first-project.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <i class="fa fa-angle-left"></i>
+                            </a>
+
+                            <a rel="next prefetch" href="../getting-started/finding-your-way.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <i class="fa fa-angle-right"></i>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../getting-started/first-project.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <i class="fa fa-angle-left"></i>
+                    </a>
+
+                    <a rel="next prefetch" href="../getting-started/finding-your-way.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <i class="fa fa-angle-right"></i>
+                    </a>
+            </nav>
+
+        </div>
+
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr.min.js"></script>
+        <script src="../mark.min.js"></script>
+        <script src="../searcher.js"></script>
+
+        <script src="../clipboard.min.js"></script>
+        <script src="../highlight.js"></script>
+        <script src="../book.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>
